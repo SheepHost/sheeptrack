@@ -131,6 +131,12 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   ExperimentListItem: obj({ ...experimentProps, flag: nul(obj({ id: str, key: str, environment: str })) }),
   ExperimentDetail: obj({ ...experimentProps, flag: nref('FeatureFlagRow') }),
   VariantResult: obj({ variant: str, exposed: int, converted: int, rate: num, frequentist: nul(comparison), bayesian: bayes }),
+  ExperimentEstimate: obj({
+    measured: { ...nul(num), description: 'Share of the people seen over the last 30 days who did the goal; null when nobody did' }, baseline: nul(num), people: int,
+    days: { ...int, description: 'Days of history measured, 30 at most' }, share: { ...num, description: 'Share of visitors the flag lets in' }, targeted: bool,
+    perVariant: nul(int), daysNeeded: nul(int), perDay: num,
+    problem: nul({ ...str, enum: ['no_split', 'zero_rollout', 'no_history', 'too_high', 'no_traffic'] }),
+  }),
   ExperimentAnalysis: obj({
     control: str, alpha: num, alphaPerComparison: num, variants: arr(ref('VariantResult')),
     chiSquare: obj({ chi2: nul(num), df: int, pValue: nul(num) }),
@@ -296,6 +302,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   experimentsGet: json(ref('ExperimentDetail')),
   experimentsCreate: json(ref('Experiment')),
   experimentsUpdate: json(ref('Experiment')),
+  experimentsEstimate: json(ref('ExperimentEstimate')),
   experimentsStart: json(ref('Experiment')),
   experimentsResults: json(ref('ExperimentResults')),
 

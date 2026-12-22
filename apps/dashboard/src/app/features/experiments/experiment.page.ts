@@ -8,7 +8,7 @@ import { Workspace } from '../../core/workspace';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Select, Sheet, Skeleton, Stat, Toasts } from '../../ui';
 import { Gone } from '../analytics-shared/gone';
 import { ExpCharts } from './exp-charts';
-import { daysLeft, sampleProgress, sharedComparisons, thinVariants } from './exp.model';
+import { daysLeft, remaining, sampleProgress, sharedComparisons, thinVariants } from './exp.model';
 import { statusTone } from './experiments.page';
 
 @Component({
@@ -64,7 +64,7 @@ import { statusTone } from './experiments.page';
                       <span class="bar" role="progressbar" [attr.aria-valuenow]="progress()! * 100" aria-valuemin="0" aria-valuemax="100" [attr.aria-label]="t('exp.minSample')"><i [style.transform]="'scaleX(' + progress() + ')'"></i></span>
                     }
                   </span>
-                  <span class="hint">{{ a.sampleSizeReached ? t('exp.sampleOk') : t('exp.sampleWait') }}</span>
+                  <span class="hint">{{ sampleText() }}</span>
                 </section>
               </div>
               <section class="card stack">
@@ -217,6 +217,21 @@ export class ExperimentPage {
   protected readonly converted = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.converted, 0) ?? 0);
   protected readonly progress = computed(() => { const a = this.res()?.analysis; return a ? sampleProgress(a) : null; });
   protected readonly left = computed(() => daysLeft(this.exp()?.startedAt ?? null, this.exp()?.goal.durationDays));
+  /** In words: enough people, or how many are missing and about how long that takes. */
+  protected readonly sampleText = computed(() => {
+    const r = this.res(), a = r?.analysis;
+    if (!a) return '';
+    if (a.sampleSizeReached) return this.t('exp.sampleOk');
+    const left = remaining(a, r.from, r.to);
+    if (!left) return this.t(a.variants.find((v) => v.variant === a.control)?.converted ? 'exp.sample.tooHigh' : 'exp.sample.noConversion');
+    if (!left.missing) return this.t('exp.sampleWait');
+    const n = this.i18n.number(left.missing);
+    if (r.status === 'stopped') return left.missing === 1 ? this.t('exp.sample.stopped.one') : this.t('exp.sample.stopped', { n });
+    const people = left.missing === 1 ? this.t('exp.sample.missing.one') : this.t('exp.sample.missing', { n });
+    const days = left.days;
+    const when = days === null ? this.t('exp.sample.later') : days > 365 ? this.t('exp.est.overYear') : days === 1 ? this.t('exp.est.days.one') : this.t('exp.est.days', { n: days });
+    return `${people} ${when}`;
+  });
   protected readonly winnerOptions = computed(() => [{ value: '', label: this.t('exp.noWinner') }, ...(this.res()?.analysis?.variants ?? []).map((v) => ({ value: v.variant, label: v.variant }))]);
 
   constructor() {

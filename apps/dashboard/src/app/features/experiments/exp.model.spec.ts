@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExperimentAnalysis } from '../../core/api-product';
-import { buildExperiment, clipLabel, daysLeft, emptyExpForm, forest, rateBars, sampleProgress, sharedComparisons, thinVariants } from './exp.model';
+import { buildExperiment, clipLabel, daysLeft, emptyExpForm, estimateRequest, forest, parseBaseline, rateBars, remaining, sampleProgress, sharedComparisons, thinVariants } from './exp.model';
 
 const cmp = (diff: number, lo: number, hi: number, significant: boolean) => ({ rateControl: 0.1, rateTest: 0.1 + diff, diff, relativeLift: diff * 10, z: 0, pValue: 0.5, ci: [lo, hi] as [number, number], relativeCi: null, significant });
 const a: ExperimentAnalysis = {
@@ -18,6 +18,32 @@ describe('experiments model', () => {
     expect(ok.body).toEqual({ name: 'X', flagId: 'f', goal: { kind: 'funnel', steps: [{ event: 'view' }, { event: 'cart' }, { event: 'pay' }] }, durationDays: 14, mde: 0.05 });
     expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', event: 'buy', mde: '2,5' }).body?.mde).toBe(0.025); // decimal comma
     expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'funnel', steps: 'one' }).errors['steps']).toBe('steps');
+  });
+  it('asks for an estimate only once the flag and the goal are complete', () => {
+    const f = { ...emptyExpForm(), flagId: 'f', event: ' buy ' };
+    expect(estimateRequest(f)).toEqual({ flagId: 'f', goal: { kind: 'event', event: 'buy' }, mde: 0.1 });
+    expect(estimateRequest({ ...f, flagId: '' })).toBeNull();
+    expect(estimateRequest({ ...f, event: ' ' })).toBeNull();
+    expect(estimateRequest({ ...f, kind: 'funnel', steps: 'view' })).toBeNull();
+    expect(estimateRequest({ ...f, mde: '0' })).toBeNull();
+    expect(estimateRequest({ ...f, mde: 'abc' })).toBeNull();
+    expect(estimateRequest({ ...f, baseline: '2,5' })?.baseline).toBe(0.025);
+    expect(estimateRequest({ ...f, baseline: '100' })?.baseline).toBeUndefined(); // not a rate: the field says so
+    expect([parseBaseline(''), parseBaseline('0'), parseBaseline('100'), parseBaseline('x')]).toEqual([undefined, null, null, null]);
+    expect([parseBaseline('0.001'), parseBaseline('99.999')]).toEqual([expect.closeTo(0.00001, 10), expect.closeTo(0.99999, 10)]); // both bounds the server takes
+  });
+  it('says how many people are missing and how long that takes', () => {
+    const at = { ...a, sampleRatio: { expected: { control: 0.5, b: 0.5 }, mismatch: false } };
+    const from = '2026-01-01T00:00:00Z', day = (n: number) => new Date(Date.parse(from) + n * 864e5).toISOString();
+    // 900 people in 9 days, 100 a day, 50 per variant: the slower one needs 600 more, 12 days.
+    expect(remaining(at, from, day(9))).toEqual({ missing: 1100, days: 12 });
+    expect(remaining(at, from, day(0.5))).toEqual({ missing: 1100, days: null });
+    expect(remaining({ ...at, minSampleSizePerVariant: null }, from, day(9))).toBeNull();
+    expect(remaining({ ...at, minSampleSizePerVariant: 401 }, from, day(9))).toEqual({ missing: 1, days: 1 });
+    expect(remaining({ ...at, minSampleSizePerVariant: 400 }, from, day(9))).toEqual({ missing: 0, days: null });
+    // A variant with no weight gets nobody: it is not waited for.
+    const three = { ...at, variants: [...at.variants, { ...at.variants[1], variant: 'off', exposed: 0 }], sampleRatio: { expected: { control: 0.5, b: 0.5, off: 0 }, mismatch: false } };
+    expect(remaining(three, from, day(9))).toEqual({ missing: 1100, days: 12 });
   });
   it('scales the forest plot around zero', () => {
     const f = forest(a);

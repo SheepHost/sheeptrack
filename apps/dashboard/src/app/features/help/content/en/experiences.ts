@@ -30,6 +30,8 @@ const guide: Guide = {
 - 5. **Minimum detectable effect %**: the smallest relative difference you care about, from 0.1 to 1000, 10 by default. It is used to compute the minimum sample.
 - 6. **Hypothesis**: free text, to keep the reason for the test.
 
+**Do you have enough visitors?** Once the flag and the goal are chosen, the dialog says how many people each version needs and how many days that takes at your current traffic. It is based on the last 30 days in the flag's environment. It warns you when the duration you chose is too short. If nobody has reached the goal yet, you can type the rate you expect. Treat it as a rough figure: a flag that targets only some visitors may take longer.
+
 The experiment is created as a **Draft**. **Start** moves it to **Running** and sets the start date: only exposures from that moment count. Any member role or higher can create and start an experiment. The **Delete** button removes a draft or a stopped experiment, with its results; a running one must be stopped first.
 
 Example: the flag \`buy-button\` has two variants, \`control\` and \`green\`. The goal is the \`purchase\` event, the duration 14 days, the minimum effect 10%.`,
@@ -40,7 +42,7 @@ Example: the flag \`buy-button\` has two variants, \`control\` and \`green\`. Th
       body: `Open the experiment and use **Refresh** to recompute while it runs.
 
 - **Exposed users** and **Conversions**: totals over all variants.
-- **Minimum sample per variant**: the number of users needed to detect the chosen minimum effect, with a 5% threshold (shared between the variants, see below) and 80% power. The bar shows the progress of the smallest variant. "Not reached yet: wait before deciding" means the numbers are too fragile.
+- **Minimum sample per variant**: the number of users needed to detect the chosen minimum effect, with a 5% threshold (shared between the variants, see below) and 80% power. The bar shows the progress of the smallest variant. Until it is full, the card says how many people are still needed and about how many more days: the numbers are too fragile to decide.
 - **Verdict**: "X is ahead" when the best variant is significant against the control, or its probability of being the best is above 95%. Every variant also needs enough conversions. Otherwise "Undecided so far". **Chi-square** gives the overall p value across all variants.
 
 The table has one row per variant:

@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post } from '@ne
 import { ApiTags } from '@nestjs/swagger';
 import { MinRole, Resource, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import type { TenantStore } from '../core/tenant-context.js';
-import { CreateExperimentDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
+import { CreateExperimentDto, EstimateExperimentDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
 import { ExperimentsService } from './experiments.service.js';
 
 @ApiTags('experiments')
@@ -15,6 +15,9 @@ export class ExperimentsController {
   @NoCapability()
   @Get() list(@Tenant() t: TenantStore, @Param('projectId') pid: string) { return this.svc.list(t.orgId!, pid); }
   @Post() create(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: CreateExperimentDto) { return this.svc.create(t.orgId!, pid, d, t.principal); }
+  /** Before creating: sample per variant and days at the current traffic. Reads only; POST because the goal can be a funnel. */
+  @Post('estimate') @HttpCode(200)
+  estimate(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: EstimateExperimentDto) { return this.svc.estimate(t.orgId!, pid, d); }
   @NoCapability()
   @Get(':id') get(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string) { return this.svc.get(t.orgId!, pid, id); }
   @Patch(':id') update(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Param('id') id: string, @Body() d: UpdateExperimentDto) { return this.svc.update(t.orgId!, pid, id, d, t.principal); }

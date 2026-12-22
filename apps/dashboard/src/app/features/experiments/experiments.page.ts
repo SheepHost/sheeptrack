@@ -7,6 +7,7 @@ import { GlobalFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
+import { ExpEstimate } from './exp-estimate';
 import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
@@ -17,7 +18,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
 
 @Component({
   selector: 'st-experiments-page',
-  imports: [ProjectGate, HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
+  imports: [ProjectGate, ExpEstimate, HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -64,6 +65,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
           <st-input [label]="t('exp.duration')" inputmode="numeric" [value]="form().durationDays" [error]="err('durationDays')" (valueChange)="set({ durationDays: $event })" />
           <st-input [label]="t('exp.mde')" inputmode="decimal" [value]="form().mde" [error]="err('mde')" (valueChange)="set({ mde: $event })" />
         </div>
+        @if (creating()) { <st-exp-estimate [project]="project()" [form]="form()" (baselineChange)="set({ baseline: $event })" /> }
         <st-input [label]="t('exp.hypothesis')" [value]="form().hypothesis" (valueChange)="set({ hypothesis: $event })" />
         @if (serverError(); as e) { <p class="err small" role="alert">{{ e }}</p> }
       </form>
@@ -126,7 +128,12 @@ export class ExperimentsPage {
 
   protected open(e: Experiment): void { void this.router.navigate(['/experiments', e.id], { queryParams: this.filters.params() }); }
   protected openNew(): void { this.form.set(emptyExpForm()); this.errors.set({}); this.serverError.set(''); this.creating.set(true); }
-  protected set(p: Partial<ExpForm>): void { this.form.update((f) => ({ ...f, ...p })); }
+  /** A rate typed for one goal says nothing about another: changing what is measured forgets it. */
+  protected set(p: Partial<ExpForm>): void {
+    const moved = 'flagId' in p || 'kind' in p || 'event' in p || 'steps' in p;
+    this.form.update((f) => ({ ...f, ...(moved ? { baseline: '' } : {}), ...p }));
+  }
+  protected readonly project = computed(() => this.filters.value().project ?? '');
   protected err(k: string): string { const e = this.errors()[k]; return e ? this.t('exp.err.' + e) : ''; }
 
   protected async create(): Promise<void> {

@@ -87,6 +87,12 @@ export interface ExperimentAnalysis {
 }
 export interface ExperimentResults { status: string; frozen: boolean; analysis: ExperimentAnalysis | null; flagKey?: string; from?: string; to?: string; winner?: string | null; shipped?: boolean; note?: string }
 export interface NewExperiment { name: string; flagId: string; goal: { kind: 'event' | 'funnel'; event?: string; steps?: { event: string }[] }; hypothesis?: string; durationDays?: number; mde?: number; alpha?: number }
+export interface ExperimentEstimateRequest { flagId: string; goal: NewExperiment['goal']; mde?: number; alpha?: number; baseline?: number }
+/** `measured`: rate seen over the last `days` days (null without history). `baseline`: the one used for the sample. */
+export interface ExperimentEstimate {
+  measured: number | null; baseline: number | null; people: number; days: number; share: number; targeted: boolean;
+  perVariant: number | null; daysNeeded: number | null; perDay: number; problem: 'no_split' | 'zero_rollout' | 'no_history' | 'too_high' | 'no_traffic' | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class ExperimentsApi {
@@ -94,6 +100,7 @@ export class ExperimentsApi {
   private url = (p: string, s = '') => apiUrl(`/projects/${seg(p)}/experiments${s}`);
   list(p: string) { return this.http.get<Experiment[]>(this.url(p)); }
   create(p: string, b: NewExperiment) { return this.http.post<Experiment>(this.url(p), b); }
+  estimate(p: string, b: ExperimentEstimateRequest) { return this.http.post<ExperimentEstimate>(this.url(p, '/estimate'), b); }
   start(p: string, id: string) { return this.http.post<Experiment>(this.url(p, `/${seg(id)}/start`), {}); }
   stop(p: string, id: string, winner?: string) { return this.http.post<Experiment>(this.url(p, `/${seg(id)}/stop`), winner ? { winner, ship: true } : {}); }
   results(p: string, id: string) { return this.http.get<ExperimentResults>(this.url(p, `/${seg(id)}/results`)); }

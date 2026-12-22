@@ -1,29 +1,68 @@
 // Pure helpers for experiments: creation payload, chart scales, duration.
 import { parseDecimal } from '../../core/forms';
-import type { ExperimentAnalysis, FlagVariant, NewExperiment } from '../../core/api-product';
+import type { ExperimentAnalysis, ExperimentEstimateRequest, FlagVariant, NewExperiment } from '../../core/api-product';
 
-export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string }
-export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10' });
+export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string; /** Current rate typed by hand (%), only when the goal has no history; not saved. */ baseline: string }
+export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10', baseline: '' });
 
 export const parseSteps = (text: string): string[] => text.split('\n').map((s) => s.trim()).filter(Boolean);
+
+/** The goal as the server takes it; null while it is incomplete. */
+export function buildGoal(f: ExpForm): NewExperiment['goal'] | null {
+  if (f.kind === 'event') return f.event.trim() ? { kind: f.kind, event: f.event.trim() } : null;
+  const steps = parseSteps(f.steps);
+  return steps.length >= 2 && steps.length <= 10 ? { kind: f.kind, steps: steps.map((event) => ({ event })) } : null;
+}
+
+/** The hand-typed current rate as a share; undefined when empty, null when it is not a rate. */
+export function parseBaseline(text: string): number | null | undefined {
+  if (!text.trim()) return undefined;
+  const x = parseDecimal(text) / 100;
+  return x >= 0.00001 && x <= 0.99999 ? x : null;
+}
+
+/** What to ask the server before creating: only conversion goals have a sample size. Null while the flag or the goal is missing. */
+export function estimateRequest(f: ExpForm): ExperimentEstimateRequest | null {
+  const goal = buildGoal(f);
+  if (!f.flagId || !goal) return null;
+  const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
+  if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) return null;
+  const baseline = parseBaseline(f.baseline);
+  return { flagId: f.flagId, goal, ...(mde ? { mde } : {}), ...(baseline ? { baseline } : {}) };
+}
+
+export interface Remaining {
+  /** People still to expose, all variants together. */
+  missing: number;
+  /** Days at the traffic seen so far; null before a full day of it. */
+  days: number | null;
+}
+/** What "sample not reached yet" means: how many people are missing and about how long that takes. Null without a sample size. */
+export function remaining(a: ExperimentAnalysis, from: string | null | undefined, to: string | null | undefined): Remaining | null {
+  const n = a.minSampleSizePerVariant;
+  if (!n) return null;
+  const share = (variant: string) => a.sampleRatio?.expected[variant] ?? 1 / a.variants.length;
+  // A variant with no weight gets nobody: there is nothing to wait for.
+  const short = a.variants.filter((v) => share(v.variant) > 0 && v.exposed < n);
+  const missing = short.reduce((sum, v) => sum + n - v.exposed, 0);
+  const elapsed = from && to ? (new Date(to).getTime() - new Date(from).getTime()) / 864e5 : 0;
+  const total = a.variants.reduce((sum, v) => sum + v.exposed, 0);
+  const days = missing && total && elapsed >= 1 ? Math.max(...short.map((v) => Math.ceil((n - v.exposed) / ((total / elapsed) * share(v.variant))))) : null;
+  return { missing, days };
+}
 
 /** Validates the creation form; `mde` is typed as a percentage (10 -> 0.1). */
 export function buildExperiment(f: ExpForm): { body?: NewExperiment; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
   if (!f.name.trim()) errors['name'] = 'required';
   if (!f.flagId) errors['flagId'] = 'required';
-  const goal: NewExperiment['goal'] = { kind: f.kind };
-  if (f.kind === 'event') {
-    if (!f.event.trim()) errors['event'] = 'required'; else goal.event = f.event.trim();
-  } else {
-    const steps = parseSteps(f.steps);
-    if (steps.length < 2 || steps.length > 10) errors['steps'] = 'steps'; else goal.steps = steps.map((event) => ({ event }));
-  }
+  const goal = buildGoal(f);
+  if (!goal) errors[f.kind === 'event' ? 'event' : 'steps'] = f.kind === 'event' ? 'required' : 'steps';
   const days = f.durationDays.trim() === '' ? undefined : Number(f.durationDays);
   if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 365)) errors['durationDays'] = 'days';
   const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
   if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) errors['mde'] = 'mde';
-  if (Object.keys(errors).length) return { errors };
+  if (!goal || Object.keys(errors).length) return { errors };
   return { errors, body: { name: f.name.trim(), flagId: f.flagId, goal, ...(f.hypothesis.trim() ? { hypothesis: f.hypothesis.trim() } : {}), ...(days ? { durationDays: days } : {}), ...(mde ? { mde } : {}) } };
 }
 

@@ -30,6 +30,8 @@ const guide: Guide = {
 - 5. **Effet minimal détectable %** : la plus petite différence relative qui vous intéresse, de 0,1 à 1000, 10 par défaut. Elle sert à calculer l'échantillon minimal.
 - 6. **Hypothèse** : texte libre, pour garder la raison du test.
 
+**Avez-vous assez de visiteurs ?** Dès que le flag et l'objectif sont choisis, la fenêtre indique combien de personnes il faut dans chaque version et combien de jours cela prendra au rythme actuel. Le calcul part des 30 derniers jours, dans l'environnement du flag. Si la durée choisie est trop courte, un message le dit. Si personne n'a encore atteint l'objectif, vous pouvez saisir le taux que vous attendez. C'est un ordre de grandeur : avec un flag qui cible une partie des visiteurs, cela peut prendre plus longtemps.
+
 L'expérience est créée en **Brouillon**. **Démarrer** la passe **En cours** et fixe la date de départ : seules les expositions à partir de cet instant comptent. Tout rôle membre ou supérieur peut créer et démarrer une expérience. Le bouton **Supprimer** efface un brouillon ou une expérience terminée, avec ses résultats ; une expérience en cours doit d'abord être arrêtée.
 
 Exemple : le flag \`bouton-achat\` a deux variantes, \`control\` et \`vert\`. L'objectif est l'événement \`purchase\`, la durée 14 jours, l'effet minimal 10 %.`,
@@ -40,7 +42,7 @@ Exemple : le flag \`bouton-achat\` a deux variantes, \`control\` et \`vert\`. L'
       body: `Ouvrez l'expérience et utilisez **Actualiser** pour recalculer pendant qu'elle tourne.
 
 - **Utilisateurs exposés** et **Conversions** : totaux sur toutes les variantes.
-- **Échantillon minimal par variante** : le nombre d'utilisateurs nécessaires pour détecter l'effet minimal choisi, avec un seuil de 5 % (partagé entre les variantes, voir plus bas) et une puissance de 80 %. La barre montre l'avancement de la plus petite variante. « Pas encore atteint : attendez avant de décider » signifie que les chiffres sont trop fragiles.
+- **Échantillon minimal par variante** : le nombre d'utilisateurs nécessaires pour détecter l'effet minimal choisi, avec un seuil de 5 % (partagé entre les variantes, voir plus bas) et une puissance de 80 %. La barre montre l'avancement de la plus petite variante. Tant qu'elle n'est pas pleine, la carte dit combien de personnes manquent et environ combien de jours il faut encore : les chiffres sont trop fragiles pour décider.
 - **Verdict** : « X est en tête » quand la meilleure variante est significative face au contrôle, ou que sa probabilité d'être la meilleure dépasse 95 %. Il faut aussi assez de conversions dans chaque variante. Sinon « Pas de décision à ce stade ». Le **Chi²** donne la valeur p globale entre toutes les variantes.
 
 Le tableau, une ligne par variante :
