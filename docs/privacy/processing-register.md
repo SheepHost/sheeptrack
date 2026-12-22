@@ -12,13 +12,13 @@
 | Processor | [SheepTrack publisher], [contact] |
 | Purposes | usage analysis, error diagnosis, replay, feature flags |
 | Data subjects | visitors of the site or application [name] |
-| Categories of data | usage events, anonymous identifier, masked session recording, identifier and traits (if consent), consent log, IP (geolocation then deletion) |
+| Categories of data | usage events, random browser identifier (pseudonymous), session recording with form fields masked, user identifier and traits (if consent), consent log; the IP address is used for the country and not stored |
 | Sensitive data | none collected deliberately; masking of inputs and sensitive content by default |
-| Legal basis | consent (replay, identification); legitimate interest (anonymous measurement): to be confirmed |
-| Retention period | [X] days for events, [Y] days for replay, 395 days for the consent log |
+| Legal basis | consent (full measurement, replay, identification); legitimate interest for the strict exempt measurement (page views, clicks, scroll depth, nothing stored in the browser), if your use meets the CNIL exemption: to be confirmed |
+| Retention period | [X] days for events (760 at most with exempt measurement), [Y] days for replay, [395] days for the consent log, [365] days for the audit log, 14 days for backups |
 | Recipients | authorized staff of the controller; hosting processor |
-| Transfers outside the EU | [none] |
-| Security measures | TLS, encryption at rest, per-organization RLS, argon2id, audit log, non-root containers without the Docker socket |
+| Transfers outside the EU | **[host: none, or the provider and the safeguard]** |
+| Security measures | TLS, encryption of stored secrets, per-organization RLS, argon2id password hashing, audit log, non-root containers without the Docker socket; **[host: disk encryption, restore tests, only if in place]** |
 | Data protection impact assessment (DPIA) | [to be assessed: replay is processing likely to result in a high risk] |
 
 ## History
