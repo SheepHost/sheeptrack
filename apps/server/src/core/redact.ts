@@ -82,12 +82,12 @@ export function errMessage(e: unknown): string {
  */
 export function redactLogArgs<T extends unknown[]>(args: T): T {
   return args.map((a) => {
-    const out = redactLogValue(a);
-    if (a === null || typeof a !== 'object' || a instanceof Error || Array.isArray(a)) return out;
+    if (a === null || typeof a !== 'object' || a instanceof Error || Array.isArray(a)) return redactLogValue(a);
     const { req, res } = a as { req?: unknown; res?: unknown };
-    if (req instanceof IncomingMessage) (out as { req: unknown }).req = req;
-    if (res instanceof ServerResponse) (out as { res: unknown }).res = res;
-    return out;
+    const kept = { ...(req instanceof IncomingMessage && { req }), ...(res instanceof ServerResponse && { res }) };
+    // not walked either: they hold the whole connection, and the error of the request (res.err) a second time
+    const rest = Object.fromEntries(Object.entries(a).filter(([k]) => !(k in kept)));
+    return { ...kept, ...(redactLogValue(rest) as object) };
   }) as T;
 }
 
@@ -97,23 +97,38 @@ export const logSerializers = {
   res: (r: { statusCode: number }) => ({ statusCode: r.statusCode }),
 };
 
+/** The piece of the text that JSON.parse quotes when it fails: `Unexpected token 'h', ..."word": hunter2}" is not valid JSON`. */
+const JSON_QUOTE = /Unexpected (?:token|non-whitespace character)[^]*? is not valid JSON/;
+
+/** Message or stack of an error. When it comes from reading a request body, what JSON.parse quotes of that body is left out. */
+const errorText = (s: string, fromBody: boolean): string => redactText(fromBody ? s.replace(JSON_QUOTE, 'Unexpected text, the body is not valid JSON') : s);
+
 /** Redacts every string inside a log argument (objects and errors included). Bounded depth, cycle-safe, never throws. */
-export function redactLogValue(v: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+export function redactLogValue(v: unknown, depth = 0, seen = new WeakMap<object, unknown>()): unknown {
   if (typeof v === 'string') return redactText(v);
   if (v === null || typeof v !== 'object' || depth > 4) return v;
-  if (seen.has(v)) return v;
-  seen.add(v);
+  if (seen.has(v)) return seen.get(v); // the redacted copy, never the original
   if (v instanceof Error) {
     const copy = Object.create(Object.getPrototypeOf(v)) as Error;
+    seen.set(v, copy);
+    // The body parser hangs the whole request body on its error (a password, a visitor's data, megabytes of it): never logged.
+    const fromBody = 'body' in v;
     for (const k of Object.getOwnPropertyNames(v)) {
+      if (k === 'body') continue;
       const d = Object.getOwnPropertyDescriptor(v, k)!;
-      if ('value' in d) d.value = k === 'message' || k === 'stack' ? redactText(String(d.value)) : redactLogValue(d.value, depth + 1, seen);
+      if ('value' in d) d.value = k === 'message' || k === 'stack' ? errorText(String(d.value), fromBody) : redactLogValue(d.value, depth + 1, seen);
       Object.defineProperty(copy, k, d);
     }
     return copy;
   }
-  if (Array.isArray(v)) return v.map((x) => redactLogValue(x, depth + 1, seen));
+  if (Array.isArray(v)) {
+    const list: unknown[] = [];
+    seen.set(v, list);
+    for (const x of v) list.push(redactLogValue(x, depth + 1, seen));
+    return list;
+  }
   const out: Record<string, unknown> = {};
+  seen.set(v, out);
   for (const [k, x] of Object.entries(v)) out[k] = redactLogValue(x, depth + 1, seen);
   return out;
 }

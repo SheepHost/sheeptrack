@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Request, Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { Writable } from 'node:stream';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -101,6 +101,10 @@ test('errMessage / redactLogValue: strings, errors, nested objects, cycles', () 
   assert.equal(out.msg, 'ip [ip]');
   assert.deepEqual((out.nested as { list: unknown[] }).list, ['[email]', 3, null]);
   assert.equal(out.n, 5);
+  assert.equal(out.self, out, 'a cycle leads back to the redacted copy');
+  const twice = redactLogValue({ a: e, b: { again: e }, list: [o.nested, o.nested] }) as { a: Error; b: { again: Error }; list: { list: unknown[] }[] };
+  assert.equal(twice.b.again.message, 'lookup [email] failed', 'a value met twice is redacted both times');
+  assert.equal(twice.list[1]!.list[0], '[email]');
   assert.equal(redactLogValue(undefined), undefined);
   let deep: Record<string, unknown> = { s: 'a@b.io' };
   for (let i = 0; i < 20; i++) deep = { deep };
@@ -140,6 +144,28 @@ test('request log: the real status is written, and no header, cookie, query stri
   assert.deepEqual(lines.map((l) => JSON.parse(l).res), [{ statusCode: 418 }, { statusCode: 404 }]);
   assert.equal(JSON.parse(lines[0]).req.url, '/api/v1/share/[token]');
   for (const secret of ['short-secret', 'csrf-secret', 'qs-secret', TOKEN, JWT, 'cookie', 'authorization']) assert.ok(!lines.join('').includes(secret), secret);
+});
+
+test('request log: a body that is not JSON is never written, whole or quoted in the error message', async () => {
+  const lines: string[] = [];
+  const sink = new Writable({ write(c, _e, cb) { lines.push(String(c)); cb(); } });
+  const http = pinoHttp({ hooks: { logMethod(args, method) { method.apply(this, redactLogArgs(args)); } }, serializers: logSerializers }, sink);
+  const app = express();
+  app.use(http, express.json({ limit: '3mb' }));
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => { res.err = err; res.status(400).end(); });
+  const server = createServer(app);
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/auth/login`;
+  // Express keeps the error on the response too (res.err), as nestjs-pino does.
+  const bodies = ['{"password":"hunter2-secret', '{"password": hunter2-secret}', '{"p":1} hunter2-secret', 'hunter2-secret', '{"password": hunter2-secret\n}', '{"csv":"' + 'x'.repeat(2_000_000)];
+  for (const body of bodies) assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status, 400);
+  await new Promise((ok) => server.close(ok));
+  assert.equal(lines.length, bodies.length);
+  for (const [i, line] of lines.entries()) {
+    assert.ok(!/hunter|secret|xxx/.test(line), `${bodies[i]!.slice(0, 40)}: ${line.slice(0, 600)}`);
+    assert.ok(line.length < 5000, `${line.length} characters`);
+    assert.match(JSON.parse(line).err.message, /JSON/, 'the reason stays readable');
+  }
 });
 
 function run(https: boolean) {
