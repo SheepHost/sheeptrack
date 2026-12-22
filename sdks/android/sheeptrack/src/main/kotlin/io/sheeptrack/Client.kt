@@ -355,7 +355,8 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     }
 
     private fun build(event: String, props: Map<String, Any?>?, session: String?, now: Long) = IngestEvent(
-        uuid7(now), event, isoTs(now), user ?: anon, identified = user != null, sessionId = session, environment = env,
+        // Strict measurement is anonymous whatever state is around: a user id never goes out with it (the server refuses it as well).
+        uuid7(now), event, isoTs(now), (if (strict()) null else user) ?: anon, identified = user != null && !strict(), sessionId = session, environment = env,
         props = device.context() + screenProps() + (props ?: emptyMap()),
     )
 
@@ -375,7 +376,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
 
     /** Events kept while the config was unknown, once it says the measurement is strict: only STRICT_EVENTS stay, marked. */
     private fun strictBuffer() = synchronized(lock) {
-        buffer.removeAll { it.event !in STRICT_EVENTS }
+        buffer.removeAll { it.event !in STRICT_EVENTS || it.identified }
         for (i in buffer.indices) { val e = buffer[i]; if (e.props?.get("\$strict") != true) buffer[i] = e.copy(props = e.props.orEmpty() + ("\$strict" to true)) }
     }
 
