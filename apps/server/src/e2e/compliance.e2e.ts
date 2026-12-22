@@ -606,27 +606,32 @@ test('exempt measurement keeps events 760 days at most: a longer change is refus
   const A = await newOrg('exempt-retention');
   const pid = A.project.id, patch = (days: number) => A.client.req('PATCH', `/api/v1/projects/${pid}`, { retentionEventsDays: days });
   const saved = async () => (await q('SELECT retention_events_days d FROM projects WHERE id = $1', [pid])).rows[0].d;
-  // Exempt measurement off (the default banner): any duration up to 3650.
-  assert.equal((await patch(3650)).status, 200);
-  // Turned on while the project keeps 3650 days: allowed, and nothing is shortened behind the owner's back.
-  assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: true } })).status, 200);
-  assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
-  assert.equal(await saved(), 3650);
-  assert.equal((await patch(3650)).status, 200, 'the same value sent again (a form saving every field) goes through');
-  assert.equal((await patch(1000)).status, 200, 'shorter, even if still above the limit');
-  const refused = await patch(1001);
-  assert.equal(refused.status, 400);
-  assert.match(refused.json.message, /exempt measurement is on/);
-  assert.equal(await saved(), 1000);
-  assert.equal((await patch(760)).status, 200);
-  assert.equal((await patch(761)).status, 400, 'just above the limit');
-  assert.equal((await patch(760)).status, 200);
-  assert.equal((await patch(1)).status, 200);
-  assert.equal((await patch(760)).status, 200, 'back up to the limit');
-  // Switched off again: the limit goes with it.
-  assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: false } })).status, 200);
-  assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
-  assert.equal((await patch(3650)).status, 200);
+  // The longest retention of the instance decides which partitions go: the project must not keep 3650 days for the next tests.
+  try {
+    // Exempt measurement off (the default banner): any duration up to 3650.
+    assert.equal((await patch(3650)).status, 200);
+    // Turned on while the project keeps 3650 days: allowed, and nothing is shortened behind the owner's back.
+    assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: true } })).status, 200);
+    assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+    assert.equal(await saved(), 3650);
+    assert.equal((await patch(3650)).status, 200, 'the same value sent again (a form saving every field) goes through');
+    assert.equal((await patch(1000)).status, 200, 'shorter, even if still above the limit');
+    const refused = await patch(1001);
+    assert.equal(refused.status, 400);
+    assert.match(refused.json.message, /exempt measurement is on/);
+    assert.equal(await saved(), 1000);
+    assert.equal((await patch(760)).status, 200);
+    assert.equal((await patch(761)).status, 400, 'just above the limit');
+    assert.equal((await patch(760)).status, 200);
+    assert.equal((await patch(1)).status, 200);
+    assert.equal((await patch(760)).status, 200, 'back up to the limit');
+    // Switched off again: the limit goes with it.
+    assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: false } })).status, 200);
+    assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+    assert.equal((await patch(3650)).status, 200);
+  } finally {
+    await q('UPDATE projects SET retention_events_days = 395 WHERE id = $1', [pid]);
+  }
 });
 
 test('retention: invitations go 30 days after they expired, operator audit entries after a year (and the app role cannot cut it shorter)', async () => {
