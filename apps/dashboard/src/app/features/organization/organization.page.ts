@@ -72,7 +72,8 @@ export const inviteErrorKey = (err: unknown): string => {
         } @else { <st-empty-state [title]="t('org.none')" [description]="ws.noOrg() ? t('org.none.ask') : ''" /> }
       } @else {
         @if (detail()?.deletionScheduledAt; as at) { <p class="card" role="status" data-test="deletion-notice">{{ t('org.data.deletePending', { date: i18n.date(at) }) }}</p> }
-        <div class="scroll"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
+        <div class="scroll wide"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
+        <st-select class="narrow" [label]="t('nav.organization')" [hideLabel]="true" [options]="tabs()" [(value)]="tab" />
 
         @switch (tab()) {
           @case ('members') {
@@ -114,7 +115,7 @@ export const inviteErrorKey = (err: unknown): string => {
                           </select>
                         }
                       }
-                      @case ('actions') { @if (canChange(row)) { <button st-button size="sm" variant="danger" type="button" (click)="removing.set(row)">{{ t('org.remove') }}</button> } }
+                      @case ('actions') { @if (canChange(row) && !(auth.tenancy() === 'multi' && row.userId === auth.user()?.id)) { <button st-button size="sm" type="button" (click)="removing.set(row)">{{ t('org.remove') }}</button> } }
                     }
                   </ng-template>
                 </st-table>
@@ -132,7 +133,7 @@ export const inviteErrorKey = (err: unknown): string => {
                         @if (manageMembers()) {
                         <span class="row tight">
                           <button st-button size="sm" type="button" (click)="resend(row)">{{ t('org.resend') }}</button>
-                          <button st-button size="sm" variant="danger" type="button" (click)="revoking.set(row)">{{ t('org.revoke') }}</button>
+                          <button st-button size="sm" type="button" (click)="revoking.set(row)">{{ t('org.revoke') }}</button>
                         </span>
                         }
                       }
@@ -228,6 +229,8 @@ export const inviteErrorKey = (err: unknown): string => {
     .first { max-width: 40rem; justify-self: center; width: 100%; }
     .code { margin: var(--sp-3) 0 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
     .scroll { overflow-x: auto; } .card { min-width: 0; }
+    /* Nine sections do not fit a phone or a narrow tablet: a list names them all, where a strip would hide most of them. */
+    .narrow { display: none; } @media (max-width: 900px) { .wide { display: none; } .narrow { display: block; justify-self: stretch; } }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .sel:disabled, .sel[aria-busy=true] { opacity: .6; } .block { display: block; margin-top: var(--sp-1); max-width: 32ch; }
