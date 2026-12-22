@@ -10,7 +10,7 @@ let uid = 0;
     <label [for]="id">{{ label() }}</label>
     <input [id]="id" [type]="type()" [placeholder]="placeholder()" [value]="value()" [autocomplete]="autocomplete()"
       [required]="required()" [attr.aria-invalid]="error() ? true : null" [attr.aria-describedby]="error() ? id + '-err' : null"
-      [attr.inputmode]="inputmode() || null" (input)="value.set($any($event.target).value)" />
+      [attr.inputmode]="inputmode() || null" [attr.maxlength]="maxlength()" (input)="value.set($any($event.target).value)" />
     @if (error()) { <p class="err small" [id]="id + '-err'" role="alert">{{ error() }}</p> }
   `,
   styles: `
@@ -36,5 +36,7 @@ export class Input {
   readonly required = input(false);
   readonly autocomplete = input('off');
   readonly inputmode = input('');
+  /** Longest text the server accepts: the field stops there. */
+  readonly maxlength = input<number | null>(null);
   protected readonly id = `st-in-${uid++}`;
 }

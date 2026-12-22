@@ -26,7 +26,7 @@ const CLAIM_MS = 5 * 60_000;
     <st-project-gate><div class="page">
       <st-back-link link="/errors" [query]="global.params()" [label]="t('nav.errors')" />
       @if (detail.error()) {
-        <st-load-error (retry)="detail.reload()" />
+        <st-load-error [error]="detail.error()" (retry)="detail.reload()" />
       } @else {
         <st-skeleton [loading]="!issue()" [lines]="8">
           @if (issue(); as i) {
@@ -35,7 +35,7 @@ const CLAIM_MS = 5 * 60_000;
               <h1 class="title">{{ i.title }}</h1>
               <p dh-meta>
                 <st-badge [tone]="tone(i.status)">{{ t('errors.s.' + i.status) }}</st-badge>
-                <span class="num">{{ t('errors.occurrences', { n: num(i.count) }) }}</span>
+                <span class="num">{{ i.count === 1 ? t('errors.occurrences.one') : t('errors.occurrences', { n: num(i.count) }) }}</span>
                 <span>{{ t('errors.col.first') }} {{ i18n.date(i.firstSeen) }}</span>
                 <span>{{ t('errors.col.last') }} {{ i18n.date(i.lastSeen) }}</span>
                 @if (i.versions.length) { <span class="vers">@for (v of i.versions; track v) { <st-badge>{{ v }}</st-badge> }</span> }
@@ -111,7 +111,7 @@ const CLAIM_MS = 5 * 60_000;
                 <a class="card sess" routerLink="/sessions/{{ s.id }}" [queryParams]="s.hasReplay && s.errorAt ? replayParams(s.errorAt) : global.params()">
                   <code class="who">{{ s.distinctId }}</code>
                   <span class="facts small muted"><span>{{ i18n.date(s.startedAt) }}</span><span class="num">{{ dur(s.durationMs) }}</span>
-                    @if (s.occurrences) { <span>{{ t('errors.occurrences', { n: num(s.occurrences) }) }}</span> }</span>
+                    @if (s.occurrences) { <span>{{ s.occurrences === 1 ? t('errors.occurrences.one') : t('errors.occurrences', { n: num(s.occurrences) }) }}</span> }</span>
                   @if (s.hasReplay) { <st-badge class="rb" tone="primary">{{ t(s.errorAt ? 'errors.watchAtError' : 'sessions.replay') }}</st-badge> }
                 </a>
               } @empty { <p class="muted small">{{ t('errors.noSessions') }}</p> }
@@ -230,7 +230,7 @@ export class ErrorDetailPage {
     this.issue.set(withStatus(prev, to)); this.busy.set(true);
     try { const next = await this.api.setIssueStatus(p, prev.id, to); if (this.issue()?.id === prev.id) this.issue.set(next); } catch (e) {
       if (this.issue()?.id === prev.id) this.issue.set(prev);
-      this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error');
+      this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.saveFailed'), 'error');
     } finally { this.busy.set(false); }
   }
 }

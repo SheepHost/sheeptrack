@@ -24,13 +24,14 @@ export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: numb
  * per day of the project's zone: a bound given as an instant names the day it falls on there (`to` is exclusive), a plain date is that day.
  */
 export function dayRange(tz: string, from?: string, to?: string, now = new Date()) {
-  const day = (given: string | undefined, at: Date) => (given && /^\d{4}-\d{2}-\d{2}$/.test(given) ? given : localDay(at, tz));
+  const isDay = (v?: string): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const t = to ? new Date(to) : now;
   const f = from ? new Date(from) : new Date(t.getTime() - 30 * 86400_000);
   if (!(f <= t)) throw new BadRequestException('dateFrom must be before dateTo');
-  const out = { from: day(from, f), to: day(to, to && t > f ? new Date(t.getTime() - 1) : t) };
-  if (Date.parse(out.to) - Date.parse(out.from) > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
-  return out;
+  const first = isDay(from) ? from : localDay(f, !from && isDay(to) ? 'UTC' : tz); // 30 days before a plain date: plain dates too
+  const last = isDay(to) ? to : localDay(to ? new Date(t.getTime() - 1) : t, tz);
+  if (Date.parse(last) - Date.parse(first) > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
+  return { from: first, to: last < first ? first : last };
 }
 
 @Injectable()

@@ -37,7 +37,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
           @switch (col.key) {
             @case ('title') { <strong class="title" [title]="row.title">{{ row.title }}</strong> }
             @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('errors.s.' + row.status) }}</st-badge> }
-            @case ('versions') { <span class="vers">@for (v of row.versionList; track v) { <st-badge>{{ v }}</st-badge> }</span> }
+            @case ('versions') { @if (row.versionList.length) { <span class="vers">@for (v of row.versionList; track v) { <st-badge>{{ v }}</st-badge> }</span> } }
             @case ('firstSeen') { <span class="nw">{{ row.firstSeen }}</span> }
             @case ('lastSeen') { <span class="nw">{{ row.lastSeen }}</span> }
             @case ('replay') {
@@ -59,6 +59,8 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
     .page { grid-template-columns: minmax(0, 1fr); }
     .filters { align-items: end; } .search { flex: 1 1 240px; min-width: min(100%, 240px); }
     .title { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    /* without the first sighting and the versions (see columns), the title takes what the other columns leave */
+    @container st-table (max-width: 1000px) { .title { max-width: max(34ch, 100cqw - 540px); } }
     /* stacked rows (phones): the title may take the whole line */
     @container st-table (max-width: 560px) { .title { display: block; max-width: 100%; } }
     .play { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text); vertical-align: middle; transition: transform var(--dur-fast) var(--ease); }

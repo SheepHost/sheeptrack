@@ -42,6 +42,13 @@ test('list: a cursor becomes "strictly after that row" combined with the other f
   assert.deepEqual(calls[0].orderBy, [{ count: 'desc' }, { id: 'desc' }]);
 });
 
+test('list: a period keeps the issues alive during it, one that went on afterwards included', async () => {
+  const { svc, calls } = listFixture([]);
+  await svc.list('p', { from: '2026-01-01T00:00:00Z', to: '2026-01-08T00:00:00Z' });
+  assert.deepEqual(calls[0].where.lastSeen, { gte: new Date('2026-01-01T00:00:00Z') });
+  assert.deepEqual(calls[0].where.firstSeen, { lte: new Date('2026-01-08T00:00:00Z') });
+});
+
 test('list: an invalid cursor, or one from another sort, is a 400 and runs no query', async () => {
   const { svc, calls } = listFixture([]);
   for (const cursor of ['x', ID(1), encodeCursor('firstSeen', issue(1))]) {

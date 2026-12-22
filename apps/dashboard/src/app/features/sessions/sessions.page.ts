@@ -13,8 +13,8 @@ import { Badge, Button, Column, Icon, Input, Option, Select, Sheet, Table, Toast
 import { Autocomplete } from '../observe/autocomplete';
 import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
-import { SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
-import { listReturn } from './list-return';
+import { PLAYLIST_NAME_MAX, SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
+import { ListPager, listPager, listReturn } from './list-return';
 import { QUEUE_NAV_STATE, ReplayQueue } from './replay-queue';
 import { SessionsTabs } from './sessions-tabs';
 import { ProjectGate } from '../observe/project-gate';
@@ -56,7 +56,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
 
       @if (f().playlist) {
         <div class="card scope row">
-          <span>{{ t('playlists.collection') }} : <strong>{{ playlistName() }}</strong></span>
+          <span class="scope-name"><span class="muted">{{ t('playlists.collection') }}</span>&ngsp;<strong>{{ playlistName() }}</strong><span class="small muted">{{ t('playlists.scopeHint') }}</span></span>
           <button st-button size="sm" variant="ghost" type="button" (click)="patch({ playlist: null })">{{ t('playlists.leave') }}</button>
         </div>
       }
@@ -94,8 +94,8 @@ const PHONE_QUERY = '(max-width: 1100px)';
       } @else {
         @if (!(phone() && rows().length)) {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
-          [emptyTitle]="count() ? t('sessions.noMatch') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
-          [emptyText]="count() ? '' : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
+          [emptyTitle]="count() ? t('sessions.noMatch') : f().playlist ? t('playlists.emptyCollection') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
+          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') {
@@ -164,7 +164,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
     <st-sheet [(open)]="saveOpen" [title]="t('playlists.saveFilters')">
       <form class="stack" (submit)="saveFilters($event)">
         <p class="small muted">{{ t('playlists.saveHint') }}</p>
-        <st-input [label]="t('playlists.name')" [(value)]="saveName" [required]="true" />
+        <st-input [label]="t('playlists.name')" [(value)]="saveName" [required]="true" [maxlength]="nameMax" />
       </form>
       <ng-container sheet-actions>
         <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!saveName().trim()" (click)="saveFilters()">{{ t('playlists.save') }}</button>
@@ -201,8 +201,9 @@ const PHONE_QUERY = '(max-width: 1100px)';
     .page-cell { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .nw { white-space: nowrap; }
     .pager { justify-content: flex-end; }
+    .scope-name { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; } .scope-name .small { display: block; }
     .scope { justify-content: space-between; padding: var(--sp-2) var(--sp-4); }
-    .unseen { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
+    .unseen { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--primary); margin-right: var(--sp-2); vertical-align: middle; }
     .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   `,
 })
@@ -240,7 +241,7 @@ export class SessionsPage {
    * 400 "Invalid cursor"). The effect below only forgets the stack, so that coming back to earlier filters does not revive an old page.
    */
   private readonly scope = computed(() => JSON.stringify([this.f(), this.global.value()]));
-  private readonly pager = signal<{ scope: string; cursors: (string | null)[]; index: number }>({ scope: '', cursors: [null], index: 0 });
+  private readonly pager = signal<ListPager>(this.returning() ?? { scope: '', cursors: [null], index: 0 });
   private readonly page = computed(() => { const p = this.pager(), scope = this.scope(); return p.scope === scope ? p : { scope, cursors: [null], index: 0 }; });
   protected readonly index = computed(() => this.page().index);
   /** A string, compared by value: a pager that is reset to page one again does not restart the request. */
@@ -259,7 +260,8 @@ export class SessionsPage {
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
   });
-  protected readonly received = everReceived(() => !this.count() && valueOf(this.list)?.items.length === 0);
+  /** Asked for an empty list without filters; not for an empty collection, which says nothing about the project. */
+  protected readonly received = everReceived(() => !this.count() && !this.f().playlist && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;
 
   constructor() {
@@ -268,7 +270,7 @@ export class SessionsPage {
       mq.addEventListener('change', on);
       inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', on));
     }
-    effect(() => { this.scope(); untracked(() => { if (this.pager().scope !== '') this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
+    effect(() => { const s = this.scope(); untracked(() => { if (!['', s].includes(this.pager().scope)) this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
   }
 
   protected readonly sortOptions = computed(() => SORTS.map((v) => ({ value: v, label: this.t('sessions.sort.' + v) })));
@@ -351,6 +353,7 @@ export class SessionsPage {
 
   protected readonly saveOpen = signal(false);
   protected readonly saveName = signal('');
+  protected readonly nameMax = PLAYLIST_NAME_MAX;
   protected readonly busy = signal(false);
 
   protected async saveFilters(e?: Event): Promise<void> {
@@ -371,11 +374,17 @@ export class SessionsPage {
     try { await this.api.removeFromPlaylist(p, pl, id); this.list.reload(); } catch (err) { this.fail(err); }
   }
 
-  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }
+  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.saveFailed'), 'error'); }
 
   private go(q: Record<string, unknown>): void { void this.router.navigate([], { queryParams: q, queryParamsHandling: 'merge' }); }
   protected patch(p: Partial<SessionFilters>): void { this.go(serializeSessionFilters(p)); }
   protected reset(): void { this.go(serializeSessionFilters(Object.fromEntries([...TEXT_KEYS, ...TRI_KEYS].map((k) => [k, null])))); }
+
+  /** The page a session was opened from, when coming straight back from it (any other way in starts at page one). */
+  private returning(): ListPager | null {
+    const nav = this.router.currentNavigation() ?? this.router.lastSuccessfulNavigation();
+    return /^\/sessions\/./.test(nav?.previousNavigation?.finalUrl?.toString() ?? '') ? listPager() : null;
+  }
 
   protected next(): void {
     const c = valueOf(this.list)?.nextCursor, p = this.page();
@@ -388,7 +397,7 @@ export class SessionsPage {
       // The player chains to the next session of this list (or collection) when autoplay is on.
       this.queue.set({ project: g.project, ids: page.items.map((i) => i.id), query: { ...page.query, cursor: undefined }, nextCursor: page.nextCursor, playlist: this.f().playlist });
     }
-    if (g.project) listReturn.set({ project: g.project, url: this.router.url });
+    if (g.project) { listReturn.set({ project: g.project, url: this.router.url }); listPager.set(this.page()); }
     void this.router.navigate(['/sessions', row.id], { queryParams: this.global.params(), state: QUEUE_NAV_STATE });
   }
 }

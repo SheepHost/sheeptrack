@@ -10,6 +10,7 @@ import { BackLink, Button, ConfirmSheet, Icon, Input, Select, Sheet, Toasts, Tog
 import { Ellipsis } from 'lucide-angular';
 import { valueOf } from '../observe/format';
 import { backQuery, listReturn } from './list-return';
+import { PLAYLIST_NAME_MAX } from './sessions.logic';
 import { QUEUE_NAV_STATE, ReplayQueue, isQueueNavigation } from './replay-queue';
 import { SessionComments } from './session-comments';
 import { ReplaySource, SessionReplay } from './session-replay';
@@ -51,14 +52,16 @@ import { SessionAiSummary } from './session-ai-summary';
     <st-sheet [(open)]="shareOpen" [title]="t('sessions.share')">
       <div class="stack">
         <p class="small muted">{{ t('sessions.shareHint') }}</p>
-        <st-select [options]="expiryOptions" [(value)]="expiry" [label]="t('sessions.shareExpiry')" />
         @if (link(); as l) {
           <st-input [label]="t('sessions.shareLink')" [value]="l.url" />
           <p class="small muted">{{ t('sessions.shareCreated') }}</p>
+        } @else {
+          <st-select [options]="expiryOptions" [(value)]="expiry" [label]="t('sessions.shareExpiry')" />
         }
       </div>
       <ng-container sheet-actions>
         @if (link(); as l) {
+          <button st-button type="button" (click)="link.set(null)">{{ t('sessions.shareAnother') }}</button>
           <button st-button variant="primary" type="button" (click)="toasts.copy(l.url, 'sessions.copied')">{{ t('sessions.copy') }}</button>
         } @else {
           <button st-button variant="primary" type="button" [loading]="busy()" (click)="createLink()">{{ t('sessions.shareCreate') }}</button>
@@ -70,13 +73,13 @@ import { SessionAiSummary } from './session-ai-summary';
       <div class="stack">
         @if (collections.hasValue()) {
           @for (c of collectionList(); track c.id) {
-            <st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending().has(c.id)" [disabled]="pending().has(c.id)" />
+            <label class="row coll"><st-toggle [checked]="!!c.contains" (checkedChange)="toggleCollection(c, $event)" [label]="c.name" [busy]="pending().has(c.id)" [disabled]="pending().has(c.id)" /> <span>{{ c.name }}</span></label>
           } @empty {
             <p class="small muted">{{ t('playlists.noCollection') }}</p>
           }
         }
         <form class="row new" (submit)="createCollection($event)">
-          <st-input [label]="t('playlists.newCollection')" [(value)]="newName" />
+          <st-input [label]="t('playlists.newCollection')" [(value)]="newName" [maxlength]="nameMax" />
           <button st-button type="submit" [disabled]="!newName().trim()" [loading]="busy()">{{ t('playlists.create') }}</button>
         </form>
       </div>
@@ -87,6 +90,7 @@ import { SessionAiSummary } from './session-ai-summary';
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .new { align-items: end; } .new st-input { flex: 1; }
+    .coll { flex-wrap: nowrap; min-height: var(--hit); } .coll span { min-width: 0; overflow-wrap: anywhere; }
     .more-btn { anchor-name: --st-replay-more; }
     /* Top layer (native popover: Escape and a click outside close it), under the button where anchor positioning exists. */
     .menu-pop:not(:popover-open) { display: none; }
@@ -206,7 +210,7 @@ export class SessionPlayerPage {
       this.chainTarget.set({ project: p, id: next });
       const ok = await this.router.navigate(['/sessions', next], { queryParams: this.filters.params(), state: QUEUE_NAV_STATE }).catch(() => false);
       if (!ok && this.chainTarget()?.id === next) this.chainTarget.set(null);
-    } catch (e) { if (token === this.advance) this.fail(e); }
+    } catch (e) { if (token === this.advance) this.fail(e, 'observe.error'); }
   }
 
   // ---- comments ----
@@ -246,6 +250,7 @@ export class SessionPlayerPage {
   /** Collections whose membership change is still being saved. */
   protected readonly pending = signal<ReadonlySet<string>>(new Set());
   protected readonly newName = signal('');
+  protected readonly nameMax = PLAYLIST_NAME_MAX;
 
   protected openCollections(): void { this.collectionsOpen.set(true); this.collections.reload(); }
 
@@ -280,5 +285,5 @@ export class SessionPlayerPage {
     }
   }
 
-  private fail(e: unknown): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error'); }
+  private fail(e: unknown, key = 'observe.saveFailed'): void { this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : key), 'error'); }
 }

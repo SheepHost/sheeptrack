@@ -71,8 +71,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .idle i::after { content: ""; position: absolute; left: 0; right: 0; top: 16px; height: 4px; background: repeating-linear-gradient(135deg, var(--muted) 0 2px, transparent 2px 4px); opacity: .55; z-index: 1; }
 .buffered { background: color-mix(in srgb, var(--fg) 22%, transparent); transform: scaleX(0); }
 .fill { background: var(--primary); transform: scaleX(0); }
-.thumb { position: absolute; left: -7px; top: 11px; width: 14px; height: 14px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--bg); will-change: transform; }
-.markers { position: absolute; inset: 0; pointer-events: none; }
+.thumb { position: absolute; left: -7px; top: 11px; width: 14px; height: 14px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--bg); will-change: transform; z-index: 2; /* above the hatching of .idle */ }
+.markers { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
 .marker { position: absolute; top: 0; width: 3px; height: 24px; margin-left: -1.5px; padding: 0; border: 0; border-radius: 2px; background: var(--danger); pointer-events: auto; cursor: pointer; animation: fade 150ms ease-out; }
 /* A pin is thin: a wider transparent hit area keeps it easy to click. */
 .marker::before { content: ""; position: absolute; inset: 0 -6px; }
@@ -82,7 +82,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
 .panel { position: absolute; right: 8px; bottom: 64px; width: min(640px, calc(100% - 16px)); max-height: 55%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); }
-.panel[hidden], .rows[hidden], [hidden] { display: none; }
+/* Hidden wins over every display set by a class (.btn, .rows.net, .tools...). */
+[hidden] { display: none !important; }
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
 .tabs button { flex: 1; padding: 8px; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
 .tabs button[aria-selected="true"] { color: var(--primary-text); box-shadow: inset 0 -2px var(--primary); }

@@ -33,7 +33,8 @@ export class HeatSnapshot {
   readonly pageSize = output<{ key: string; width: number; height: number }>();
   /** The snapshot `key` could not be loaded. */
   readonly failed = output<string>();
-  protected readonly t = inject(I18n).t;
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
   private readonly api = inject(AnalyticsApi);
   private readonly settings = inject(Settings);
   protected readonly embed = inject(PlayerFrame).embed;
@@ -57,6 +58,7 @@ export class HeatSnapshot {
     effect(() => { if (this.frame()) untracked(() => { if (!this.ready) this.watchdog.arm(); }); });
     // Another page / period picked: the same iframe is kept, the player is reloaded with the new snapshot.
     effect(() => { this.project(); this.sessionId(); this.showSeq(); this.showAt(); this.href(); untracked(() => { if (this.ready) void this.feed(); }); });
+    effect(() => { const lang = this.i18n.lang(); untracked(() => this.post({ type: 'lang', value: lang })); });
     effect(() => { const th = this.theme(); untracked(() => this.post({ type: 'theme', value: th })); });
   }
 
@@ -82,6 +84,7 @@ export class HeatSnapshot {
       const { seqs, meta, seekMs } = snapshotMeta(chunks, showSeq, this.showAt(), this.href());
       if (run !== this.run) return;
       if (!seqs.includes(showSeq)) throw new Error('snapshot chunk missing');
+      this.post({ type: 'lang', value: this.i18n.lang() });
       this.post({ type: 'theme', value: this.theme() });
       this.post({ type: 'view', value: 'page' });
       this.loaded = key;

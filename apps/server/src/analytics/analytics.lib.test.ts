@@ -44,6 +44,10 @@ test('heatmap day range: one day allowed, reversed or > 400 days refused', () =>
   // Instants (what the dashboard sends) name the days of the project's zone, `to` is exclusive.
   assert.deepEqual(dayRange('Europe/Paris', '2026-12-13T23:00:00.000Z', '2026-12-14T23:00:00.000Z'), { from: '2026-12-14', to: '2026-12-14' });
   assert.deepEqual(dayRange('America/New_York', '2026-12-14T05:00:00.000Z', '2026-12-16T05:00:00.000Z'), { from: '2026-12-14', to: '2026-12-15' });
+  assert.deepEqual(dayRange('America/New_York', '2026-12-01', '2026-12-02'), { from: '2026-12-01', to: '2026-12-02' }, 'days stay the days given');
+  assert.deepEqual(dayRange('America/New_York', undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
+  assert.deepEqual(dayRange('Pacific/Auckland', '2026-12-01', undefined, new Date('2026-12-02T12:00:00Z')), { from: '2026-12-01', to: '2026-12-03' }, 'up to today there');
+  assert.deepEqual(dayRange('UTC', '2026-12-01T12:00:00Z', '2026-12-01T12:00:00Z'), { from: '2026-12-01', to: '2026-12-01' });
 });
 
 test('GET /events filters: property operators and cohort ids validated like body filters', async () => {

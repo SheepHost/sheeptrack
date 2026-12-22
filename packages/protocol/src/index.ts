@@ -130,13 +130,13 @@ export interface FlagsResponse {
  * Why a session has no (or an incomplete) replay. SDK side: what `$replay` reports. Server side: refusals at upload (quota, too_large,
  * no_consent, disabled), retention (expired) and a blob lost from storage (storage_missing).
  */
-export type ReplayReason = 'disabled' | 'no_consent' | 'no_banner' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked'
+export type ReplayReason = 'disabled' | 'no_consent' | 'no_banner' | 'out_of_region' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked'
   | 'quota' | 'too_large' | 'expired' | 'storage_missing' | 'wifi_only';
-export const REPLAY_REASONS: readonly ReplayReason[] = ['disabled', 'no_consent', 'no_banner', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked',
+export const REPLAY_REASONS: readonly ReplayReason[] = ['disabled', 'no_consent', 'no_banner', 'out_of_region', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked',
   'quota', 'too_large', 'expired', 'storage_missing', 'wifi_only'];
 /** The `$replay` event property: 'on' when the SDK records, otherwise the reason it does not. */
-export type ReplayState = 'on' | 'disabled' | 'no_consent' | 'no_banner' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked' | 'wifi_only';
-export const REPLAY_STATES: readonly ReplayState[] = ['on', 'disabled', 'no_consent', 'no_banner', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked', 'wifi_only'];
+export type ReplayState = 'on' | 'disabled' | 'no_consent' | 'no_banner' | 'out_of_region' | 'not_sampled' | 'trigger_not_met' | 'paused' | 'script_blocked' | 'wifi_only';
+export const REPLAY_STATES: readonly ReplayState[] = ['on', 'disabled', 'no_consent', 'no_banner', 'out_of_region', 'not_sampled', 'trigger_not_met', 'paused', 'script_blocked', 'wifi_only'];
 
 /** Ingestion limits (defaults, configurable). */
 export const LIMITS = {

@@ -416,7 +416,7 @@ function rWhy(t?: boolean): ReplayState | undefined {
   if (!confirmed || !r) return;
   sid();
   return rpDenied || (rpPaused ? 'paused' : !r.enabled ? 'disabled'
-    : mode() !== 'full' ? (!valid(ck) && nb() ? 'no_banner' : 'no_consent') : !allowed('replay') ? 'no_consent'
+    : mode() !== 'full' ? (!valid(ck) && nb() ? (cfg!.consent?.enabled ? 'out_of_region' : 'no_banner') : 'no_consent') : !allowed('replay') ? 'no_consent'
     : rpErr === sess!.id ? 'script_blocked' : rp || rpLoading || t || sess!.v < r.sample_rate ? 'on'
     : g && (g.on_error || g.events?.length || g.url_patterns?.length) ? 'trigger_not_met' : 'not_sampled');
 }

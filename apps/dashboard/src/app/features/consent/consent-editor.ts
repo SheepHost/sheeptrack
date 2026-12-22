@@ -43,6 +43,7 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
               <div class="row"><st-toggle [label]="t('consent.enabled')" [checked]="cc.settings.enabled" (checkedChange)="setSettings({ enabled: $event })" /> <span>{{ t('consent.enabled') }}</span></div>
               <st-segmented [label]="t('consent.regions')" [options]="regionOptions()" [value]="cc.settings.regions" (valueChange)="setSettings({ regions: $any($event) })" />
               <p class="small muted">{{ t('consent.regionsHint') }}</p>
+              @if (cc.settings.enabled && cc.settings.regions === 'eu') { <p class="warn small" role="status">{{ t('consent.regionsNoReplay') }}</p> }
               <div class="row"><st-toggle [label]="t('consent.gpc')" [checked]="cc.settings.respect_gpc" (checkedChange)="setSettings({ respect_gpc: $event })" /> <span>{{ t('consent.gpc') }}</span></div>
               <p class="small muted">{{ t('consent.gpcHint') }}</p>
               <div class="row"><st-toggle [label]="t('consent.exempt')" [checked]="cc.settings.exempt_analytics" (checkedChange)="setSettings({ exempt_analytics: $event })" /> <span>{{ t('consent.exempt') }}</span></div>

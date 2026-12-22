@@ -9,7 +9,7 @@ import { Badge, Button, Column, ConfirmSheet, Input, Sheet, Table, Toasts } from
 import { valueOf } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
-import { applySavedFilters } from './sessions.logic';
+import { PLAYLIST_NAME_MAX, applySavedFilters } from './sessions.logic';
 import { SessionsTabs } from './sessions-tabs';
 
 /** Playlists of the project: saved filters (open the list with them) and collections (sessions picked by hand). */
@@ -53,7 +53,7 @@ import { SessionsTabs } from './sessions-tabs';
     <st-sheet [(open)]="createOpen" [title]="t('playlists.newCollection')">
       <form class="stack" (submit)="create($event)">
         <p class="small muted">{{ t('playlists.collectionHint') }}</p>
-        <st-input [label]="t('playlists.name')" [(value)]="newName" [required]="true" />
+        <st-input [label]="t('playlists.name')" [(value)]="newName" [required]="true" [maxlength]="nameMax" />
       </form>
       <ng-container sheet-actions>
         <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!newName().trim()" (click)="create()">{{ t('playlists.create') }}</button>
@@ -61,7 +61,7 @@ import { SessionsTabs } from './sessions-tabs';
     </st-sheet>
 
     <st-sheet [open]="!!renaming()" (openChange)="!$event && renaming.set(null)" [title]="t('playlists.rename')">
-      <form class="stack" (submit)="rename($event)"><st-input [label]="t('playlists.name')" [(value)]="renameName" [required]="true" /></form>
+      <form class="stack" (submit)="rename($event)"><st-input [label]="t('playlists.name')" [(value)]="renameName" [required]="true" [maxlength]="nameMax" /></form>
       <ng-container sheet-actions>
         <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!renameName().trim()" (click)="rename()">{{ t('playlists.save') }}</button>
       </ng-container>
@@ -80,6 +80,7 @@ export class PlaylistsPage {
   private readonly global = inject(GlobalFilters);
   private readonly toasts = inject(Toasts);
   protected readonly ws = inject(Workspace);
+  protected readonly nameMax = PLAYLIST_NAME_MAX;
 
   protected readonly list = resource({
     params: () => (this.ws.can('view_replays') ? this.global.value().project ?? undefined : undefined),
@@ -137,7 +138,7 @@ export class PlaylistsPage {
   private async run(fn: () => Promise<void>): Promise<void> {
     this.busy.set(true);
     try { await fn(); this.list.reload(); } catch (e) {
-      this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.error'), 'error');
+      this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'observe.forbidden' : 'observe.saveFailed'), 'error');
     } finally { this.busy.set(false); }
   }
 }

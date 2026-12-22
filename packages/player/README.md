@@ -35,7 +35,9 @@ Parent to player:
 | `skipInactive` | `value: boolean` | |
 | `theme` | `value: 'light'\|'dark'` | default follows `prefers-color-scheme` |
 | `reducedMotion` | `value: boolean` | `prefers-reduced-motion` is honoured too |
+| `lang` | `value: 'fr'\|'en'` | language of the player's own texts; default: the browser's |
 | `markers` | `items: {t, kind, label?}[]` | `kind`: `click, error, network, custom, rage, dead, errorclick`. Added to the markers derived from chunks (clicks, `$rageclick`/`$deadclick`/`$errorclick`/`$error`/failed `$network` custom events, touches, errors) |
+| `segments` | `items: {start, end, label, url?}[]` | pages of the visit on the progress bar, replacing the ones sent before. `url` (http/https): the address shown above the replay during the segment, instead of the one in the recording, which only names the page it started on (a single-page app changes page without a new recording) |
 | `network` | `items: {t, method, url, status, durationMs?}[]` | network panel; status >= 400 or 0 also adds a marker |
 | `console` | `items: {t, level, text}[]` | console panel, text only |
 | `view` | `value: 'player'\|'page'` | `page` (heatmaps): the whole recorded document (full scroll height and width, read from rrweb's iframe) scaled to the frame width, top-left aligned, no controls or replay cursor; the player answers with `pageSize`. Send it before `load`. Fixed elements show at their top-of-page place. In an opaque-origin frame the document cannot be read and the recorded viewport size is used. |
@@ -50,10 +52,11 @@ Player to parent (`targetOrigin` is `*`: an opaque origin cannot know the parent
 | `time` | `current`, `total`, `playing` (about every 250 ms) |
 | `markerClick` | `marker` |
 | `needChunk` | `seq`: first undelivered chunk; sent after `load` (0), when playback stalls, or on a seek past the loaded data. Answer with `chunk`. |
+| `labels` | `items: {t, text}[]`: text of the clicked elements in the chunks loaded so far, plain and at most 80 characters. `text` is `''` for a click on something without a text |
 | `pageSize` | `width`, `height`: recorded document size in CSS px (`page` view). The player measures again every 250 ms for about 5 s after the first chunk, a seek or a switch to `page` view, and sends `pageSize` again when the size changes within that window (images, fonts); a change after it is not reported. The parent gives the frame these proportions. |
 
 Frames mode (Android/Flutter): `touch` events need `data.x`, `data.y` in the frame pixel space (`w` x `h`), optional `data.action` (`down`/`tap` add a click marker). Frame `mime` must be `image/webp` or `image/jpeg` and `data` strict base64, otherwise the frame is dropped.
 
 ## UI
 
-Play/pause, scrubber (pointer capture, 1:1 tracking, buffered bar, markers fading in over 150 ms), speed 0.5x to 8x, skip inactivity, network/console panel, fullscreen (needs `allow="fullscreen"` on the iframe). Keyboard: `Space` play/pause, left/right arrows +-5 s, `[` `]` speed, `f` fullscreen. Determinate progress ring (chunks loaded / total), never a full-screen spinner. UI text in fr/en from `navigator.language`.
+Play/pause, scrubber (pointer capture, 1:1 tracking, buffered bar, markers fading in over 150 ms), speed 0.5x to 8x, skip inactivity, network/console panel, fullscreen (needs `allow="fullscreen"` on the iframe). Keyboard: `Space` play/pause, left/right arrows +-5 s, `[` `]` speed, `f` fullscreen. Determinate progress ring (chunks loaded / total), never a full-screen spinner. UI text in fr/en, from the `lang` message or `navigator.language`.

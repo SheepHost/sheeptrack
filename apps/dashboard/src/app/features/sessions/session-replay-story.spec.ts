@@ -48,7 +48,7 @@ describe('SessionReplay: the visit told as a story', () => {
     expect(el(f).querySelector('h1')?.textContent).toContain('cust_1042');
     const sub = el(f).querySelector('.sub')?.textContent ?? '';
     expect(sub).toContain('1 min 13 s over 5 pages.');
-    expect(sub).toContain('Came from the « hiver » campaign (newsletter).');
+    expect(sub).toContain('Came from the "hiver" campaign (newsletter).');
     expect(sub).toContain('macOS, version 2.4.1.');
   });
 
@@ -87,7 +87,7 @@ describe('SessionReplay: the visit told as a story', () => {
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'labels', items: [{ t, text: 'Payer maintenant' }] }, source: frame.contentWindow }));
     f.detectChanges();
     expect(before).not.toContain('Payer maintenant');
-    expect(text(f)).toContain('« Payer maintenant »');
+    expect(text(f)).toContain('"Payer maintenant"');
     // a message from any other window is ignored
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'labels', items: [{ t, text: 'Spoofed' }] }, source: window }));
     f.detectChanges();
@@ -101,6 +101,8 @@ describe('SessionReplay: the visit told as a story', () => {
     (f.componentInstance as unknown as Inner).onReady();
     const seg = sentOf(post, 'segments')[0];
     expect(seg.items!.map((s) => s.label)).toEqual(['Home', '/produits', '/produits/plaid-basque', '/panier', '/contact']);
+    expect((seg.items as unknown as { url?: string }[]).every((s) => /^https?:\/\//.test(s.url ?? ''))).toBe(true); // the address bar follows a single-page app
+    expect(sentOf(post, 'lang')).toHaveLength(1);
     const markers = sentOf(post, 'markers').at(-1)!.items!;
     expect(markers.map((m) => m.kind).sort()).toEqual(['comment', 'errorclick', 'network', 'network']);
     expect(markers.some((m) => m.kind === 'click')).toBe(false);
@@ -113,6 +115,34 @@ describe('SessionReplay: the visit told as a story', () => {
     const after = sentOf(post, 'markers').at(-1)!.items!;
     expect(after.some((m) => m.kind === 'comment')).toBe(false);
     expect(after).toHaveLength(3);
+  });
+
+  it('the play arrow of a problem plays from 2 s before it; a page of the journey shows that page, not the one before', async () => {
+    const f = await mount();
+    const post = spyPost(f);
+    el(f).querySelector<HTMLButtonElement>('.issue')!.click(); // the player is not ready yet: both wait for it
+    (f.componentInstance as unknown as Inner).onReady();
+    const order = () => post.mock.calls.map(([m]) => m as unknown as { type: string; ms?: number }).filter((m) => m.type === 'seek' || m.type === 'play');
+    expect(order().map((m) => m.type)).toEqual(['seek', 'play']);
+    const problem = (f.componentInstance as unknown as { problems(): { t: number }[] }).problems()[0];
+    expect(order()[0].ms).toBe(Math.max(0, problem.t - 2000));
+    post.mockClear();
+    el(f).querySelector<HTMLButtonElement>('.issue')!.click();
+    expect(order().map((m) => m.type)).toEqual(['seek', 'play']);
+    post.mockClear();
+    const visit = (f.componentInstance as unknown as { visits(): { t: number; end: number }[] }).visits()[1];
+    el(f).querySelectorAll<HTMLButtonElement>('.journey .step')[1].click();
+    expect(order()).toEqual([{ type: 'seek', ms: Math.min(visit.t + 500, visit.end) }]);
+  });
+
+  it('without a second domain for the player, says why a recorded page stays blank; not for Android images', async () => {
+    expect(text(await mount())).toContain('PLAYER_ORIGIN');
+    TestBed.resetTestingModule();
+    expect(text(await mount({ chunks: [{ ...chunk, kind: 'frames' }] }))).not.toContain('PLAYER_ORIGIN');
+    TestBed.resetTestingModule();
+    const shared = await mount({ shared: true });
+    expect(text(shared)).toContain('PLAYER_ORIGIN');
+    expect(el(shared).querySelector('.notice a')).toBeNull(); // the guide is behind the login
   });
 
   it('the Problems and Notes tabs carry their counts; Notes shows the projected comments', async () => {
@@ -185,7 +215,7 @@ describe('SessionReplay: no video recording', () => {
   });
 
   it('a reason the project can fix: a link to the right settings page', async () => {
-    const cases: [string, string][] = [['disabled', '/settings/project'], ['no_banner', '/settings/consent'], ['quota', '/organization'], ['script_blocked', '/settings/install'], ['not_sampled', '/settings/project']];
+    const cases: [string, string][] = [['disabled', '/settings/project'], ['no_banner', '/settings/consent'], ['out_of_region', '/settings/consent'], ['quota', '/organization'], ['script_blocked', '/settings/install'], ['not_sampled', '/settings/project']];
     for (const [reason, href] of cases) {
       TestBed.resetTestingModule();
       const f = await noReplay({ status: 'not_recorded', reason, possible: [] });

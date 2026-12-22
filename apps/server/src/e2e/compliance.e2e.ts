@@ -68,6 +68,7 @@ test('GDPR: access then erasure removes every row and blob of the person and of 
   const keyAnon = await seedChunk(A, `s_${randomUUID()}`, anon);
   const keyUser = await seedChunk(A, `s_${randomUUID()}`, user);
   const keyOther = await seedChunk(A, `s_${randomUUID()}`, other);
+  for (const id of [user, other]) await q(`INSERT INTO share_links (organization_id, project_id, token_hash, target_kind, target_id) SELECT $1, $2, gen_random_uuid()::text, 'replay', id FROM sessions WHERE project_id = $2 AND distinct_id = $3`, [A.orgId, pid, id]);
 
   const base = `/api/v1/projects/${pid}/persons/${encodeURIComponent(user)}`;
   const exp = await A.client.req('GET', `${base}/export`);
@@ -91,6 +92,7 @@ test('GDPR: access then erasure removes every row and blob of the person and of 
   assert.equal(await count('identity_links', 'project_id=$1', [pid]), 0);
   assert.equal(await count('cohort_members', 'cohort_id=$1 AND distinct_id=$2', [cohort, user]), 0);
   assert.equal(await count('replay_chunks', 'project_id=$1 AND session_id IN (SELECT id FROM sessions WHERE distinct_id=$2)', [pid, other]), 1);
+  assert.equal(await count('share_links', 'project_id=$1 AND revoked_at IS NULL', [pid]), 1, 'only the link to the other person is still open');
   assert.equal(await blob(keyAnon), false);
   assert.equal(await blob(keyUser), false);
   assert.equal(await blob(keyOther), true, 'bystander untouched');

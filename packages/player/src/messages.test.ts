@@ -9,7 +9,7 @@ describe('parseParentMessage', () => {
       { type: 'chunk', seq: 1, data: { frames: [], events: [] } },
       { type: 'seek', ms: 1000 }, { type: 'play' }, { type: 'pause' },
       { type: 'speed', value: 0.5 }, { type: 'skipInactive', value: true },
-      { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false }, { type: 'view', value: 'page' }, { type: 'view', value: 'player' },
+      { type: 'theme', value: 'dark' }, { type: 'reducedMotion', value: false }, { type: 'lang', value: 'fr' }, { type: 'view', value: 'page' }, { type: 'view', value: 'player' },
       { type: 'markers', items: [{ t: 1, kind: 'rage' }, { t: 2, kind: 'errorclick' }, { t: 3, kind: 'comment', label: 'note' }] },
       { type: 'segments', items: [{ start: 0, end: 10, label: '/' }] },
     ];
@@ -35,7 +35,7 @@ describe('parseParentMessage', () => {
     const bad = [null, 'play', [], {}, { type: 'nope' }, { type: 'load', mode: 'video', meta: { totalChunks: 1 } },
       { type: 'load', mode: 'dom', meta: { totalChunks: -1 } }, { type: 'chunk', seq: 1.5, data: { events: [] } },
       { type: 'chunk', seq: 0, data: 'x' }, { type: 'seek', ms: NaN }, { type: 'speed', value: 3 },
-      { type: 'theme', value: 'pink' }, { type: 'skipInactive', value: 'yes' }, { type: 'view', value: 'full' }];
+      { type: 'theme', value: 'pink' }, { type: 'lang', value: 'de' }, { type: 'skipInactive', value: 'yes' }, { type: 'view', value: 'full' }];
     for (const m of bad) expect(parseParentMessage(m)).toBeNull();
   });
 
@@ -62,6 +62,8 @@ describe('parseParentMessage', () => {
     expect(m).toEqual({ type: 'segments', items: [{ start: 0, end: 10, label: '/' }, { start: 30, end: 40, label: 'x'.repeat(80) }, { start: 50, end: 60, label: '' }] });
     const many = parseParentMessage({ type: 'segments', items: Array.from({ length: 1500 }, (_, i) => ({ start: i, end: i + 1, label: String(i) })) });
     expect(many?.type === 'segments' && many.items.length).toBe(1000);
+    const urls = parseParentMessage({ type: 'segments', items: [{ start: 0, end: 1, label: '/', url: 'https://shop.example/' }, { start: 1, end: 2, label: '/x', url: 'javascript:alert(1)' }, { start: 2, end: 3, label: '/y', url: 4 }] });
+    expect(urls).toEqual({ type: 'segments', items: [{ start: 0, end: 1, label: '/', url: 'https://shop.example/' }, { start: 1, end: 2, label: '/x' }, { start: 2, end: 3, label: '/y' }] });
     expect(parseParentMessage({ type: 'segments', items: 'nope' })).toEqual({ type: 'segments', items: [] });
   });
 });

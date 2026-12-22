@@ -133,6 +133,7 @@ export function toCsv(cols: Column[], rows: any[], sep = ','): string {
       .stacked td:first-child { flex: 1 1 100%; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
       .stacked td:not(:first-child) { font-size: var(--fs-13); line-height: var(--lh-13); letter-spacing: var(--track-13); }
       .stacked td[data-label]::before { content: attr(data-label); margin-inline-end: var(--sp-1); color: var(--text-2); }
+      .stacked td[data-label]:empty { display: none; } /* a label with nothing after it */
       .stacked td.act { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: var(--sp-2); padding-top: var(--sp-1); white-space: normal; }
       .stacked tbody tr:hover td { background: none; } .stacked tbody tr:hover { background-color: var(--hover); }
       .stacked tr.click:focus-visible td { background: none; }

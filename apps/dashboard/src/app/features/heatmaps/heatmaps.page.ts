@@ -13,6 +13,7 @@ import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
 import { MOBILE_SHEET_WIDTH, blobs, reachedAt, snapshotKey } from './heatmaps.logic';
 import { HelpLink } from '../help/help-link';
+import { PlayerFrame } from '../sessions/player-frame';
 import { ProjectGate } from '../observe/project-gate';
 import { everReceived } from '../observe/ever-received';
 
@@ -59,14 +60,16 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
           <st-analysis-state [loading]="frus.loading()" [error]="frus.error()" [hasData]="!!frus.data()" [empty]="frus.data()?.length === 0" [emptyTitle]="t('heatmaps.noFrustration')" [emptyText]="t('heatmaps.noFrustrationText')" (retry)="frus.reload()">
             <section class="card">
               <header class="card-head"><h2>{{ t('heatmaps.frustration') }}</h2></header>
-              <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" (rowClick)="pick($event.path)" csvName="frustration" />
+              <st-table [columns]="frusCols()" [rows]="frusRows()" [caption]="t('heatmaps.frustration')" [clickable]="true" [stack]="true" (rowClick)="pick($event.path)" csvName="frustration">
+                <ng-template #stCell let-row let-col="col">{{ col.num ? i18n.number(row[col.key]) : row[col.key] }}</ng-template>
+              </st-table>
             </section>
           </st-analysis-state>
         }
         @default {
           <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="clicksEmptyText()" (retry)="clicks.reload()">
             <section class="card">
-              <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snapshot() ? t('heatmaps.fromReplay') : t('heatmaps.blank') }}</p>
+              <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snapshot() ? t('heatmaps.fromReplay') : noDomain() ? t('heatmaps.blankDomain') : t('heatmaps.blank') }}</p>
               <!-- The sheet has the recorded page's proportions: the replay frame and the click overlay share it and scroll together. -->
               <div class="stage" [class.blank]="!onPage()">
                 <div class="sheet" [class.on-page]="onPage() && !!page()" [style.aspect-ratio]="onPage() && page() ? page()!.width + ' / ' + page()!.height : null" [style.max-width.px]="onPage() && page() ? page()!.width : blankWidth()">
@@ -88,7 +91,9 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
         <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="received() ? t('heatmaps.tomorrow') : t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="received() ? t('heatmaps.tomorrowText') : t('heatmaps.noPagesText')" (retry)="pages.reload()">
           @if (received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="filters.params()">{{ t('nav.consent') }}</a> }
           @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a> }
-          <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages" />
+          <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages">
+            <ng-template #stCell let-row let-col="col">{{ col.num ? i18n.number(row[col.key]) : row[col.key] }}</ng-template>
+          </st-table>
         </st-analysis-state>
       </section>
     </div></st-project-gate>
@@ -152,10 +157,13 @@ export class HeatmapsPage {
   protected readonly clicks = analysis<{ p: string; u: string; d: HeatmapDevice; r: { dateFrom: string; dateTo?: string } }, HeatmapClicks>(() => (this.tab() === 'clicks' ? this.withPattern() : null), (q) => this.api.heatClicks(q.p, q.u, q.d, q.r));
   protected readonly scroll = analysis<{ p: string; u: string; d: HeatmapDevice; r: { dateFrom: string; dateTo?: string } }, HeatmapScroll>(() => (this.tab() === 'scroll' ? this.withPattern() : null), (q) => this.api.heatScroll(q.p, q.u, q.d, q.r));
   protected readonly frus = analysis<{ p: string; r: { dateFrom: string; dateTo?: string } }, Frustration[]>(() => (this.tab() === 'frustration' ? this.base() : null), (q) => this.api.heatFrustration(q.p, q.r), 0);
+  /** Without PLAYER_ORIGIN the player cannot draw a recorded page (see PlayerFrame): blank grid, no snapshot asked. */
+  private readonly embed = inject(PlayerFrame).embed;
+  protected readonly noDomain = computed(() => this.embed()?.external === false);
   /** 404 = no replay holds a snapshot of this page: we fall back to the blank density grid. */
   /** The page background comes from a replay: without view_replays (custom role) it is not requested and the blank grid shows. */
   protected readonly snap = analysis<{ p: string; u: string; d: HeatmapDevice }, HeatmapSnapshot & { project: string; pattern: string; device: HeatmapDevice }>(
-    () => { const w = this.tab() === 'clicks' && this.ws.can('view_replays') ? this.withPattern() : null; return w ? { p: w.p, u: w.u, d: w.d } : null; },
+    () => { const w = this.tab() === 'clicks' && this.ws.can('view_replays') && this.embed()?.external ? this.withPattern() : null; return w ? { p: w.p, u: w.u, d: w.d } : null; },
     (q) => this.api.heatSnapshot(q.p, q.u, q.d).pipe(map((s) => ({ ...s, project: q.p, pattern: q.u, device: q.d }))));
 
   /** Snapshot answered for the project, page and device on screen (the previous one stays in `snap` until the next answer). */
@@ -179,7 +187,7 @@ export class HeatmapsPage {
   protected readonly frusCols = computed(() => [
     { key: 'path', label: this.t('heatmaps.page'), wrap: 'anywhere' as const }, { key: 'rageClicks', label: this.t('heatmaps.rage'), num: true }, { key: 'deadClicks', label: this.t('heatmaps.dead'), num: true },
     { key: 'errorClicks', label: this.t('heatmaps.error'), num: true },
-    // phones: the three click counts fit without scrolling; sessions and the top elements stay in the CSV and on wider screens
+    // phones: one block per page with its three click counts; sessions and the top elements stay in the CSV and on wider screens
     { key: 'sessions', label: this.t('ana.sessions'), num: true, narrow: 'hide' as const }, { key: 'top', label: this.t('heatmaps.topElements'), narrow: 'hide' as const },
   ]);
   protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks + s.errorClicks})`).join(', ') })));

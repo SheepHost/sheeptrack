@@ -89,3 +89,14 @@ test('issue timestamps stay whole milliseconds: the keyset cursor carries millis
   assert.ok(rows[0].total >= 7, 'the ingested issue is there next to the six fixtures');
   assert.equal(rows[0].finer, 0, 'no first_seen / last_seen finer than a millisecond');
 });
+
+test('a past period lists the issues seen before, during and after it, not those that ended before or began after', async () => {
+  const add = (fp: string, first: string, last: string) => h.owner.query(
+    `INSERT INTO issues (project_id, organization_id, fingerprint, title, first_seen, last_seen, count) VALUES ($1, $2, $3, $3, $4, $5, 2)`, [projectA, A.orgId, fp, first, last]);
+  await add('still-going', '2025-03-01T00:00:00Z', '2025-06-01T00:00:00Z');
+  await add('inside', '2025-04-02T00:00:00Z', '2025-04-03T00:00:00Z');
+  await add('ended-before', '2025-03-01T00:00:00Z', '2025-03-02T00:00:00Z');
+  await add('began-after', '2025-05-01T00:00:00Z', '2025-05-02T00:00:00Z');
+  const r = await c.req('GET', url('from=2025-04-01T00:00:00Z&to=2025-04-08T00:00:00Z'));
+  assert.deepEqual((r.json.items as Item[]).map((i) => i.title), ['still-going', 'inside']);
+});

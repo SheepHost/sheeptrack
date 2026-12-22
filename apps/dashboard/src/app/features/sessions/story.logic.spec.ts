@@ -197,6 +197,8 @@ describe('helpers', () => {
     expect(labelAt(l, [1200])).toBe('Pay');
     expect(labelAt(l, [1090])).toBe('Add');
     expect(labelAt(l, [1110])).toBe('Pay');
-    expect(labelAt([{ t: 1000, text: '' }, { t: 1250, text: 'Pay' }], [1000])).toBe('Pay'); // an empty label is skipped
+    const bare = [{ t: 1000, text: '' }, { t: 1250, text: 'Pay' }]; // the first click was on something without a text
+    expect(labelAt(bare, [1000])).toBeNull();
+    expect(labelAt(bare, [1000, 1250])).toBe('Pay'); // a burst: the first of its clicks with a label
   });
 });

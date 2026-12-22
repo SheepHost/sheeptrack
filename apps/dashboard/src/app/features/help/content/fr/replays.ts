@@ -11,38 +11,33 @@ const guide: Guide = {
       title: 'Retrouver une session',
       body: `[Replays](/sessions) liste les sessions du projet sur la période choisie en haut de page, 25 par page (Précédent / Suivant). Une session peut exister sans replay : son badge « Replay » indique si elle a été enregistrée.
 
-Triez par **Date**, **Durée** ou **Erreurs**, en ordre croissant ou décroissant. Ouvrez « Filtres » : tous se cumulent, et leur nombre s'affiche. Cliquez sur « Appliquer » pour lancer la recherche.
+Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **Frustrées** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
 
-- **Page ou écran** : la session a visité une adresse qui contient ce texte.
-- **Événement** : la session contient un événement de ce nom exact.
-- **Utilisateur** : identifiant exact.
-- **Message d'erreur** : une erreur de la session contient ce texte.
-- **Pays** : codes ISO séparés par des virgules (\`FR,DE\`).
-- **Navigateur**, **Appareil** : contient ce texte. **Système** et **Plateforme** : valeur exacte (\`Android\`, \`web\`).
-- **Flag (clé=valeur)** : la session a reçu cette valeur de flag, par exemple \`nouveau-menu=variante-b\`.
-- **Sélecteur cliqué** : sélecteur CSS exact, tel que capturé.
-- **Durée min / max (s)** : en secondes.
-- **Avec erreurs**, **Avec rage clicks**, **Avec clics en erreur**, **Avec replay** : choisissez Oui (la session en a), Non (elle n'en a pas) ou Indifférent.
+- **Pays**, **Navigateur**, **Système**, **Plateforme**, **Durée** : à choisir dans une liste.
+- **Événement** : la session contient cet événement.
+- **Flag** : la session a reçu cette valeur du flag.
+- **Avec erreurs**, **Avec rage clicks**, **Avec clics en erreur**, **Avec replay** : un premier clic garde les sessions qui en ont, un deuxième celles qui n'en ont pas (« Sans erreur »), un troisième retire le filtre.
+- Sous « Plus de critères », **Page ou écran** : la session a visité une adresse qui contient ce texte. **Utilisateur** : identifiant exact. **Message d'erreur** : une erreur de la session contient ce texte. **Appareil** : contient ce texte. **Sélecteur cliqué** : sélecteur CSS exact, tel que capturé.
 
 Quelques recherches utiles :
 
-- Où les gens se frustrent : **Avec rage clicks** = Oui.
-- Une erreur suivie d'un clic raté : **Avec clics en erreur** = Oui.
+- Où les gens se frustrent : **Frustrées**, ou **Avec rage clicks**.
+- Une erreur suivie d'un clic raté : **Avec clics en erreur**.
 - Ce qui s'est passé pour un client précis : **Utilisateur**.
 - Les longues sessions problématiques : tri par **Erreurs**, ordre décroissant.`,
     },
     {
       id: 'player',
       title: 'Regarder une session',
-      body: `Cliquez sur une ligne pour ouvrir la session. À gauche, le lecteur ; à droite, la chronologie.
+      body: `Cliquez sur une ligne pour ouvrir la session. En haut, les problèmes de la visite et les pages parcourues ; dessous, le lecteur à gauche et le parcours à droite. La flèche d'un problème lance la lecture 2 secondes avant ; une page place le replay sur cette page.
 
 **Lecteur**
 - Lecture / pause, barre de progression, vitesse 0,5×, 1×, 2×, 4× ou 8×, « Sauter les inactivités », plein écran.
 - Clavier : espace (lecture/pause), flèches gauche et droite (5 secondes), \`[\` et \`]\` (vitesse), \`f\` (plein écran).
 - Le panneau « Réseau et console » liste les requêtes et les messages de la console de la session.
-- Les **marqueurs** sur la barre de progression signalent les clics, erreurs, requêtes en échec (code 400 et plus, ou sans réponse), rage clicks, dead clicks et vos événements. Cliquez sur un marqueur pour y aller.
+- Les **marqueurs** sur la barre de progression signalent les problèmes (erreurs, requêtes en échec avec un code 400 et plus ou sans réponse, rage clicks, dead clicks et clics en erreur) et vos notes. Cliquez sur un marqueur pour y aller.
 
-**Chronologie** (à droite) : tous les événements de la session, avec un filtre Tout / Clics / Erreurs / Réseau / Perso / Frustration / Pages. Cliquer sur une ligne place la lecture 2 secondes avant l'événement. La chronologie ne détaille pas les clics en erreur : utilisez le filtre « Erreurs ». Elle est limitée à 5 000 événements par session.
+**Parcours** (à droite) : ce que le visiteur a fait, page par page, en phrases simples. **Problèmes** ne garde que ce qui s'est mal passé, **Notes** contient les commentaires de votre équipe. Cliquer sur une ligne place la lecture 2 secondes avant. « Afficher le détail technique », sous le parcours, liste les événements bruts, les requêtes et les messages de la console. Le parcours est limité à 5 000 événements par session.
 
 Depuis une [erreur](/errors) (« Voir le replay ») ou depuis un événement (« Ouvrir la session »), la lecture démarre au moment de l'événement. Depuis un [entonnoir](/funnels), « Ouvrir le replay » ouvre la dernière session de l'utilisateur perdu.`,
     },
@@ -71,7 +66,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
     {
       id: 'share',
       title: 'Partager et supprimer',
-      body: `**Partager** : sur la page d'une session, « Partager », durée du lien (1, 7 ou 30 jours), « Créer le lien ». Copiez-le tout de suite : il n'est affiché qu'une fois. Toute personne qui a le lien voit cette session en lecture seule jusqu'à l'expiration, sans compte. Un lien se révoque par l'API (\`DELETE /api/v1/projects/:projectId/share-links/:linkId\`) ; la liste est sur \`GET\` à la même adresse.
+      body: `**Partager** : sur la page d'une session, « Partager », durée du lien (1, 7 ou 30 jours), « Créer le lien ». Copiez-le tout de suite : il n'est affiché qu'une fois. Toute personne qui a le lien voit cette session en lecture seule jusqu'à l'expiration, sans compte. [Paramètres, Liens de partage](/settings/share) liste les liens et permet de les révoquer. Supprimer la session révoque ses liens.
 
 **Supprimer** : le bouton « Supprimer » retire la session, son replay et ses événements, définitivement. Il est réservé aux administrateurs et propriétaires.`,
     },
@@ -82,7 +77,8 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
 - **Replay incomplet** : une partie de la visite manque quand l'enregistrement s'est arrêté en route (quota atteint pendant la visite, pause, morceau refusé ou perdu).
 - **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres, Projet](/settings/project), section Conservation des données. Avec ces valeurs, le replay disparaît bien avant les événements de la session.
 - **Le replay reste blanc** (auto-hébergement) : le lecteur exige un second domaine, voir « PLAYER_ORIGIN » dans le guide d'auto-hébergement.
-- La période filtre sur le début de la session.
+- **Polices différentes** : le lecteur charge les polices du site depuis le site, et les navigateurs refusent une police venue d'un autre domaine si son serveur ne l'autorise pas. Sans l'en-tête \`Access-Control-Allow-Origin\` sur les fichiers de police (\`*\`, ou l'origine du lecteur), le texte s'affiche dans une police par défaut. L'enregistrement, lui, est complet.
+- La période filtre sur le début de la session. Une collection liste toutes ses sessions, quels que soient la période, l'environnement et la version.
 - Les filtres sur le contenu (URL, événement, erreur...) cherchent dans les événements de la session, ±10 minutes autour d'elle.
 - Un lien partagé donne accès au contenu enregistré. Vérifiez le masquage avant de le diffuser.`,
     },
