@@ -11,18 +11,18 @@ const guide: Guide = {
       title: 'Find a session',
       body: `[Replays](/sessions) lists the project's sessions over the period chosen at the top of the page, 25 per page (Previous / Next). A session can exist without a replay: its "Replay" badge tells whether it was recorded.
 
-Sort by **Date**, **Duration**, **Errors** or **Frustration**, ascending or descending. **Frustrated** and **Not viewed** are one click away; "Filters" opens the others. They all combine, apply as soon as they are chosen, and their count is displayed.
+Sort by **Date**, **Duration**, **Errors** or **Frustration**, ascending or descending. **Frustrated visitor** and **Not viewed** are one click away; "Filters" opens the others. They all combine, apply as soon as they are chosen, and their count is displayed.
 
 - **Country**, **Browser**, **System**, **Platform**, **Duration**: pick from a list.
 - **Event**: the session contains this event.
 - **Flag**: the session received this value of the flag.
-- **With errors**, **With rage clicks**, **With error clicks**, **With replay**: a first click keeps the sessions that have them, a second one those that do not ("Without errors"), a third one removes the filter.
+- **With errors**, **With repeated clicks**, **With failed clicks**, **With replay**: a first click keeps the sessions that have them, a second one those that do not ("Without errors"), a third one removes the filter.
 - Under "More criteria", **Page or screen**: the session visited an address containing this text. **User**: exact identifier. **Error message**: an error of the session contains this text. **Device**: contains this text. **Clicked selector**: exact CSS selector, as captured.
 
 Some useful searches:
 
-- Where people get frustrated: **Frustrated**, or **With rage clicks**.
-- An error followed by a failed click: **With error clicks**.
+- Where people get frustrated: **Frustrated visitor**, or **With repeated clicks**.
+- An error followed by a failed click: **With failed clicks**.
 - What happened to a specific customer: **User**.
 - Long problematic sessions: sort by **Errors**, descending.`,
     },
@@ -35,7 +35,7 @@ Some useful searches:
 - Play / pause, progress bar, speed 0.5×, 1×, 2×, 4× or 8×, "Skip inactivity", fullscreen.
 - Keyboard: space (play/pause), left and right arrows (5 seconds), \`[\` and \`]\` (speed), \`f\` (fullscreen).
 - The "Network and console" panel lists the session's requests and console messages.
-- **Markers** on the progress bar flag the problems (errors, failed requests with status 400 and above or no response, rage clicks, dead clicks and error clicks) and your notes. Click a marker to jump there.
+- **Markers** on the progress bar flag the problems (errors, failed requests with status 400 and above or no response, repeated clicks, clicks with no effect and failed clicks) and your notes. Click a marker to jump there.
 
 **Story** (right): what the visitor did, page by page, in plain sentences. **Problems** keeps only what went wrong, **Notes** holds your team's comments. Clicking a row moves playback to 2 seconds before it. "Show the technical detail", below the story, lists the raw events, requests and console messages. The story is limited to 5,000 events per session.
 

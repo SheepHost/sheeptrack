@@ -104,6 +104,17 @@ describe('buildStory edge cases', () => {
     expect(s.rows).toEqual([expect.objectContaining({ type: 'request', request: { method: 'GET', path: 'api.example/v1/items', status: 503 } })]);
   });
 
+  it('the same request failing again and again is one problem with a count, on its click or alone', () => {
+    const pay = (s: number, status = 500) => ev('$network', s, { method: 'POST', url: '/api/pay', status });
+    const click = (s: number) => ev('$autocapture', s, { selector: 'button#pay', tag: 'button' });
+    const burst = buildStory([click(1), pay(1.1), click(1.5), pay(1.6), click(2), pay(2.1)], T0, 10_000);
+    expect(burst.problems).toHaveLength(1);
+    expect((burst.problems[0] as { request: unknown }).request).toEqual({ method: 'POST', path: '/api/pay', status: 500, count: 3 });
+    // alone: folded within 5 s, on the same page, with the same answer
+    const alone = buildStory([pay(1), pay(3), pay(4, 503), pay(20), ev('$pageview', 21, { url: 'https://a.example/x' }), pay(22)], T0, 30_000);
+    expect(alone.problems.map((p) => (p as { request: { status: number; count?: number } }).request).map((r) => [r.status, r.count])).toEqual([[500, 2], [503, undefined], [500, undefined], [500, undefined]]);
+  });
+
   it('a custom event with no click is a row; one fired by a click before or after it (same ms) is a line of that click', () => {
     const s = buildStory([ev('signup', 1), ev('buy', 2, { selector: 'button#b' }), ev('$autocapture', 2, { selector: 'button#b', tag: 'button', pt_event: 'buy' })], T0, 10_000);
     expect(types(s.rows)).toEqual(['event', 'click']);

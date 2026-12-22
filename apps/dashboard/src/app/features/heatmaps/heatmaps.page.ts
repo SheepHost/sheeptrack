@@ -11,7 +11,7 @@ import { AnalysisState } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HeatCanvas } from './heat-canvas';
 import { HeatSnapshot } from './heat-snapshot';
-import { MOBILE_SHEET_WIDTH, blobs, reachedAt, snapshotKey } from './heatmaps.logic';
+import { HEAT_SCALE, MOBILE_SHEET_WIDTH, blobs, reachedAt, snapshotKey } from './heatmaps.logic';
 import { HelpLink } from '../help/help-link';
 import { PlayerFrame } from '../sessions/player-frame';
 import { ProjectGate } from '../observe/project-gate';
@@ -70,6 +70,7 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
           <st-analysis-state [loading]="clicks.loading()" [error]="clicks.error()" [hasData]="!!clicks.data() || !pattern().trim()" [empty]="!pattern().trim() || clicks.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="clicksEmptyText()" (retry)="clicks.reload()">
             <section class="card">
               <p class="small muted">{{ t('heatmaps.totalClicks', { n: i18n.number(clicks.data()?.total ?? 0) }) }} · {{ snapshot() ? t('heatmaps.fromReplay') : noDomain() ? t('heatmaps.blankDomain') : t('heatmaps.blank') }}</p>
+              <p class="scale small muted"><span>{{ t('heatmaps.few') }}</span><i aria-hidden="true" [style.background]="scale"></i><span>{{ t('heatmaps.many') }}</span></p>
               <!-- The sheet has the recorded page's proportions: the replay frame and the click overlay share it and scroll together. -->
               <div class="stage" [class.blank]="!onPage()">
                 <div class="sheet" [class.on-page]="onPage() && !!page()" [style.aspect-ratio]="onPage() && page() ? page()!.width + ' / ' + page()!.height : null" [style.max-width.px]="onPage() && page() ? page()!.width : blankWidth()">
@@ -98,7 +99,8 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
       </section>
     </div></st-project-gate>
   `,
-  styles: [`.editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); } .grow { flex: 1 1 260px; }
+  styles: [`.scale { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); } .scale i { width: 96px; height: 8px; border-radius: 4px; }
+    .editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); } .grow { flex: 1 1 260px; }
     .editor .field { min-width: 0; max-width: 100%; } .editor .f { width: 100%; } .editor st-segmented { max-width: 100%; }
     /* phones: the view and device switches fill the card, three or two equal segments */
     @media (max-width: 480px) { .editor .field:has(> st-segmented) { flex: 1 1 100%; } .editor st-segmented { width: 100%; } }
@@ -128,6 +130,7 @@ export class HeatmapsPage {
   /** `device` comes from the URL: anything but 'mobile' reads as desktop. */
   protected readonly dev = computed<HeatmapDevice>(() => (this.device() === 'mobile' ? 'mobile' : 'desktop'));
   protected readonly showSnapshot = signal(true);
+  protected readonly scale = HEAT_SCALE;
   /** Recorded document size reported by the player ('page' view), for the snapshot `key`. */
   protected readonly pageSize = signal<{ key: string; width: number; height: number } | null>(null);
   protected readonly failedKey = signal('');

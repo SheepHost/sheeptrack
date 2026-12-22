@@ -6,7 +6,7 @@ import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
 import { Button, DetailHead, Option, SegmentedControl, Skeleton } from '../../ui';
-import { valueOf } from '../observe/format';
+import { valueOf, visitorName } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ReadyWatchdog } from './ready-watchdog';
@@ -50,7 +50,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
           <!-- not .page: the routed page around this component already sets the column, padding and width -->
           <div class="body">
           <st-detail-head>
-            <h1>{{ d.detail.session.distinctId === null ? t('sessions.userHidden') : d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
+            <h1 [title]="d.detail.session.distinctId ?? ''">{{ visitorName(t, d.detail.session.distinctId) }}</h1>
             <div dh-actions><ng-content select="[replay-actions]" /></div>
             <p dh-meta class="sub">{{ summary() }}</p>
           </st-detail-head>
@@ -185,6 +185,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                     <details class="tech" (toggle)="techOpen.set($any($event.target).open)">
                       <summary class="small">{{ t('sessions.tech.show', { n: d.detail.events.length }) }}</summary>
                       @if (techOpen()) {
+                        @if (d.detail.session.distinctId; as id) { <p class="small muted">{{ t('sessions.tech.visitor') }} <code class="vid">{{ id }}</code></p> }
                         <h3 class="small">{{ t('sessions.tech.events') }}</h3>
                         <ol class="items">
                           @for (e of techEvents(); track $index) {
@@ -276,6 +277,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .empty { margin: 0; padding: var(--sp-3); }
     .notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .tech summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); color: var(--primary-text); font-weight: 560; }
+    .vid { overflow-wrap: anywhere; }
     .tech h3 { margin: var(--sp-2) 0 var(--sp-1); font-weight: 600; }
     .items { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; background: var(--surface); border-radius: var(--r-control); font-size: var(--fs-12); }
     .items button { display: grid; grid-template-columns: 2.8rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border);
@@ -289,6 +291,7 @@ export class SessionReplay {
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly valueOf = valueOf;
+  protected readonly visitorName = visitorName;
   protected readonly clock = clock;
   protected readonly actionFor = actionFor;
   private readonly settings = inject(Settings);

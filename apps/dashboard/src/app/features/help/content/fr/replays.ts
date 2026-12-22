@@ -11,17 +11,17 @@ const guide: Guide = {
       title: 'Retrouver une session',
       body: `[Replays](/sessions) liste les sessions du projet sur la période choisie en haut de page, 25 par page (Précédent / Suivant). Une session peut exister sans replay : son badge « Replay » indique si elle a été enregistrée.
 
-Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **Frustrées** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
+Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **Visiteur frustré** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
 
 - **Pays**, **Navigateur**, **Système**, **Plateforme**, **Durée** : à choisir dans une liste.
 - **Événement** : la session contient cet événement.
 - **Flag** : la session a reçu cette valeur du flag.
-- **Avec erreurs**, **Avec rage clicks**, **Avec clics en erreur**, **Avec replay** : un premier clic garde les sessions qui en ont, un deuxième celles qui n'en ont pas (« Sans erreur »), un troisième retire le filtre.
+- **Avec erreurs**, **Avec clics répétés**, **Avec clics en erreur**, **Avec replay** : un premier clic garde les sessions qui en ont, un deuxième celles qui n'en ont pas (« Sans erreur »), un troisième retire le filtre.
 - Sous « Plus de critères », **Page ou écran** : la session a visité une adresse qui contient ce texte. **Utilisateur** : identifiant exact. **Message d'erreur** : une erreur de la session contient ce texte. **Appareil** : contient ce texte. **Sélecteur cliqué** : sélecteur CSS exact, tel que capturé.
 
 Quelques recherches utiles :
 
-- Où les gens se frustrent : **Frustrées**, ou **Avec rage clicks**.
+- Où les gens se frustrent : **Visiteur frustré**, ou **Avec clics répétés**.
 - Une erreur suivie d'un clic raté : **Avec clics en erreur**.
 - Ce qui s'est passé pour un client précis : **Utilisateur**.
 - Les longues sessions problématiques : tri par **Erreurs**, ordre décroissant.`,
@@ -35,7 +35,7 @@ Quelques recherches utiles :
 - Lecture / pause, barre de progression, vitesse 0,5×, 1×, 2×, 4× ou 8×, « Sauter les inactivités », plein écran.
 - Clavier : espace (lecture/pause), flèches gauche et droite (5 secondes), \`[\` et \`]\` (vitesse), \`f\` (plein écran).
 - Le panneau « Réseau et console » liste les requêtes et les messages de la console de la session.
-- Les **marqueurs** sur la barre de progression signalent les problèmes (erreurs, requêtes en échec avec un code 400 et plus ou sans réponse, rage clicks, dead clicks et clics en erreur) et vos notes. Cliquez sur un marqueur pour y aller.
+- Les **marqueurs** sur la barre de progression signalent les problèmes (erreurs, requêtes en échec avec un code 400 et plus ou sans réponse, clics répétés, clics sans effet et clics en erreur) et vos notes. Cliquez sur un marqueur pour y aller.
 
 **Parcours** (à droite) : ce que le visiteur a fait, page par page, en phrases simples. **Problèmes** ne garde que ce qui s'est mal passé, **Notes** contient les commentaires de votre équipe. Cliquer sur une ligne place la lecture 2 secondes avant. « Afficher le détail technique », sous le parcours, liste les événements bruts, les requêtes et les messages de la console. Le parcours est limité à 5 000 événements par session.
 

@@ -16,6 +16,19 @@ export function shortUrl(u: string | null | undefined): string {
   try { const x = new URL(u); return x.pathname + x.search; } catch { return u; }
 }
 
+/** Page of a visit in plain words: "Home" for the root, else its path. */
+export const pageLabel = (t: (key: string) => string, url: string | null | undefined): string => { const p = shortUrl(url); return p === '/' ? t('sessions.journey.home') : p; };
+
+/**
+ * Who a visitor is, for a person: the id given by the site (`identify`) as it is, and "Anonymous visitor 64e1" for the random id
+ * of the SDK (its last characters keep two visitors apart). null: the caller may not see personal data.
+ */
+export function visitorName(t: (key: string, params?: Record<string, string | number>) => string, id: string | null | undefined): string {
+  if (id === null) return t('sessions.userHidden');
+  if (!id) return t('sessions.anonymous');
+  return /^anon_[\w-]{8,}$/.test(id) ? t('sessions.anonymousId', { id: id.slice(-4) }) : id;
+}
+
 /** `resource.value()` throws while the resource is in error state; this reads it safely. */
 export const valueOf = <T>(r: { hasValue(): boolean; value(): T }): T | undefined => (r.hasValue() ? r.value() : undefined);
 

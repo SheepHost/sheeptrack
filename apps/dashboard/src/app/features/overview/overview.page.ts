@@ -7,7 +7,7 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
 import { Button, Column, EmptyState, Icon, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table } from '../../ui';
-import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
+import { countryName, fmtDuration, pageLabel, valueOf, visitorName } from '../observe/format';
 import { bucketLabel } from '../analytics-shared/analysis';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
@@ -141,7 +141,7 @@ const RECENT = 5;
             <st-select class="pick pu" [chip]="true" [hideLabel]="true" [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
           }
         </header>
-        <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
+        <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t(top.key === 'utm' ? 'overview.utmEmpty' : 'observe.noData')" [emptyText]="top.key === 'utm' ? t('overview.utmEmptyHint') : ''">
           <ng-template #stCell let-row let-col="col">
             @if (col.key === 'value' && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) { <st-source-icon [label]="row.label" [campaign]="top.key === 'utm'" /> }
             @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
@@ -209,7 +209,7 @@ const RECENT = 5;
     .lower-cq { container-type: inline-size; }
     .lower { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); }
     @container (min-width: 820px) { .lower { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); } }
-    .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+    .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); } .tops > :last-child:nth-child(odd) { grid-column: 1 / -1; }
     .card-head .more { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-2); margin-right: calc(var(--sp-2) * -1); border-radius: var(--r-pill);
       font-size: var(--fs-13); font-weight: 600; letter-spacing: var(--track-13); color: var(--primary-text); text-decoration: none; transition: background-color var(--dur-instant) var(--ease); }
     .card-head .more:hover { background: var(--hover); }
@@ -389,25 +389,25 @@ export class OverviewPage {
 
   protected readonly recentTitle = computed(() => this.t('overview.recentSessions'));
   protected readonly allSessions = computed(() => this.t('overview.allSessions'));
-  /** A row per session: where (country, else system), how long and when, the entry page, and what went wrong if anything did. */
+  /** A row per session: who, how long and when, where from (country, else system) and the entry page, and what went wrong if anything did. */
   protected readonly sessions = computed(() => {
     const lang = this.i18n.lang();
     return (valueOf(this.recent) ?? []).map((s) => {
       const mark: 'error' | 'rage' | null = s.errorCount > 0 ? 'error' : (s.rageClicks ?? 0) > 0 ? 'rage' : null;
       return {
         id: s.id, hasReplay: s.hasReplay, mark,
-        who: s.country ? countryName(s.country, lang) : (s.os ?? s.platform ?? '-'),
-        meta: `${fmtDuration(s.durationMs)} · ${this.i18n.recent(s.startedAt)}`,
+        who: visitorName(this.t, s.distinctId),
+        meta: [fmtDuration(s.durationMs), this.i18n.recent(s.startedAt)].join(' · '),
         exact: this.i18n.date(s.startedAt),
-        page: s.entryUrl ? shortUrl(s.entryUrl) : '',
+        page: [s.country ? countryName(s.country, lang) : (s.os ?? s.platform), s.entryUrl ? this.t('overview.session.from', { page: pageLabel(this.t, s.entryUrl) }) : ''].filter(Boolean).join(' · '),
         markText: mark === 'error' ? this.t('sessions.tri.hasError.true') : mark === 'rage' ? this.t('sessions.tri.rageClick.true') : this.t('overview.session.calm'),
       };
     });
   });
 
   /** Page views first: the tops are ranked by them. */
-  private readonly cols = (first: string): Column[] => [
-    { key: 'value', label: first, hideLabel: true, wrap: 'anywhere' }, { key: 'pageviews', label: this.t('overview.pageviews'), num: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true },
+  private readonly cols = (first: string, count = 'overview.pageviews'): Column[] => [
+    { key: 'value', label: first, hideLabel: true, wrap: 'anywhere' }, { key: 'pageviews', label: this.t(count), num: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true },
   ];
   private readonly rows = (r: Ranked[] | undefined, label: (v: string) => string = (v) => v) => {
     const max = Math.max(1, ...(r ?? []).map((x) => x.pageviews));
@@ -416,12 +416,14 @@ export class OverviewPage {
 
   protected readonly tops = computed(() => {
     const w = valueOf(this.data)?.web, lang = this.i18n.lang();
-    return [
+    const all = [
       { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, nowrap: true }], rows: this.rows(w?.pages) },
-      { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
+      { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source'), 'overview.arrivals'), rows: this.rows(w?.sources) },
       { key: 'utm', title: this.t('overview.utm'), columns: this.cols(this.t('overview.utm.' + this.utm())), rows: this.rows(w?.[this.utm()]) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },
     ];
+    // A server without a location file knows no country: no empty card then.
+    return all.filter((top) => top.key !== 'countries' || !w || w.countries.length > 0);
   });
 }

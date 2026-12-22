@@ -23,7 +23,8 @@ export function clickText(t: T, target: Target, label?: string | null): string {
 }
 
 export function requestText(t: T, r: FailedRequest): string {
-  return r.status ? t('sessions.story.requestStatus', { method: r.method, path: r.path, status: r.status }) : t('sessions.story.requestNoAnswer', { method: r.method, path: r.path });
+  const text = r.status ? t('sessions.story.requestStatus', { method: r.method, path: r.path, status: r.status }) : t('sessions.story.requestNoAnswer', { method: r.method, path: r.path });
+  return r.count ? t('sessions.story.times', { text, n: r.count }) : text;
 }
 
 export function eventsText(t: T, names: string[]): string {
