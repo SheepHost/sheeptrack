@@ -33,7 +33,7 @@ export interface Me { user: User; organizations: Organization[]; currentOrganiza
 /** POST /auth/signup when e-mail verification is required: the account exists but no session is issued until the link is used. */
 export interface VerificationRequired { verificationRequired: true; email: string }
 export const needsVerification = (r: Me | VerificationRequired): r is VerificationRequired => 'verificationRequired' in r;
-export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; emailVerificationRequired?: boolean; /** False when the instance has no mail server: nothing it says it sends would arrive. Absent on older servers. */ mailConfigured?: boolean; tenancyMode: 'single' | 'multi'; playerOrigin?: string | null }
+export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; /** Some organization has its own SSO: offer it on the login page. Absent on older servers. */ orgSsoEnabled?: boolean; emailVerificationRequired?: boolean; /** False when the instance has no mail server: nothing it says it sends would arrive. Absent on older servers. */ mailConfigured?: boolean; tenancyMode: 'single' | 'multi'; playerOrigin?: string | null }
 export type LogLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
 export const LOG_LEVELS: LogLevel[] = ['log', 'info', 'warn', 'error', 'debug'];
 /** console: levels the web SDK captures (absent = SDK default warn+error, false = none). */

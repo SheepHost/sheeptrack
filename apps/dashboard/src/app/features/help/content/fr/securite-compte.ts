@@ -30,7 +30,7 @@ La page du compte indique combien il en reste. **Générer de nouveaux codes** (
 
 Le secret et les codes de secours sont supprimés. Vous pouvez aussi confirmer avec un code de secours non utilisé. Un code faux est refusé et les essais sont limités (5 par tranche de 5 minutes environ).
 
-Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous utilisez reste ouvert. Réinitialiser votre mot de passe fait de même.`,
+Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous utilisez reste ouvert. Changer ou réinitialiser votre mot de passe fait de même.`,
     },
     {
       id: 'connexion',
@@ -41,7 +41,9 @@ Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous
 
 Le mot de passe fait 10 caractères au minimum. Après trop d'essais, la connexion répond « Trop de tentatives. Réessayez plus tard. » : la limite est de 10 essais par adresse et de 30 par adresse IP sur 15 minutes.
 
-Si l'organisation impose le SSO pour votre domaine, la connexion par mot de passe est refusée et la page affiche **Continuer avec le SSO**, qui mène au fournisseur de votre organisation. Voir le guide « SSO par organisation ».`,
+Pour changer votre mot de passe : [Mon compte](/account), bloc **Mot de passe**, **Changer mon mot de passe**. L'actuel vous est demandé.
+
+Si votre organisation a son propre SSO, saisissez votre e-mail sur la page de connexion, puis cliquez sur le bouton SSO : pas besoin de mot de passe. Si elle l'impose pour votre domaine, la connexion par mot de passe est refusée et la page affiche **Continuer avec le SSO**. Voir le guide « SSO par organisation ».`,
     },
     {
       id: 'email',

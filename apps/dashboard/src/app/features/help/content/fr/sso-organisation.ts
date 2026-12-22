@@ -56,7 +56,7 @@ POST /api/v1/organizations/ORG_ID/sso/domains/exemple.com/verify
     {
       id: 'comportement',
       title: 'Ce qui se passe à la connexion',
-      body: `Quand le SSO est imposé sur le domaine, la page de connexion et la page d'invitation affichent **Continuer avec le SSO** dès que la connexion par mot de passe est refusée. Sinon, communiquez à vos équipes l'adresse directe : \`/api/v1/auth/sso/login?email=prenom@exemple.com\` (ajoutez \`&redirect=/chemin\` pour ouvrir une page précise ensuite).
+      body: `La page de connexion affiche un bouton SSO dès qu'une organisation de l'instance a une connexion active et un domaine vérifié. La personne saisit son e-mail, puis clique sur ce bouton. Quand le SSO est imposé sur le domaine, la connexion par mot de passe est refusée, et la page de connexion comme la page d'invitation affichent **Continuer avec le SSO**. Vous pouvez aussi donner à vos équipes l'adresse directe : \`/api/v1/auth/sso/login?email=prenom@exemple.com\` (ajoutez \`&redirect=/chemin\` pour ouvrir une page précise ensuite).
 
 Si l'adresse appartient à un domaine vérifié d'une organisation qui a un SSO actif, il est envoyé chez le fournisseur. Si la connexion n'aboutit pas, il revient à la page de connexion, qui explique pourquoi.
 

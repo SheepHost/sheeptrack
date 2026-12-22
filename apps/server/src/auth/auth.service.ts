@@ -288,6 +288,32 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /**
+   * Change by the signed-in owner, who types the current password again. Every other session, device cookie and pending reset link ends;
+   * the caller re-issues its own session. An account without a password (SSO only) gets its first one through the reset link, which proves the address.
+   */
+  async changePassword(userId: string, current: string, password: string) {
+    this.throttle(`change-password:${userId}`, 5 / 300, 5);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await this.assertNoSsoEnforced(user.email);
+    if (!user.passwordHash) throw new HttpException({ statusCode: 409, message: 'This account has no password', code: 'no_password' }, HttpStatus.CONFLICT);
+    if (!(await argon2.verify(user.passwordHash, current).catch(() => false))) throw new UnauthorizedException('Invalid credentials');
+    if (current === password) throw new HttpException({ statusCode: 400, message: 'The new password must differ from the current one', code: 'same_password' }, HttpStatus.BAD_REQUEST);
+    const passwordHash = await this.hashPassword(password);
+    const changed = await this.prisma.$transaction(async (tx) => {
+      // Only over the password that was checked: a reset or another change that landed meanwhile wins.
+      const { count } = await tx.user.updateMany({ where: { id: userId, passwordHash: user.passwordHash }, data: { passwordHash, sessionVersion: { increment: 1 } } });
+      if (!count) throw new UnauthorizedException('Invalid credentials');
+      await tx.passwordReset.deleteMany({ where: { userId, usedAt: null } });
+      return tx.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { select: { organizationId: true } } } });
+    });
+    // The change is committed: a failed audit write is logged, never reported as a failed change.
+    for (const m of changed.memberships) {
+      await this.audit.log(m.organizationId, `user:${userId}`, 'user.password_change', userId).catch((e: Error) => this.log.error(`audit user.password_change for ${userId}: ${e.message}`));
+    }
+    return changed;
+  }
+
+  /**
    * Login with throttling per client (IP) and per client and e-mail (SEC-09); constant work for unknown e-mails. Wrong guesses also
    * fill a per-account bucket (all clients): once full it refuses (429) only clients without a valid device cookie of that account,
    * so guesses spread over many addresses stay limited while the owner, who logged in before, is never locked out.
@@ -375,6 +401,11 @@ export class AuthService implements BeforeApplicationShutdown {
    */
   async ssoEnforcedFor(email: string): Promise<boolean> {
     return (await this.ssoEnforcement?.enforcedFor(email)) ?? false;
+  }
+
+  /** Whether some organization of the instance has its own SSO, enforced or not (it names none): the login page shows the way in without a refused password first. */
+  async orgSsoOffered(): Promise<boolean> {
+    return (await this.ssoEnforcement?.offered?.()) ?? false;
   }
 
   /** 403 `ssoRequired` for an address under enforced SSO: only the organization's SSO callback may open its session. */

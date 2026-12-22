@@ -91,6 +91,8 @@ export class AuthApi {
   /** Replaces the backup codes; needs a current code from the authenticator app. */
   totpBackupCodes(code: string) { return this.http.post<{ backupCodes: string[] }>(apiUrl('/auth/totp/backup-codes'), { code }); }
   totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
+  /** 401 = wrong current password, 400 `same_password`, 403 `ssoRequired`. The other sessions end; this one stays. */
+  changePassword(currentPassword: string, password: string) { return this.http.post<void>(apiUrl('/auth/change-password'), { currentPassword, password }); }
   /** 401 = wrong password/e-mail/code (or `totpRequired`), 409 `last_owner` = `organizations` lists what blocks the deletion. */
   deleteAccount(b: { password?: string; code?: string; email?: string; deleteOwnedOrganizations?: boolean }) { return this.http.post<void>(apiUrl('/auth/delete-account'), b); }
   /** What the link holds, readable without a session. 404 = unknown, revoked or replaced link. */

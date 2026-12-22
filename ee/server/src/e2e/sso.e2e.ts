@@ -93,6 +93,7 @@ test('enforced SSO: password login, invitation sign-up and old sessions refused;
   assert.equal((await owner.client.req('POST', `${base}/domains`, { domain })).status, 201);
   // DNS proof forced in the database: the resolver is not reachable from the test.
   await q(`UPDATE org_domains SET verified_at = now() WHERE organization_id=$1 AND domain=$2`, [owner.orgId, domain]);
+  assert.equal((await new Client(h.base).req('GET', '/api/v1/auth/config')).json.orgSsoEnabled, true, 'the login page offers SSO before anything is enforced');
   const member = await memberOn(domain, 'sso-member');
   assert.equal((await owner.client.req('PATCH', `${base}/domains/${domain}`, { ssoEnforced: true })).status, 200);
   assert.equal((await member.client.req('GET', '/api/v1/me')).status, 401, 'password session of the domain revoked');

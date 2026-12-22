@@ -30,7 +30,7 @@ The account page shows how many are left. **Generate new codes** (with a current
 
 The secret and the backup codes are deleted. You can also confirm with an unused backup code. A wrong code is refused and attempts are limited (about 5 per 5 minutes).
 
-Turning TOTP on or off signs out your other devices; the one you are using stays open. Resetting your password does the same.`,
+Turning TOTP on or off signs out your other devices; the one you are using stays open. Changing or resetting your password does the same.`,
     },
     {
       id: 'connexion',
@@ -41,7 +41,9 @@ Turning TOTP on or off signs out your other devices; the one you are using stays
 
 The password is at least 10 characters long. After too many attempts, sign-in answers "Too many attempts. Try again later.": the limit is 10 attempts per address and 30 per IP address over 15 minutes.
 
-If the organization requires SSO for your domain, password sign-in is refused and the page shows **Continue with SSO**, which leads to your organization's provider. See the guide "Organization SSO".`,
+To change your password: [My account](/account), **Password** block, **Change my password**. You are asked for the current one.
+
+If your organization has its own SSO, enter your email on the sign-in page, then click the SSO button: no password needed. If it requires SSO for your domain, password sign-in is refused and the page shows **Continue with SSO**. See the guide "Organization SSO".`,
     },
     {
       id: 'email',

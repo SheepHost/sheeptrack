@@ -20,6 +20,35 @@ describe('SettingsAccountPage', () => {
     return { f, c, http, auth };
   }
 
+  it('changes the password: checked before sending, then the form closes', async () => {
+    const { f, c, http } = await setup();
+    const t = (k: string) => TestBed.inject(I18n).t(k);
+    c.openPassword();
+    await c.changePassword(new Event('submit'));
+    expect(c.passwordErrors()).toEqual({ current: t('auth.required'), next: t('auth.passwordHint') });
+    c.currentPassword.set('old password 1'); c.newPassword.set('old password 1'); c.confirmPassword.set('other');
+    await c.changePassword(new Event('submit'));
+    expect(c.passwordErrors()).toEqual({ next: t('account.password.same'), confirm: t('reset.mismatch') });
+    c.newPassword.set('new password 2'); c.confirmPassword.set('new password 2');
+    const send = async (status: number, body: object | null = {}) => {
+      const p = c.changePassword(new Event('submit')), req = http.expectOne('/api/v1/auth/change-password');
+      req.flush(body, { status, statusText: 'x' }); await p; f.detectChanges();
+      return req.request.body;
+    };
+    await send(401); expect(c.passwordErrors()).toEqual({ current: t('account.password.wrong') });
+    await send(429); expect(c.passwordErrors()).toEqual({ form: t('auth.tooMany') });
+    await send(403, { ssoRequired: true }); expect(c.passwordErrors()).toEqual({ form: t('account.password.sso') });
+    expect(await send(204, null)).toEqual({ currentPassword: 'old password 1', password: 'new password 2' });
+    expect(c.changing()).toBe(false); expect(c.newPassword()).toBe('');
+  });
+
+  it('an account without a password explains how to create one instead of a form', async () => {
+    const { f, auth } = await setup();
+    auth.user.set({ id: 'u', email: 'a@b.c', totpEnabled: false, hasPassword: false }); f.detectChanges();
+    expect(f.nativeElement.querySelector('[data-testid=no-password]')).not.toBeNull();
+    expect(f.nativeElement.textContent).not.toContain(TestBed.inject(I18n).t('account.password.change'));
+  });
+
   it('disables TOTP with a code and updates the local user', async () => {
     const { c, http, auth } = await setup();
     c.code.set('123 456');

@@ -150,6 +150,29 @@ describe('LoginPage messages', () => {
     expect(click.defaultPrevented).toBe(true);
   });
 
+  it('an organization of the instance has its own SSO: the button is there before any password, and needs the address', async () => {
+    const { f, c, http, el } = await setup({ orgSsoEnabled: true }, { redirect: '/flags' });
+    const labels = () => [...el.querySelectorAll('a.wide')].map((a) => a.textContent!.trim());
+    expect(labels()).toEqual([E('auth.oidc'), E('auth.ssoOrg')]);
+    const click = new Event('click', { cancelable: true });
+    c.checkEmail(click); f.detectChanges();
+    expect(click.defaultPrevented).toBe(true);
+    expect(c.errors()).toEqual({ email: E('auth.ssoEmailFirst') });
+    c.email.set('kim@corp.example'); f.detectChanges();
+    expect(el.querySelector('[data-testid=org-sso]')!.getAttribute('href')).toBe('/api/v1/auth/sso/login?email=kim%40corp.example&redirect=%2Fflags');
+    const again = new Event('click', { cancelable: true });
+    c.checkEmail(again);
+    expect(again.defaultPrevented).toBe(false);
+    c.signup.set(true); f.detectChanges();
+    expect(labels()).toEqual([]);
+    http.verify();
+  });
+
+  it('without an instance provider the organization button has the plain SSO label', async () => {
+    const { el } = await setup({ oidcEnabled: false, orgSsoEnabled: true });
+    expect([...el.querySelectorAll('a.wide')].map((a) => a.textContent!.trim())).toEqual([E('auth.oidc')]);
+  });
+
   it('confirmation step: "back" returns to sign in, a failed resend does not say it was sent', async () => {
     const { f, c, http, el } = await setup();
     c.signup.set(true); c.verify.set('a@b.c'); f.detectChanges();

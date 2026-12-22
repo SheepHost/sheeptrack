@@ -7,7 +7,7 @@ import { safePath } from '../core/safe-path.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
-import { DeleteAccountDto, EmailDto, LanguageDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
+import { ChangePasswordDto, DeleteAccountDto, EmailDto, LanguageDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
 import { OidcRefusal, TOTP_PATH, finishOidc, finishOidcLogin, oidcStep, setOidcState, takeOidcState, type OidcExtra } from './oidc-flow.js';
 
@@ -21,7 +21,7 @@ export class AuthController {
   @Public()
   @Get('auth/config')
   async authConfig() {
-    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, mailConfigured: this.auth.mailConfigured, playerOrigin: config.playerOrigin ?? null };
+    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, orgSsoEnabled: await this.auth.orgSsoOffered(), tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, mailConfigured: this.auth.mailConfigured, playerOrigin: config.playerOrigin ?? null };
   }
 
   /** Multi mode with verification: no session at sign-up. The e-mail link only confirms the address; the user signs in afterwards (201 status kept for the SPA). */
@@ -129,6 +129,18 @@ export class AuthController {
     const out = await this.auth.totpDisable(t.principal!.id, dto.code);
     await this.auth.issueSession(res, t.principal!.id, t.principal!.orgId); // other sessions were revoked
     return out;
+  }
+
+  /** Under /auth/ so that a refused password answers 401 without signing the dashboard out. */
+  @NoTenant()
+  @Post('auth/change-password')
+  @HttpCode(204)
+  async changePassword(@Tenant() t: TenantStore, @Body() dto: ChangePasswordDto, @Res({ passthrough: true }) res: Response) {
+    this.noSupport(t);
+    if (t.principal!.kind !== 'user') throw new ForbiddenException('Sessions only');
+    const user = await this.auth.changePassword(t.principal!.id, dto.currentPassword, dto.password);
+    await this.auth.issueSession(res, user.id, t.principal!.orgId); // other sessions were revoked
+    this.auth.issueDeviceCookie(res, user); // the old cookie followed the old password
   }
 
   /** Under /auth/ so that a refused password or code answers 401 without signing the dashboard out. */

@@ -64,7 +64,10 @@ export interface FieldErrors { name?: string; org?: string; email?: string; pass
         <button st-button [variant]="orgSso() ? 'secondary' : 'primary'" type="submit" [loading]="busy()">{{ signup() ? t('auth.signup.submit') : t('auth.login.submit') }}</button>
       </form>
       @if (orgSso()) { <a st-button variant="primary" [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t('auth.ssoContinue') }}</a> }
-      @else if (!signup() && oidcEnabled()) { <a st-button [href]="oidc()" class="wide">{{ t('auth.oidc') }}</a> }
+      @else if (!signup()) {
+        @if (oidcEnabled()) { <a st-button [href]="oidc()" class="wide">{{ t('auth.oidc') }}</a> }
+        @if (orgSsoEnabled()) { <a st-button [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t(oidcEnabled() ? 'auth.ssoOrg' : 'auth.oidc') }}</a> }
+      }
       @if (signupAllowed()) {
         <button st-button variant="ghost" type="button" (click)="signup.set(!signup()); fail({})">{{ signup() ? t('auth.haveAccount') : t('auth.noAccount') }}</button>
       }
@@ -99,6 +102,8 @@ export class LoginPage {
   protected readonly signup = signal(false);
   protected readonly signupAllowed = signal(false);
   protected readonly oidcEnabled = signal(false);
+  /** At least one organization signs its members in through its own provider: the way in is always on the page, for the typed address. */
+  protected readonly orgSsoEnabled = signal(false);
   /** E-mail address waiting for its confirmation link (sign-up with verification, or login of an unverified account). */
   protected readonly verify = signal<string | null>(null);
   protected readonly resent = signal(false);
@@ -113,7 +118,7 @@ export class LoginPage {
   protected readonly orgSsoUrl = computed(() => this.api.ssoUrl(this.email().trim(), this.target()));
 
   constructor() {
-    firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); this.oidcEnabled.set(c.oidcEnabled); this.noMail.set(c.mailConfigured === false); }, () => undefined);
+    firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); this.oidcEnabled.set(c.oidcEnabled); this.orgSsoEnabled.set(!!c.orgSsoEnabled); this.noMail.set(c.mailConfigured === false); }, () => undefined);
   }
 
   /** Shows these messages (i18n keys) and clears the others. */
@@ -135,7 +140,7 @@ export class LoginPage {
   protected checkEmail(e: Event): void {
     if (isEmail(this.email().trim())) return;
     e.preventDefault();
-    this.fail({ email: this.email().trim() ? 'org.emailInvalid' : 'auth.required' });
+    this.fail({ email: this.email().trim() ? 'org.emailInvalid' : 'auth.ssoEmailFirst' });
   }
 
   protected async submit(e: Event): Promise<void> {

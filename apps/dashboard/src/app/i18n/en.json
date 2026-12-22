@@ -2812,5 +2812,16 @@
   "admin.credits.priceInvalid": "At least 0.50, two decimals at most",
   "admin.credits.priceInvalidWhole": "At least 50, no decimals",
   "admin.credits.priceNeeded": "Give a price in at least one currency",
-  "admin.credits.rateInvalid": "A whole number from 0"
+  "admin.credits.rateInvalid": "A whole number from 0",
+  "auth.ssoOrg": "Sign in with my organization's SSO",
+  "auth.ssoEmailFirst": "Enter your email first: it tells which organization's SSO to use.",
+  "account.password.hint": "Changing your password signs out your other devices. This one stays signed in.",
+  "account.password.none": "This account has no password: you sign in with SSO. To create one, use “Forgot your password?” on the sign-in page.",
+  "account.password.change": "Change my password",
+  "account.password.current": "Current password",
+  "account.password.same": "Choose a password different from the current one.",
+  "account.password.wrong": "The current password is wrong.",
+  "account.password.sso": "Your organization requires SSO: a password would not let you sign in.",
+  "account.password.failed": "Could not change the password. Try again.",
+  "account.password.done": "Password changed. Your other devices are signed out."
 }

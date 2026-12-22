@@ -2812,5 +2812,16 @@
   "admin.credits.priceInvalid": "Au moins 0,50, deux décimales au plus",
   "admin.credits.priceInvalidWhole": "Au moins 50, sans décimales",
   "admin.credits.priceNeeded": "Donnez un prix dans au moins une devise",
-  "admin.credits.rateInvalid": "Un nombre entier à partir de 0"
+  "admin.credits.rateInvalid": "Un nombre entier à partir de 0",
+  "auth.ssoOrg": "Se connecter avec le SSO de mon organisation",
+  "auth.ssoEmailFirst": "Saisissez d'abord votre e-mail : il indique le SSO de votre organisation.",
+  "account.password.hint": "Changer votre mot de passe déconnecte vos autres appareils. Celui-ci reste connecté.",
+  "account.password.none": "Ce compte n'a pas de mot de passe : vous vous connectez avec le SSO. Pour en créer un, utilisez « Mot de passe oublié » sur la page de connexion.",
+  "account.password.change": "Changer mon mot de passe",
+  "account.password.current": "Mot de passe actuel",
+  "account.password.same": "Choisissez un mot de passe différent de l'actuel.",
+  "account.password.wrong": "Le mot de passe actuel est incorrect.",
+  "account.password.sso": "Votre organisation impose le SSO : un mot de passe ne servirait pas à vous connecter.",
+  "account.password.failed": "Impossible de changer le mot de passe. Réessayez.",
+  "account.password.done": "Mot de passe changé. Vos autres appareils sont déconnectés."
 }

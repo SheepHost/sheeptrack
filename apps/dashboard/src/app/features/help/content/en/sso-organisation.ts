@@ -56,7 +56,7 @@ POST /api/v1/organizations/ORG_ID/sso/domains/example.com/verify
     {
       id: 'comportement',
       title: 'What happens at sign-in',
-      body: `When SSO is enforced on the domain, the sign-in page and the invitation page show **Continue with SSO** as soon as password sign-in is refused. Otherwise, give your teams the direct address: \`/api/v1/auth/sso/login?email=first.last@example.com\` (add \`&redirect=/path\` to open a given page afterwards).
+      body: `The sign-in page shows an SSO button as soon as an organization of the instance has a live connection and a verified domain. People enter their email, then click that button. When SSO is enforced on the domain, password sign-in is refused, and both the sign-in page and the invitation page show **Continue with SSO**. You can also give your teams the direct address: \`/api/v1/auth/sso/login?email=first.last@example.com\` (add \`&redirect=/path\` to open a given page afterwards).
 
 If the address belongs to a verified domain of an organization with an active SSO, they are sent to the provider. If the sign-in does not complete, they come back to the sign-in page, which explains why.
 

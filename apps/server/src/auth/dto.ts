@@ -21,6 +21,11 @@ export class TotpCodeDto {
   @ApiProperty() @IsString() @Length(6, 16) code: string;
 }
 
+export class ChangePasswordDto {
+  @ApiProperty() @IsString() @MaxLength(256) currentPassword: string;
+  @ApiProperty({ minLength: 10 }) @IsString() @Length(10, 256) password: string;
+}
+
 export class DeleteAccountDto {
   @ApiPropertyOptional({ description: 'Current password; required when the account has one' }) @IsOptional() @IsString() @MaxLength(256) password?: string;
   @ApiPropertyOptional({ description: 'Current TOTP code; required when two-factor is on' }) @IsOptional() @IsString() @MaxLength(10) code?: string;

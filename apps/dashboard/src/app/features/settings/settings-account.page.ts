@@ -13,7 +13,7 @@ import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
 /** An organization the user owns alone, as listed by the 409 `last_owner` answer of the account deletion. */
 interface BlockingOrg { id: string; name: string; soleMember: boolean; subscriptionActive?: boolean }
 
-/** My account (/account, from the user menu): TOTP enrolment (FR-PRJ-05). Theme, motion, transparency and language live in the Preferences sheet of the shell. */
+/** My account (/account, from the user menu): password, TOTP enrolment (FR-PRJ-05), account deletion, SSO identity. Theme, motion, transparency and language live in the Preferences sheet of the shell. */
 @Component({
   selector: 'st-settings-account-page',
   imports: [HelpLink, Badge, Button, Input],
@@ -27,6 +27,28 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
         <h2>{{ t('account.profile') }}</h2>
         <!-- flex row: Angular drops the plain space between the two spans; the e-mail repeats only when a name is shown -->
         <p class="row tight"><strong>{{ auth.user()?.name || auth.user()?.email }}</strong>@if (auth.user()?.name) {<span class="muted small">{{ auth.user()?.email }}</span>}</p>
+      </section>
+      <section class="card stack">
+        <h2>{{ t('auth.password') }}</h2>
+        @if (!hasPassword()) { <p class="muted small" data-testid="no-password">{{ t('account.password.none') }}</p> }
+        @else if (!changing()) {
+          <p class="muted small">{{ t('account.password.hint') }}</p>
+          <div class="row"><button st-button type="button" (click)="openPassword()">{{ t('account.password.change') }}</button></div>
+        } @else {
+          <form class="stack" (submit)="changePassword($event)" novalidate>
+            <!-- tells password managers which account to update -->
+            <input type="text" autocomplete="username" hidden readonly [value]="auth.user()?.email ?? ''" />
+            <st-input [label]="t('account.password.current')" type="password" autocomplete="current-password" [required]="true" [(value)]="currentPassword" [error]="passwordErrors().current ?? ''" />
+            <st-input [label]="t('reset.password')" type="password" autocomplete="new-password" [required]="true" [(value)]="newPassword" [error]="passwordErrors().next ?? ''" />
+            <st-input [label]="t('reset.confirm')" type="password" autocomplete="new-password" [required]="true" [(value)]="confirmPassword" [error]="passwordErrors().confirm ?? ''" />
+            @if (passwordErrors().next !== t('auth.passwordHint')) { <p class="muted small">{{ t('auth.passwordHint') }}</p> }
+            @if (passwordErrors().form; as message) { <p class="err" role="alert">{{ message }}</p> }
+            <div class="row">
+              <button st-button type="button" (click)="changing.set(false)">{{ t('common.cancel') }}</button>
+              <button st-button variant="primary" type="submit" [loading]="busy()">{{ t('reset.submit') }}</button>
+            </div>
+          </form>
+        }
       </section>
       <section class="card stack">
         <div class="row"><h2>{{ t('account.totp') }}</h2>
@@ -147,6 +169,11 @@ export class SettingsAccountPage {
   protected readonly regenerating = signal(false);
   protected readonly regenCode = signal('');
   protected readonly regenError = signal('');
+  protected readonly changing = signal(false);
+  protected readonly currentPassword = signal('');
+  protected readonly newPassword = signal('');
+  protected readonly confirmPassword = signal('');
+  protected readonly passwordErrors = signal<{ current?: string; next?: string; confirm?: string; form?: string }>({});
   protected readonly deleting = signal(false);
   protected readonly password = signal('');
   protected readonly confirmEmail = signal('');
@@ -167,6 +194,35 @@ export class SettingsAccountPage {
   protected readonly hasPassword = computed(() => this.auth.user()?.hasPassword !== false);
 
   constructor() { firstValueFrom(this.api.config()).then((c) => this.oidcEnabled.set(c.oidcEnabled), () => undefined); }
+
+  protected openPassword(): void {
+    this.currentPassword.set(''); this.newPassword.set(''); this.confirmPassword.set(''); this.passwordErrors.set({}); this.changing.set(true);
+  }
+
+  protected async changePassword(e: Event): Promise<void> {
+    e.preventDefault();
+    if (this.busy()) return;
+    const current = this.currentPassword(), next = this.newPassword();
+    const errors = {
+      ...(current ? {} : { current: this.t('auth.required') }),
+      ...(next.length < 10 || next.length > 256 ? { next: this.t('auth.passwordHint') } : next === current ? { next: this.t('account.password.same') } : {}),
+      ...(next === this.confirmPassword() ? {} : { confirm: this.t('reset.mismatch') }),
+    };
+    this.passwordErrors.set(errors);
+    if (Object.keys(errors).length) return;
+    this.busy.set(true);
+    try {
+      await firstValueFrom(this.api.changePassword(current, next));
+      this.changing.set(false); this.currentPassword.set(''); this.newPassword.set(''); this.confirmPassword.set('');
+      this.toasts.show(this.t('account.password.done'), 'success');
+    } catch (err) {
+      const s = err instanceof HttpErrorResponse ? err.status : 0;
+      if (s === 401) this.passwordErrors.set({ current: this.t('account.password.wrong') });
+      else if (s === 400) this.passwordErrors.set({ next: this.t(err instanceof HttpErrorResponse && err.error?.code === 'same_password' ? 'account.password.same' : 'auth.passwordHint') });
+      else if (err instanceof HttpErrorResponse && s === 403 && err.error?.ssoRequired) this.passwordErrors.set({ form: this.t('account.password.sso') });
+      else this.passwordErrors.set({ form: this.t(s === 429 ? 'auth.tooMany' : 'account.password.failed') });
+    } finally { this.busy.set(false); }
+  }
 
   protected async start(): Promise<void> {
     this.busy.set(true); this.error.set(''); this.code.set('');
