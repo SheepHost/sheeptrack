@@ -17,7 +17,13 @@ function setup(opts: { session?: unknown; mail?: boolean; throttled?: boolean; i
     membership: { delete: async () => { written.push('membership.delete'); }, findUnique: async () => null },
     shareLink: { findMany: async () => [], updateMany: async () => ({ count: 0 }) },
     apiKey: { findMany: async () => Array.from({ length: revoked }, (_, i) => ({ id: `k${i}`, projectId: 'p1' })), updateMany: async () => { apiKeyUpdates.push(revoked); return { count: revoked }; } },
-    invitation: { deleteMany: async () => ({ count: 0 }) },
+    invitation: {
+      deleteMany: async () => ({ count: 0 }),
+      findFirst: async () => null,
+      findMany: async () => [],
+      create: async ({ data }: { data: object }) => ({ ...inv, ...data, id: 'i2' }),
+      updateMany: async () => { written.push('invitation.updateMany'); return { count: 1 }; },
+    },
   };
   const prisma = {
     invitation: {
@@ -32,7 +38,8 @@ function setup(opts: { session?: unknown; mail?: boolean; throttled?: boolean; i
       findUnique: async ({ where }: { where: { id?: string } }) => (where.id === 'admin' ? { name: 'Zoé', email: 'zoe@example.com', language: 'fr' } : null),
       create: async () => { written.push('user.create'); return { id: 'new' }; },
     },
-    membership: { findFirst: async () => ({ role: 'member' }), findUnique: async () => null, upsert: async () => { written.push('membership.upsert'); } },
+    // `invite` looks for a member by e-mail: nobody has the invited address yet
+    membership: { findFirst: async ({ where }: { where: { user?: unknown } }) => (where.user ? null : { role: 'member' }), findUnique: async () => null, upsert: async () => { written.push('membership.upsert'); } },
     $transaction: async (fn: (t: unknown) => Promise<unknown>) => fn(tx),
   };
   const audit = { log: async (_o: string, _a: unknown, action: string, target?: string, metadata?: unknown) => { audits.push({ action, target, metadata }); } };

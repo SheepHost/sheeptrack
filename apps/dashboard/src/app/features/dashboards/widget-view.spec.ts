@@ -17,17 +17,19 @@ async function view(type: string, result: object, params: object | null = null) 
 }
 const step = (index: number, event: string, count: number, first: number) => ({ index, event, optional: false, count, reached: count, conversionFromPrevious: null, conversionFromFirst: count / first, dropOff: 0, medianSecondsFromFirst: null });
 const group = (first: number, last: number, breakdown?: string) => ({ ...(breakdown === undefined ? {} : { breakdown }), conversionRate: last / first, medianConversionSeconds: null, steps: [step(1, '$pageview', first, first), step(2, 'buy', last, first)] });
-const rows = (el: HTMLElement) => [...el.querySelectorAll('.bars li')].map((li) => li.textContent!.replace(/\s+/g, ' ').trim());
+/** On one line, with plain spaces: French numbers and percentages carry non-breaking ones. */
+const plain = (s: string) => s.replace(/\s+/g, ' ').trim();
+const rows = (el: HTMLElement) => [...el.querySelectorAll('.bars li')].map((li) => plain(li.textContent!));
 
 describe('WidgetView', () => {
   it('a funnel with a breakdown shows one named row per group, never the first group as if it were the whole', async () => {
     const { el, i18n } = await view('funnel', { groups: [group(50, 10, 'Safari'), group(40, 20, '(none)')] });
     const of = (n: number, total: number) => i18n.t('dashboards.converted', { n, total });
-    expect(rows(el)).toEqual([`Safari${of(10, 50)} ${i18n.pct(0.2, 0)}`, `${i18n.t('insights.none')}${of(20, 40)} ${i18n.pct(0.5, 0)}`]);
+    expect(rows(el)).toEqual([`Safari${of(10, 50)} ${i18n.pct(0.2, 0)}`, `${i18n.t('insights.none')}${of(20, 40)} ${i18n.pct(0.5, 0)}`].map(plain));
   });
   it('a funnel without one shows its steps, page views named as in the editor', async () => {
     const { el, i18n } = await view('funnel', { groups: [group(50, 10)] });
-    expect(rows(el)).toEqual([`1. ${i18n.t('ana.pageview')}50 ${i18n.pct(1, 0)}`, `2. buy10 ${i18n.pct(0.2, 0)}`]);
+    expect(rows(el)).toEqual([`1. ${i18n.t('ana.pageview')}50 ${i18n.pct(1, 0)}`, `2. buy10 ${i18n.pct(0.2, 0)}`].map(plain));
   });
   it('the retention curve stops at the last period a cohort has reached', async () => {
     const v = await view('retention', { period: 'day', periods: 4, cohorts: [{ date: '2026-12-01', size: 10, retained: [10, 4, null, null, null], rates: [] }] });
