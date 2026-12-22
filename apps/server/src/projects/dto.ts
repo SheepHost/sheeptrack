@@ -25,7 +25,7 @@ export class ProjectFieldsDto {
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) eventSampleRate?: number;
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) sessionSampleRate?: number;
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) replaySampleRate?: number;
-  @ApiPropertyOptional() @Optional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
+  @ApiPropertyOptional({ description: 'Days of events kept, 1 to 3650. With exempt measurement on, a change above 760 days is refused (a longer duration already saved is kept)' }) @Optional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
   @ApiPropertyOptional({ description: 'Days of replay kept, 1 to 90. Longer needs the extended_replay module (see the extended-replay route)' }) @Optional() @IsInt() @Min(1) @Max(BASE_REPLAY_MAX_DAYS) retentionReplayDays?: number;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) replayQuotaMonth?: number | null;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'RemoteConfig.replay overrides { replay: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes } }' })

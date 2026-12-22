@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ProjectsApi } from '../../core/api';
+import { ConsentApi } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { Project, ProjectPatch } from '../../core/models';
@@ -13,6 +14,8 @@ import { diffPatch, parseNumber } from './settings.logic';
 
 /** Replay retention without the extended_replay module (apps/server/src/retention/replay-retention.ts) and the bounds of the module's duration. */
 const BASE_REPLAY_MAX = 90, EXT_MIN = 91, EXT_MAX = 730;
+/** Longest event retention with exempt measurement on (EXEMPT_MAX_EVENTS_DAYS in apps/server/src/consent/consent.lib.ts). */
+const EXEMPT_MAX = 760;
 
 /**
  * "Data retention" section of Settings > Project: retention (days), monthly replay quota (FR-PRJ-09) and, with the extended_replay module,
@@ -26,10 +29,14 @@ const BASE_REPLAY_MAX = 90, EXT_MIN = 91, EXT_MAX = 730;
     <form class="card stack" (submit)="save($event)" novalidate aria-labelledby="ret-title">
       <h2 id="ret-title">{{ t('settings.dataRetention') }}</h2>
       <div class="grid2">
-        <st-input [label]="t('settings.retEvents')" inputmode="numeric" [(value)]="events" [error]="daysError(events())" />
+        <st-input [label]="t('settings.retEvents')" inputmode="numeric" [(value)]="events" [error]="eventsError()" />
         <st-input [label]="t('settings.retReplay')" inputmode="numeric" [(value)]="replay" [error]="replayError()" />
       </div>
       <p class="muted small">{{ t('settings.retHint') }}</p>
+      @if (exemptTooLong()) {
+        <p class="notice small warn" role="status" data-testid="ret-exempt">{{ t('settings.retExemptWarn', { days: project()!.retentionEventsDays, max: exemptMax }) }}
+          <a [routerLink]="['/settings/consent']">{{ t('settings.retExemptLink') }}</a></p>
+      }
       @if (extOwned() === true) {
         <st-input [label]="t('settings.retExtended')" inputmode="numeric" [placeholder]="t('settings.retExtendedNone')" [(value)]="ext" [error]="extError()" />
         <p class="muted small">{{ t('settings.retExtendedHint') }}</p>
@@ -56,6 +63,7 @@ export class SettingsRetention {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(ProjectsApi);
   private readonly orgApi = inject(OrganizationApi);
+  private readonly consentApi = inject(ConsentApi);
   private readonly toasts = inject(Toasts);
   protected readonly t = inject(I18n).t;
   protected readonly project = this.ws.project;
@@ -69,7 +77,17 @@ export class SettingsRetention {
   protected readonly extOwned = signal<boolean | null>(null);
   protected readonly busy = signal(false);
 
-  protected daysError(v: string): string { return parseNumber(v, 1, 3650, true) === null ? this.t('settings.daysInvalid') : ''; }
+  protected readonly exemptMax = EXEMPT_MAX;
+  /** Whether the published consent config turns exempt measurement on: null while unknown (the server still enforces the limit). */
+  protected readonly exempt = signal<boolean | null>(null);
+  /** Saved retention above the exempt limit: kept as it is (nothing is shortened behind the owner's back), but said. */
+  protected readonly exemptTooLong = computed(() => this.exempt() === true && (this.project()?.retentionEventsDays ?? 0) > EXEMPT_MAX);
+  /** 1..3650; with exempt measurement on, a longer value than the saved one is refused above 760 (the server does the same). */
+  protected readonly eventsError = computed(() => {
+    const v = parseNumber(this.events(), 1, 3650, true), p = this.project();
+    if (v === null) return this.t('settings.daysInvalid');
+    return this.exempt() === true && v > EXEMPT_MAX && v > (p?.retentionEventsDays ?? 0) ? this.t('settings.retExemptMax', { max: EXEMPT_MAX }) : '';
+  });
   /** Replay days: 1..90, or the value already saved (a project from before the 90 days cap keeps its own, as the server keeps honouring it). */
   protected readonly replayError = computed(() => {
     const v = this.replay(), p = this.project();
@@ -84,7 +102,7 @@ export class SettingsRetention {
 
   private readonly patch = computed<ProjectPatch | null>(() => {
     const p = this.project(), e = parseNumber(this.events(), 1, 3650, true), r = parseNumber(this.replay(), 1, 3650, true);
-    if (!p || e === null || r === null || this.replayError() || this.quotaError()) return null;
+    if (!p || e === null || r === null || this.eventsError() || this.replayError() || this.quotaError()) return null;
     return diffPatch(p, { retentionEventsDays: e, retentionReplayDays: r, replayQuotaMonth: this.quota().trim() ? Number(this.quota()) : null });
   });
   private readonly patchDirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
@@ -115,7 +133,7 @@ export class SettingsRetention {
     warnOnUnsaved(() => this.changed());
     // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
-    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.changed()) this.load(p); shown = p.id; }); });
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown) void this.loadExempt(p.id); if (p.id !== shown || !this.changed()) this.load(p); shown = p.id; }); });
     let orgShown: string | null = null;
     effect(() => {
       const id = this.ws.org()?.id ?? null;
@@ -129,6 +147,16 @@ export class SettingsRetention {
     try {
       const m = await firstValueFrom(this.orgApi.modules(orgId));
       if (this.ws.org()?.id === orgId) this.extOwned.set(!!m.modules?.['extended_replay']);
+    } catch { /* stays null */ }
+  }
+
+  /** Admins only can read the consent config, and only admins edit this section: a viewer or a failed call leaves it unknown. */
+  private async loadExempt(projectId: string): Promise<void> {
+    this.exempt.set(null);
+    if (!this.canEdit()) return;
+    try {
+      const s = await firstValueFrom(this.consentApi.get(projectId));
+      if (this.project()?.id === projectId) this.exempt.set((s.published as { settings?: { exempt_analytics?: boolean } } | null)?.settings?.exempt_analytics === true);
     } catch { /* stays null */ }
   }
 
@@ -156,7 +184,9 @@ export class SettingsRetention {
       await this.ws.refresh({ silent: true }); this.toasts.show(this.t('settings.saved'), 'success');
     } catch (err) {
       if (ext !== undefined) await this.ws.refresh({ silent: true }).catch(() => undefined); // the first call may have gone through
-      this.toasts.show(this.t(err instanceof HttpErrorResponse && err.status === 402 ? 'settings.retExtendedRefused' : 'settings.saveFailed'), 'error');
+      const exemptRefused = err instanceof HttpErrorResponse && err.status === 400 && /exempt measurement/.test(String(err.error?.message ?? ''));
+      this.toasts.show(exemptRefused ? this.t('settings.retExemptMax', { max: EXEMPT_MAX })
+        : this.t(err instanceof HttpErrorResponse && err.status === 402 ? 'settings.retExtendedRefused' : 'settings.saveFailed'), 'error');
     } finally { this.busy.set(false); }
   }
 }

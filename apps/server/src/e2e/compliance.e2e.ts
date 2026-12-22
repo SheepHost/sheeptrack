@@ -601,3 +601,30 @@ test('/metrics: internal network only (no token), Bearer when METRICS_TOKEN is s
   assert.equal((await fetch(`${h.base}/metrics`)).status, 200, 'direct loopback');
   assert.equal((await fetch(`${h.base}/metrics`, { headers: { 'x-forwarded-for': '203.0.113.9' } })).status, 404, 'came through the proxy');
 });
+
+test('exempt measurement keeps events 760 days at most: a longer change is refused, a longer saved one is kept as it is', async () => {
+  const A = await newOrg('exempt-retention');
+  const pid = A.project.id, patch = (days: number) => A.client.req('PATCH', `/api/v1/projects/${pid}`, { retentionEventsDays: days });
+  const saved = async () => (await q('SELECT retention_events_days d FROM projects WHERE id = $1', [pid])).rows[0].d;
+  // Exempt measurement off (the default banner): any duration up to 3650.
+  assert.equal((await patch(3650)).status, 200);
+  // Turned on while the project keeps 3650 days: allowed, and nothing is shortened behind the owner's back.
+  assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: true } })).status, 200);
+  assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+  assert.equal(await saved(), 3650);
+  assert.equal((await patch(3650)).status, 200, 'the same value sent again (a form saving every field) goes through');
+  assert.equal((await patch(1000)).status, 200, 'shorter, even if still above the limit');
+  const refused = await patch(1001);
+  assert.equal(refused.status, 400);
+  assert.match(refused.json.message, /exempt measurement is on/);
+  assert.equal(await saved(), 1000);
+  assert.equal((await patch(760)).status, 200);
+  assert.equal((await patch(761)).status, 400, 'just above the limit');
+  assert.equal((await patch(760)).status, 200);
+  assert.equal((await patch(1)).status, 200);
+  assert.equal((await patch(760)).status, 200, 'back up to the limit');
+  // Switched off again: the limit goes with it.
+  assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: false } })).status, 200);
+  assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+  assert.equal((await patch(3650)).status, 200);
+});

@@ -28,6 +28,12 @@ export const DEFAULT_CATEGORIES: ConsentContent['categories'] = [
   { key: 'personalization', required: false }, { key: 'marketing', required: false },
 ];
 
+/**
+ * Longest event retention for a project with exempt measurement on (CNIL audience measurement criteria: data kept 25 months at most).
+ * A longer one already saved is kept (never shortened behind the owner's back): the dashboard warns, and only a change above it is refused.
+ */
+export const EXEMPT_MAX_EVENTS_DAYS = 760;
+
 /** Whether the latest published consent config turns exempt measurement on (banner shown or switched off). */
 export const exemptOn = (row: { settings: unknown } | null | undefined) => isObj(row?.settings) && row.settings.exempt_analytics === true;
 
