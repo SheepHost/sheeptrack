@@ -88,7 +88,7 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
 
       <section class="card">
         <header class="card-head"><h2>{{ t('heatmaps.pages') }}</h2></header>
-        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="received() ? t('heatmaps.tomorrow') : t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="received() ? t('heatmaps.tomorrowText') : t('heatmaps.noPagesText')" (retry)="pages.reload()">
+        <st-analysis-state [loading]="pages.loading()" [error]="pages.error()" [hasData]="!!pages.data()" [empty]="pages.data()?.length === 0" [emptyTitle]="received() ? t('heatmaps.noClicks') : t('heatmaps.noPages')" [emptyHelp]="'heatmaps'" [emptyText]="received() ? t('heatmaps.noClicksText') : t('heatmaps.noPagesText')" (retry)="pages.reload()">
           @if (received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="filters.params()">{{ t('nav.consent') }}</a> }
           @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a> }
           <st-table [columns]="pageCols()" [rows]="pageRows()" [caption]="t('heatmaps.pages')" [clickable]="true" (rowClick)="pick($event.urlPattern)" csvName="heatmap-pages">
@@ -195,6 +195,14 @@ export class HeatmapsPage {
 
   constructor() {
     effect(() => { if (this.pattern()) this.showSnapshot.set(true); });
+    // Opens on the most clicked page of the project instead of an empty form; a field the reader cleared stays empty.
+    effect(() => {
+      const first = this.pages.data()?.find((p) => p.clicks > 0)?.urlPattern, project = this.project();
+      if (!first || !project || this.opened === project) return;
+      this.opened = project;
+      if (!this.pattern()) this.pattern.set(first);
+    });
   }
+  private opened: string | null = null;
   protected pick(p: string) { this.pattern.set(p); this.tab.set('clicks'); }
 }

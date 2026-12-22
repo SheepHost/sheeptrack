@@ -16,6 +16,8 @@ import { S3Service } from '../core/s3.service.js';
 const gunzipAsync = promisify(gunzip);
 /** How long a found snapshot is reused: the same page is asked for again and again while its heatmap is on screen. */
 export const SNAPSHOT_TTL_MS = 60_000;
+/** Today's and yesterday's bins are rebuilt when a heatmap is read, at most this often per project: a new site sees its first clicks within minutes. */
+export const FRESH_TTL_MS = 120_000;
 
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
@@ -39,7 +41,26 @@ export class HeatmapsService {
   private readonly log = new Logger('HeatmapsService');
   /** Per (project, page regex, device); found snapshots only: a page nobody replayed yet is looked up again, the replay may have just arrived. */
   private readonly snapshots = new TtlCache<HeatmapSnapshot | null>(SNAPSHOT_TTL_MS);
+  private readonly fresh = new TtlCache<true>(FRESH_TTL_MS);
   constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly s3: S3Service) {}
+
+  /**
+   * Period of a heatmap, with the recent days brought up to date first: the nightly job only closes them. Older days come from the job.
+   * Concurrent readers of a project share one rebuild. A failed rebuild is logged and the stored bins are served.
+   */
+  private async period(orgId: string, projectId: string, q: { dateFrom?: string; dateTo?: string }) {
+    const { tz } = await this.analytics.scope(projectId, orgId);
+    const d = dayRange(tz, q.dateFrom, q.dateTo);
+    this.fresh.sweep();
+    for (const back of [1, 0]) {
+      const day = localDay(new Date(Date.now() - back * 86400_000), tz);
+      if (day < d.from || day > d.to) continue;
+      try {
+        await this.fresh.get(`${orgId}\u0000${projectId}\u0000${day}`, async () => { await this.aggregateDay(orgId, projectId, day); return true as const; });
+      } catch (e) { this.log.warn(`refresh of ${day}, project ${projectId}: ${(e as Error).message}`); }
+    }
+    return d;
+  }
 
   /**
    * (Re)builds one local day of aggregates; idempotent. A day whose events retention may already have started to purge (its start is
@@ -56,6 +77,8 @@ export class HeatmapsService {
     if (keep) return 0;
     const rows = await this.analytics.store.heatmapDay(scope, day);
     await this.prisma.withOrg(orgId, async (tx) => {
+      // Two rebuilds of a day (the job, a reader on another instance) would insert the same bins twice: one at a time.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.heatmap.${projectId}.${day}`}))`;
       await tx.$executeRaw`DELETE FROM heatmap_aggregates WHERE project_id = ${projectId}::uuid AND day = ${day}::date`;
       if (!rows.length) return;
       await tx.$executeRaw`
@@ -67,7 +90,7 @@ export class HeatmapsService {
     return rows.length;
   }
 
-  /** Daily job: yesterday (project timezone) for every project; 2 days back too, to catch late events. */
+  /** Daily job: closes yesterday (project timezone) for every project; 2 days back too, to catch late events. */
   @Cron('0 30 2 * * *')
   aggregateAll() {
     return runLocked(this.log, 'heatmaps.aggregate', async () => {
@@ -85,7 +108,7 @@ export class HeatmapsService {
    * the data is.
    */
   async clicks(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string; device?: HeatmapDevice }) {
-    const d = dayRange((await this.analytics.scope(projectId, orgId)).tz, q.dateFrom, q.dateTo);
+    const d = await this.period(orgId, projectId, q);
     const re = heatPathRegex(pattern);
     const dev = q.device ? sql`AND device = ${q.device}::text` : empty;
     const [points, perDevice] = await this.prisma.withOrg(orgId, async (tx) => [
@@ -105,7 +128,7 @@ export class HeatmapsService {
 
   /** Share of page views that scrolled at least pct % of the page. */
   async scroll(orgId: string, projectId: string, pattern: string, q: { dateFrom?: string; dateTo?: string; device?: HeatmapDevice }) {
-    const d = dayRange((await this.analytics.scope(projectId, orgId)).tz, q.dateFrom, q.dateTo);
+    const d = await this.period(orgId, projectId, q);
     const dev = q.device ? sql`AND device = ${q.device}::text` : empty;
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ y: number; n: number }[]>(sql`
       SELECT y, sum(count)::int AS n FROM heatmap_aggregates
@@ -121,7 +144,7 @@ export class HeatmapsService {
   }
 
   async pages(orgId: string, projectId: string, q: { dateFrom?: string; dateTo?: string }) {
-    const d = dayRange((await this.analytics.scope(projectId, orgId)).tz, q.dateFrom, q.dateTo);
+    const d = await this.period(orgId, projectId, q);
     const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<{ url_pattern: string; clicks: number; views: number }[]>(sql`
       SELECT url_pattern, (sum(count) FILTER (WHERE kind = 'click'))::int AS clicks, (sum(count) FILTER (WHERE kind = 'scroll'))::int AS views
       FROM heatmap_aggregates WHERE project_id = ${projectId}::uuid AND day BETWEEN ${d.from}::date AND ${d.to}::date

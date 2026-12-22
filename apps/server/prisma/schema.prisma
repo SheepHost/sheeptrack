@@ -672,7 +672,7 @@ model PageviewFact {
   environment    String
   appVersion     String?  @map("app_version")
   path           String
-  source         String
+  source         String?
   campaign       String?
   country        String?
   browser        String?

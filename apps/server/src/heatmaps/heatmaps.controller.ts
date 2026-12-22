@@ -51,7 +51,7 @@ export class HeatmapsController {
   @Capability('view_replays') // the background is a DOM snapshot taken from a replay
   @Get('snapshot') snapshot(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Query() q: SnapshotDto) { return this.svc.snapshot(t.orgId!, pid, q.urlPattern, q.device); }
 
-  /** Rebuilds one day now (the daily job does it every night). */
+  /** Rebuilds one day now (reading a heatmap refreshes today and yesterday, the daily job closes the days before). */
   @MinRole('admin') @Capability('manage_project') @Post('aggregate') @HttpCode(200)
   async aggregate(@Tenant() t: TenantStore, @Param('projectId') pid: string, @Body() d: AggregateDto) { return { bins: await this.svc.aggregateDay(t.orgId!, pid, d.day) }; }
 }

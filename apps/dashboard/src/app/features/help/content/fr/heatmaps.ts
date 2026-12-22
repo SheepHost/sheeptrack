@@ -45,7 +45,7 @@ Un élément portant \`data-pt-block\` (ou un parent) n'est pas capturé. Désac
     {
       id: 'limits',
       title: 'Pièges et limites',
-      body: `- **Délai d'un jour** : les cartes de clics et de scroll sont calculées chaque nuit (vers 2 h 30, heure du serveur) pour la veille et l'avant-veille, selon le fuseau horaire du projet. Les clics d'aujourd'hui n'apparaissent pas avant demain. Le tableau « Pages » reste vide tant qu'aucun calcul n'a eu lieu. La vue frustration, elle, est calculée à la demande.
+      body: `- **Délai** : les clics et le défilement d'aujourd'hui et d'hier sont recalculés à l'ouverture de l'écran, au plus toutes les 2 minutes, selon le fuseau horaire du projet. Les jours plus anciens sont figés chaque nuit (vers 2 h 30, heure du serveur).
 - Les clics sont rangés sur une grille de 500 × 500 cases proportionnelle à la taille du document. Pour une page dont la hauteur varie beaucoup (contenu dynamique, mise en page adaptative), la carte est approximative.
 - **Mobile** désigne une fenêtre de moins de 768 px de large (ou une application native) ; au-delà, c'est Ordinateur, tablettes comprises. Les données calculées avant la séparation par appareil sont toutes rangées sous Ordinateur tant que les jours ne sont pas recalculés.
 - Les heatmaps de clics viennent du SDK web (position et taille du document). Une application mobile n'en produit pas.

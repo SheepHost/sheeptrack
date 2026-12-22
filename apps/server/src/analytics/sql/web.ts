@@ -1,4 +1,4 @@
-import { BUCKET_FMT, FROM_EVENTS, FROM_FACTS, MASK_BITS, UID, bucketIndexSql, bucketSql, factsApply, hostSql, join, num, pathSql, preferHash, raw, sql, whereSql, type Filters, type Fork, type Scope, type Sql, type Unit } from './common.js';
+import { BUCKET_FMT, FROM_EVENTS, FROM_FACTS, MASK_BITS, UID, bucketIndexSql, bucketSql, factsApply, join, num, pathSql, preferHash, raw, sql, whereSql, type Filters, type Fork, type Scope, type Sql, type Unit } from './common.js';
 import { bucketLabels } from './trends.js';
 
 export interface WebSpec { filters: Filters; interval?: Unit }
@@ -27,7 +27,7 @@ const prop = (k: string) => sql`NULLIF(e.props ->> ${k}::text, '')`;
 /** The same values pageview_facts holds (st_pageview_fact), computed from raw events when a property filter rules the facts out. */
 const RAW_COL: Record<Dim, Sql> = {
   pages: pathSql(sql`COALESCE(e.props ->> 'url', e.props ->> 'screen', '')`),
-  sources: sql`COALESCE(${prop('utm_source')}, ${hostSql(sql`e.props ->> 'referrer'`)}, '(direct)')`,
+  sources: sql`st_visit_source(e.props)`,
   campaigns: prop('utm_campaign'), mediums: prop('utm_medium'), terms: prop('utm_term'), contents: prop('utm_content'), countries: prop('country'), browsers: prop('browser'), systems: prop('os'), platforms: prop('platform'),
 };
 

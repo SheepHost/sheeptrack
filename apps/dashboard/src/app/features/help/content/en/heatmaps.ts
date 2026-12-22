@@ -45,7 +45,7 @@ An element carrying \`data-pt-block\` (or inside one) is not captured. Turning a
     {
       id: 'limits',
       title: 'Pitfalls and limits',
-      body: `- **One-day delay**: click and scroll maps are computed every night (around 2:30 am, server time) for yesterday and the day before, in the project time zone. Today's clicks do not show up before tomorrow. The "Pages" table stays empty until a first computation has run. The frustration view is computed on demand.
+      body: `- **Delay**: today's and yesterday's clicks and scroll depth are recomputed when you open the screen, at most every 2 minutes, in the project time zone. Older days are closed every night (around 2:30 am, server time).
 - Clicks are placed on a 500 × 500 grid proportional to the document size. For a page whose height varies a lot (dynamic content, responsive layout), the map is approximate.
 - **Mobile** means a viewport narrower than 768 px (or a native app); anything wider counts as Desktop, tablets included. Heatmap data computed before the device split is all filed under Desktop until the days are rebuilt.
 - Click heatmaps come from the web SDK (position and document size). A mobile app does not produce them.
