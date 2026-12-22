@@ -19,7 +19,7 @@ describe('alerts logic', () => {
 
   it('checks the threshold with the bounds of the server', () => {
     expect(thresholdKey('js_errors', 'above', 0)).toBeNull();
-    expect(thresholdKey('js_errors', 'above', -1)).toBe('alerts.invalid.threshold');
+    expect(thresholdKey('js_errors', 'above', -1)).toBe('alerts.invalid.negative');
     expect(thresholdKey('js_errors', 'above', null)).toBe('alerts.invalid.threshold');
     expect(thresholdKey('funnel_conversion', 'below', 100)).toBeNull();
     expect(thresholdKey('funnel_conversion', 'below', 101)).toBe('alerts.invalid.rate');

@@ -220,7 +220,7 @@ test('a due schedule sends one mail per recipient, in their language, with the f
   assert.match(en[0].subject, /^.+: report for /);
   assert.match(fr[0].subject, /: rapport /);
   assert.ok(en[0].html!.includes('Signups') && en[0].html!.includes('Unavailable: this widget could not be computed'), 'the failing widget is marked, the other goes out');
-  assert.ok(fr[0].html!.includes('Indisponible') && fr[0].html!.includes('Ouvrir le dashboard'));
+  assert.ok(fr[0].html!.includes('Indisponible') && fr[0].html!.includes('Ouvrir le tableau de bord'));
   assert.ok(!/<script/i.test(en[0].html!));
   assert.match(en[0].text, /Signups\n\s+signup: 3/, 'the headline value is in the text part');
   assert.ok(en[0].html!.includes(`/dashboards/${did}?org=${A.orgId}&amp;project=${projectId}`));
@@ -568,14 +568,14 @@ function sees(mail: Mail) {
 }
 function assertFull(mail: Mail, who: string) {
   const s = sees(mail);
-  assert.match(s.byPlan, new RegExp(`${SECRET}: [1-9]`), `${who}: the breakdown lists the value`);
-  assert.match(s.filtered, /signup: [1-9]/, `${who}: the filtered widget has its figure`);
-  assert.match(s.cohort, /signup: [1-9]/, `${who}: the cohort widget has its figure`);
+  assert.match(s.byPlan, new RegExp(`${SECRET} ?: [1-9]`), `${who}: the breakdown lists the value`);
+  assert.match(s.filtered, /signup ?: [1-9]/, `${who}: the filtered widget has its figure`);
+  assert.match(s.cohort, /signup ?: [1-9]/, `${who}: the cohort widget has its figure`);
   assert.ok(!mail.text.includes('Not available for your role'), who);
 }
 function assertRestricted(mail: Mail, who: string, deniedText = DENIED_EN) {
   const s = sees(mail);
-  assert.match(s.all, /signup: \d+/, `${who}: a widget without personal data still has its figures`);
+  assert.match(s.all, /signup ?: \d+/, `${who}: a widget without personal data still has its figures`);
   for (const [name, block] of [['breakdown', s.byPlan], ['property filter', s.filtered], ['cohort', s.cohort]]) {
     assert.equal(block.split('\n').slice(1).join('\n').trim(), deniedText, `${who}: the ${name} widget is a single line`);
   }
@@ -722,4 +722,20 @@ test('tenant isolation in the database: the app role sees only the rows of the o
   assert.equal((await prisma.withOrg(B.orgId, (tx) => tx.reportDelivery.count({ where: { scheduleId: made.id } }))), 0);
   assert.equal((await prisma.reportSchedule.count({ where: { id: made.id } })), 0, 'no organization set: nothing');
   await assert.rejects(prisma.withOrg(B.orgId, (tx) => tx.reportSchedule.create({ data: { organizationId: A.orgId, projectId, dashboardId: did, frequency: 'weekly', weekday: 1, hour: 1, timeZone: 'UTC', nextRunAt: new Date() } })), 'cannot write into another organization');
+});
+
+test('a funnel is compared with a week whose people had the same time to finish, not the days more they have had since', async () => {
+  const pid = (await A.client.req('POST', '/api/v1/projects', { name: 'rep-funnel', timezone: 'UTC' })).json.id as string;
+  const H = 3_600_000, end = Math.floor(Date.now() / 86_400_000) * 86_400_000, week = 7 * 24 * H; // the period ends at midnight, less than a day ago
+  const add = (name: string, did: string, at: number) => q(
+    `INSERT INTO events (project_id, organization_id, id, ts, name, distinct_id, environment, props) VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, 'prod', '{}'::jsonb)`, [pid, A.orgId, new Date(at).toISOString(), name, did]);
+  for (const [who, last] of [['c', end], ['p', end - week]] as const) {
+    await add('see', `${who}1`, last - 3 * H); await add('buy', `${who}1`, last - 2 * H); await add('see', `${who}2`, last - 3 * H);
+  }
+  await add('buy', 'p2', end - week + 72 * H); // three days after the end of the earlier week: nobody of this week has had that long
+  const did = await dashboard(A.client, pid, [{ title: 'Checkout', type: 'funnel', params: { steps: [{ event: 'see' }, { event: 'buy' }], filters: { lastDays: 7 } } }]);
+  const from = mails.length;
+  assert.equal((await A.client.req('POST', `${base(pid, did)}/test`, { frequency: 'weekly', timeZone: 'UTC' })).status, 200);
+  const text = mailsTo(A.email, from)[0].text;
+  assert.ok(text.includes('Conversion: 50.0% (0 pts)'), text);
 });

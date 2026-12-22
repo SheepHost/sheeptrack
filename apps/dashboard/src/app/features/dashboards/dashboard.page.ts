@@ -6,11 +6,12 @@ import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { BackLink, Button, ConfirmSheet, DetailHead, IconButton, Toasts } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, dayLabel, failureText } from '../analytics-shared/analysis';
 import { personalDataUse, roleNotice } from '../analytics-shared/personal-data';
 
 import { dayInZone, dayStartIso } from '../insights/insights.logic';
 import { Gone } from '../analytics-shared/gone';
+import { leaveOnProjectChange } from '../analytics-shared/leave';
 import { AnalysisState } from '../analytics-shared/parts';
 import { moveItem, widgetQuery, widgetRoute, withToolbar } from './widget.logic';
 import { ReportSchedules } from './report-schedules';
@@ -19,11 +20,11 @@ import { patchAt, removeAt } from '../../core/list';
 
 /** One dashboard: grid of saved widgets (rename, resize, reorder, remove, reopen in its view) and chart annotations. */
 /** A widget's failure: a refusal of the member's custom role on personal data (role changed since the page loaded) reads like the local check. */
-function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
+function refusalOf(t: I18n['t'], e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
   const body = (e as { status?: number; error?: { error?: string; capability?: string; reason?: string } }).error;
   if ((e as { status?: number }).status === 403 && body?.error === 'capability_required' && body.capability === 'view_personal_data')
     return { denied: body.reason === 'breakdown' || body.reason === 'cohort' ? body.reason : 'property_filter' };
-  return { error: errorMessage(e) };
+  return { error: failureText(t, e) };
 }
 
 @Component({
@@ -36,9 +37,9 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
       @if (d.missing()) { <st-gone link="/dashboards" [query]="filters.params()" /> } @else {
       <st-detail-head>
         <!-- the name is the title and can be edited in place: it reads as the h1 until hovered or focused -->
-        <input dh-title class="title" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
+        <input dh-title class="title" maxlength="100" [value]="name()" [attr.aria-label]="t('ana.name')" [readOnly]="!ws.can('edit_dashboards')" (input)="typeName($any($event.target).value)" (blur)="rename()" (keydown.enter)="$any($event.target).blur()" />
         <div dh-actions>
-          @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addWidget') }}</a> }
+          @if (ws.can('edit_dashboards')) { <a st-button variant="secondary" routerLink="/trends" [queryParams]="filters.params()">{{ t('dashboards.addHere') }}</a> }
           <button st-button variant="secondary" type="button" [attr.aria-expanded]="notesOpen()" (click)="notesOpen.set(!notesOpen())">{{ t('dashboards.annotations') }} ({{ notes().length }})</button>
           @if (ws.can('edit_dashboards')) { <button st-button variant="secondary" type="button" data-testid="reports-open" [attr.aria-expanded]="reportsOpen()" (click)="reportsOpen.set(!reportsOpen())">{{ t('reports.action') }}</button> }
           @if (ws.can('edit_dashboards')) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
@@ -47,12 +48,13 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
 
       @if (notesOpen()) {
         <section class="card notes" [attr.aria-label]="t('dashboards.annotations')">
-          <form class="form-row" (submit)="$event.preventDefault(); addNote()">
+          @if (ws.can('edit_dashboards')) { <form class="form-row" (submit)="$event.preventDefault(); addNote()">
             <label class="field"><span>{{ t('dashboards.noteDate') }}</span><input class="f" type="date" [value]="noteDate()" (input)="noteDate.set($any($event.target).value)" /></label>
             <label class="field grow"><span>{{ t('dashboards.noteText') }}</span><input class="f" [value]="noteText()" maxlength="500" (input)="noteText.set($any($event.target).value)" /></label>
             <button st-button variant="primary" type="submit" [disabled]="!noteText().trim() || !noteDate()">{{ t('ana.save') }}</button>
-          </form>
-          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ noteDay(n) }}</span><span>{{ n.text }}</span><st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /></li> }</ul>
+          </form> }
+          @if (!notes().length) { <p class="muted small none">{{ t('dashboards.noNotes') }}</p> }
+          <ul>@for (n of notes(); track n.id) { <li><span class="num muted">{{ noteDay(n) }}</span><span>{{ n.text }}</span>@if (ws.can('edit_dashboards')) { <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removeNote(n)" /> }</li> }</ul>
         </section>
       }
 
@@ -69,7 +71,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
                   <st-icon-button icon="down" [label]="t('ana.moveDown')" [disabled]="i === widgets().length - 1" (pressed)="move(i, 1)" />
                   <st-icon-button icon="wide" [label]="t('dashboards.wide')" [toggled]="w.layout?.w === 2" (pressed)="toggleWide(i)" />
                   <st-icon-button icon="edit" [label]="t('ana.edit')" (pressed)="retitle(i)" />
-                  <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="remove(i)" />
+                  <st-icon-button icon="delete" [label]="t('ana.delete')" (pressed)="removing.set(w); removeOpen.set(true)" />
                 </div> }
               </header>
               @if (result(w); as res) {
@@ -84,6 +86,7 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
       </st-analysis-state>
       }
       <st-confirm-sheet [(open)]="del" [title]="t('dashboards.deleteTitle')" [message]="t('dashboards.deleteMsg', { name: name() })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="removeDashboard()" />
+      <st-confirm-sheet [(open)]="removeOpen" [title]="t('dashboards.removeTitle')" [message]="t('dashboards.removeMsg', { name: removing()?.title ?? '' })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="remove(indexOf(removing()))" />
     </div>
   `,
   styles: [`
@@ -103,11 +106,12 @@ function refusalOf(e: unknown): Pick<WidgetResult, 'error' | 'denied'> {
     @media (max-width: 800px) { .widget header st-icon-button[icon='wide'] { display: none; } }
     /* "Open →": a real touch target, as wide as its text only */
     .widget > a.small { justify-self: start; display: inline-flex; align-items: center; min-height: var(--hit); }
-    .err { color: var(--danger-text); margin: 0; } .denied { margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
+    .err { color: var(--danger-text); margin: 0; } .none { margin: 0; } .denied { margin: 0; } .notes ul { list-style: none; margin: var(--sp-3) 0 0; padding: 0; display: grid; gap: var(--sp-1); } .notes li { display: flex; gap: var(--sp-3); align-items: center; } .notes li span:nth-child(2) { flex: 1; } .grow { flex: 1 1 200px; }`],
 })
 export class DashboardPage {
   readonly id = input.required<string>();
-  protected readonly t = inject(I18n).t;
+  private readonly i18n = inject(I18n);
+  protected readonly t = this.i18n.t;
   protected readonly filters = inject(GlobalFilters);
   protected readonly ws = inject(Workspace);
   private readonly api = inject(AnalyticsApi);
@@ -131,6 +135,9 @@ export class DashboardPage {
   private nameEdited = false;
   private nameOf = '';
   protected readonly del = signal(false);
+  /** The widget whose removal is being confirmed. */
+  protected readonly removing = signal<Widget | null>(null);
+  protected readonly removeOpen = signal(false);
   protected readonly notesOpen = signal(false);
   protected readonly reportsOpen = signal(false);
   protected readonly notes = signal<Annotation[]>([]);
@@ -139,6 +146,7 @@ export class DashboardPage {
   private noteBusy = false;
 
   constructor() {
+    leaveOnProjectChange(this.ws, () => void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }));
     // The title follows the server's answers, except while the user is typing one: a save answer must not wipe it.
     effect(() => {
       const d = this.d.data(), id = this.id();
@@ -159,7 +167,7 @@ export class DashboardPage {
         if (denied) return of({ i, r: { id: w.id ?? '', type: w.type, denied } as WidgetResult });
         return this.api.run<unknown>(p, w.type, withToolbar(w.params ?? {}, bar)).pipe(
           map((result) => ({ i, r: { id: w.id ?? '', type: w.type, result } as WidgetResult })),
-          catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, ...refusalOf(e) } as WidgetResult })),
+          catchError((e) => of({ i, r: { id: w.id ?? '', type: w.type, ...refusalOf(this.t, e) } as WidgetResult })),
         );
       }, 2),
       toArray(),
@@ -207,10 +215,10 @@ export class DashboardPage {
     try {
       const widgets = edit(this.widgets());
       if (!widgets) return; // the target widget is already gone, or nothing would change
-      const x = await firstValueFrom(this.api.updateDashboard(p, id, { widgets }));
+      const x = await firstValueFrom(this.api.updateDashboard(p, id, { widgets, updatedAt: this.d.data()?.updatedAt }));
       if (here()) this.d.data.set(x);
     } catch (e) {
-      this.toasts.show(errorMessage(e), 'error');
+      this.toasts.show(failureText(this.t, e), 'error');
       // The next queued edit must start from what the server holds, not from the list that just failed to save.
       try { const x = await firstValueFrom(this.api.dashboard(p, id)); if (here()) this.d.data.set(x); } catch { this.d.reload(); }
     }
@@ -235,11 +243,12 @@ export class DashboardPage {
         const x = await firstValueFrom(this.api.updateDashboard(p, id, { name: n }));
         if (this.ws.project()?.id === p && this.id() === id) this.d.data.set(x);
         settle(false);
-      } catch (e) { this.toasts.show(errorMessage(e), 'error'); settle(true); }
+      } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); settle(true); }
     });
   }
   protected move(i: number, by: number) { this.editWidget(i, (cur, j) => moveItem(cur, j, by)); }
   protected toggleWide(i: number) { this.editWidget(i, (cur, j) => cur.map((w, k) => (k === j ? { ...w, layout: { ...w.layout, w: w.layout?.w === 2 ? 1 : 2 } } : w))); }
+  protected indexOf(w: Widget | null): number { return this.widgets().findIndex((x) => x === w || (!!w?.id && x.id === w.id)); }
   protected remove(i: number) { this.editWidget(i, (cur, j) => removeAt(cur, j)); }
   protected retitle(i: number) {
     const t = prompt(this.t('dashboards.widgetTitle'), this.widgets()[i]?.title)?.trim(); // native prompt: one-line rename, no extra sheet to maintain
@@ -248,20 +257,20 @@ export class DashboardPage {
   protected async removeDashboard() {
     const p = this.ws.project()?.id;
     if (!p) return;
-    try { await firstValueFrom(this.api.deleteDashboard(p, this.id())); void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    try { await firstValueFrom(this.api.deleteDashboard(p, this.id())); void this.router.navigate(['/dashboards'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); }
   }
   /** The day a note is drawn on: its instant read in the project's zone, like the chart buckets. */
-  protected noteDay(n: Annotation): string { return dayInZone(n.ts, this.ws.project()?.timezone ?? 'UTC'); }
+  protected noteDay(n: Annotation): string { return dayLabel(dayInZone(n.ts, this.ws.project()?.timezone ?? 'UTC'), this.i18n.lang()); }
   protected async addNote() {
     const p = this.ws.project()?.id, text = this.noteText().trim(), date = this.noteDate();
     const ts = date ? dayStartIso(date, this.ws.project()?.timezone ?? 'UTC') : null; // start of that day in the project's zone, not midnight UTC (which is the evening before west of Greenwich)
     if (!p || !text || !ts || this.noteBusy) return; // empty text or date, or a second click while the first is being saved
     this.noteBusy = true;
-    try { await firstValueFrom(this.api.addAnnotation(p, { ts, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); } finally { this.noteBusy = false; }
+    try { await firstValueFrom(this.api.addAnnotation(p, { ts, text })); if (this.ws.project()?.id === p) this.noteText.set(''); await this.loadNotes(p); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); } finally { this.noteBusy = false; }
   }
   protected async removeNote(n: Annotation) {
     const p = this.ws.project()?.id;
     if (!p) return;
-    try { await firstValueFrom(this.api.deleteAnnotation(p, n.id)); await this.loadNotes(p); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    try { await firstValueFrom(this.api.deleteAnnotation(p, n.id)); await this.loadNotes(p); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); }
   }
 }

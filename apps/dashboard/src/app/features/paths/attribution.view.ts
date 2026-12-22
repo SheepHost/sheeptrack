@@ -32,6 +32,7 @@ interface Draft { conversionEvent: string; dimension: Dim; lookbackDays: number 
       </st-table>
     </st-analysis-state>
   `,
+  styles: `:host { display: grid; gap: var(--sp-5); }`,
 })
 export class AttributionView {
   protected readonly t = inject(I18n).t;

@@ -58,6 +58,7 @@ export class TrendsQueryDto extends WithFilters {
   @ApiPropertyOptional({ type: BreakdownDto }) @IsOptional() @ValidateNested() @Type(() => BreakdownDto) breakdown?: BreakdownDto;
   @ApiPropertyOptional({ description: 'Also return the previous period of the same length' }) @IsOptional() @IsBoolean() compare?: boolean;
   @ApiPropertyOptional({ example: 'A/B', description: 'Arithmetic between series ids (+ - * / and parentheses); ignored with a breakdown' }) @IsOptional() @Matches(/^[A-Z0-9+\-*/(). ]{1,100}$/) formula?: string;
+  @ApiPropertyOptional({ enum: ['line', 'area', 'bar'], default: 'line', description: 'How a dashboard draws this query when it is saved as a widget; the result is the same' }) @IsOptional() @IsIn(['line', 'area', 'bar']) chart?: 'line' | 'area' | 'bar';
 }
 
 // ---------- funnels ----------

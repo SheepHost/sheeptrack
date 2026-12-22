@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AnalyticsService, type QueryType } from '../analytics/analytics.service.js';
 import { AuditService } from '../core/audit.service.js';
@@ -72,10 +72,21 @@ export class DashboardsService {
     });
   }
 
-  async update(orgId: string, projectId: string, id: string, d: { name?: string; widgets?: WidgetDto[] }) {
+  /** `updatedAt`: the version the caller edited. A list of widgets replaces the whole list, so one made from an older version would drop what was added since. */
+  async update(orgId: string, projectId: string, id: string, d: { name?: string; widgets?: WidgetDto[]; updatedAt?: string }) {
     await this.get(orgId, projectId, id);
     const widgets = d.widgets ? await this.widgets(d.widgets) : undefined;
-    return this.prisma.withOrg(orgId, (tx) => tx.dashboard.update({ where: { id }, data: { name: d.name, widgets } }));
+    return this.prisma.withOrg(orgId, async (tx) => {
+      if (d.updatedAt !== undefined) {
+        await tx.$queryRaw`SELECT id FROM dashboards WHERE id = ${id}::uuid AND project_id = ${projectId}::uuid FOR UPDATE`; // held until the update: two saves at once cannot both pass
+        const cur = await tx.dashboard.findUnique({ where: { id } });
+        if (!cur) throw new NotFoundException();
+        if (cur.updatedAt.getTime() !== Date.parse(d.updatedAt)) {
+          throw new ConflictException({ statusCode: 409, error: 'dashboard_changed', message: 'This dashboard was changed since you read it. Read it again, then repeat your change.', updatedAt: cur.updatedAt });
+        }
+      }
+      return tx.dashboard.update({ where: { id }, data: { name: d.name, widgets } });
+    });
   }
 
   async remove(orgId: string, projectId: string, id: string) {

@@ -46,7 +46,7 @@ export function thresholdKey(metric: AlertMetric, condition: AlertCondition, thr
   if (condition === 'drop_pct') return threshold > 0 && threshold <= 100 ? null : 'alerts.invalid.drop';
   if (condition === 'rise_pct') return threshold > 0 && threshold <= 100_000 ? null : 'alerts.invalid.rise';
   if (metric === 'funnel_conversion') return threshold >= 0 && threshold <= 100 ? null : 'alerts.invalid.rate';
-  return threshold >= 0 && threshold <= 1e12 ? null : 'alerts.invalid.threshold';
+  return threshold >= 0 && threshold <= 1e12 ? null : threshold < 0 ? 'alerts.invalid.negative' : 'alerts.invalid.threshold';
 }
 
 /** The definition the draft describes, or null while it is incomplete or wrong (the live preview waits for a valid one). */

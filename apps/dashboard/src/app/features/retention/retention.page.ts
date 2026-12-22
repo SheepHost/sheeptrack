@@ -5,12 +5,12 @@ import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
 import { Workspace } from '../../core/workspace';
 import { Button, EmptyState, Select, SegmentedControl } from '../../ui';
-import { persisted, runAnalysis } from '../analytics-shared/analysis';
+import { dayLabel, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { personalDataGuard } from '../analytics-shared/personal-data';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { SeriesChart } from '../analytics-shared/series-chart';
-import { DEFAULT_DRAFT, RetentionDraft, normalizeDraft, average, buildQuery, intensity } from './retention.logic';
+import { DEFAULT_DRAFT, RetentionDraft, normalizeDraft, average, buildQuery, columnLabel, intensity, knownColumns } from './retention.logic';
 import { Rgb, mixSrgb, parseCssColor, pickText } from './cell-color';
 import { HelpLink } from '../help/help-link';
 import { everReceived } from '../observe/ever-received';
@@ -57,7 +57,7 @@ import { ProjectGate } from '../observe/project-gate';
                        percentage), and unlike a cohort's, adds no count. Cohort cells are focusable because their tooltip carries the retained users. -->
                   <tr class="avg"><th scope="row">{{ t('retention.average') }}</th><td class="num"></td>@for (v of avg(); track $index) { <td [style]="cell(v)" class="num c" [attr.data-tip]="v === null ? null : tip(null, $index, v)">{{ v === null ? '' : pct(v, 0) }}</td> }</tr>
                   @for (c of r.cohorts; track c.date) {
-                    <tr><th scope="row">{{ c.date }}</th><td class="num">{{ i18n.number(c.size) }}</td>
+                    <tr><th scope="row">{{ day(c.date) }}</th><td class="num">{{ i18n.number(c.size) }}</td>
                       @for (v of c.rates; track $index) { <td [style]="cell(v)" class="num c" [attr.tabindex]="v === null ? null : 0" [attr.data-tip]="v === null ? null : tip(c, $index, v)">{{ v === null ? '' : pct(v, 0) }}</td> }
                     </tr>
                   }
@@ -97,7 +97,7 @@ export class RetentionPage {
   protected readonly draft = persisted<RetentionDraft>('q', DEFAULT_DRAFT, undefined, normalizeDraft);
   protected readonly saveOpen = signal(false);
   protected readonly pct = inject(I18n).pct;
-  protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
+  protected readonly pctFmt = (v: number) => `${Math.round(v)}${this.i18n.pctSign()}`;
   protected readonly periodOptions = computed(() => [{ value: 'day', label: this.t('ana.period.day') }, { value: 'week', label: this.t('ana.period.week') }]);
   protected readonly countOptions = [4, 8, 12, 26].map((n) => ({ value: '' + n, label: '' + n }));
 
@@ -108,10 +108,10 @@ export class RetentionPage {
   protected readonly a = runAnalysis<RetentionResult>('retention', (f) => this.pd.apply(buildQuery(this.draft(), f)));
   protected readonly res = this.a.data;
   protected readonly received = everReceived(() => !this.query() || this.res()?.cohorts?.length === 0);
-  protected readonly labels = computed(() => Array.from({ length: (this.res()?.periods ?? 0) + 1 }, (_, k) => `${this.res()?.period === 'week' ? 'W' : 'D'}${k}`));
+  protected readonly labels = computed(() => Array.from({ length: this.res() ? this.res()!.periods + 1 : 0 }, (_, k) => columnLabel(this.t, this.res()!.period, k)));
+  protected readonly day = (d: string) => dayLabel(d, this.i18n.lang());
   protected readonly avg = computed(() => average(this.res()?.cohorts ?? [], this.labels().length));
-  /** Columns no cohort has reached yet are unknown, not 0 %: the curve stops at the last known period instead of falling to zero. */
-  private readonly known = computed(() => { const a = this.avg(); let n = a.length; while (n > 0 && a[n - 1] === null) n--; return n; });
+  private readonly known = computed(() => knownColumns(this.avg()));
   protected readonly avgPct = computed(() => this.avg().slice(0, this.known()).map((v) => (v ?? 0) * 100));
   protected readonly curveLabels = computed(() => this.labels().slice(0, this.known()));
   private readonly max = computed(() => Math.max(0, ...(this.res()?.cohorts ?? []).flatMap((c) => c.rates.map((v) => v ?? 0))));

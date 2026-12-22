@@ -40,7 +40,7 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 
 ## Funnel period
 
-`POST /analytics/funnel` (and `funnel/dropped`, `correlation`) read the first step inside the selected period only. The later steps of a conversion may happen after the end of the period, as long as they fall inside the conversion window (`windowSeconds`, 14 days by default), like retention. They are never read past now. So a user who starts on the last day of a closed period still converts if they finish within the window. With `compare`, the previous period follows the same rule, so its last conversions may complete during the current period. In loose order, users need a first-step event inside the period, and a breakdown takes the property of that event.
+`POST /analytics/funnel` (and `funnel/dropped`, `correlation`) read the first step inside the selected period only. The later steps of a conversion may happen after the end of the period, as long as they fall inside the conversion window (`windowSeconds`, 14 days by default), like retention. They are never read past now. So a user who starts on the last day of a closed period still converts if they finish within the window. With `compare`, both periods get the same time to convert: if the current period ended two days ago, conversions of the previous period are read up to two days after its own end (never more than the window), so a recent period does not look like a drop only because its users have had less time. Scheduled e-mail reports compare funnels the same way. In loose order, users need a first-step event inside the period, and a breakdown takes the property of that event.
 
 ### Optional steps in strict order
 
@@ -75,6 +75,12 @@ An invalid cursor or an out-of-range `limit` returns 400. Session cursors are ti
 ## Concurrent flag changes
 
 `PATCH /projects/{id}/flags/{flagId}` takes an optional `expectedVersion`: the `version` of the flag your change is based on. When the flag has changed since, the answer is 409 and nothing is written; read the flag again and redo the change. Without it, the last write wins.
+
+## Member lists and dashboards
+
+- `POST …/cohorts` and `PUT …/cohorts/{id}/members` accept a body of up to 12 MB (at most 100,000 ids, or 10 million characters of CSV). Every other JSON route accepts 1 MB. Beyond the limit: 413.
+- `PATCH …/dashboards/{id}` with `widgets` replaces the whole list. Send the `updatedAt` you read with it, and a list made from an older version is refused with 409 `dashboard_changed` instead of removing what was added since. Without `updatedAt` the change always applies.
+- `chart` (`line`, `area` or `bar`) in the parameters of a trends widget is how the dashboard draws it (a line by default); it does not change the result.
 
 ## Session replay status
 

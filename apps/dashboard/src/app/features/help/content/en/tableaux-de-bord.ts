@@ -28,7 +28,7 @@ On a dashboard, each widget has buttons to:
 - move it up or down the list (↑ ↓);
 - display it at full width (⇔);
 - rename it (✎);
-- delete it (×).
+- delete it (×), after confirmation.
 
 The "Open →" link reopens the analysis in its own screen with its settings, so you can edit it. Click the dashboard name to rename it. "Delete" removes the dashboard and all its widgets, after confirmation.`,
     },
@@ -59,8 +59,9 @@ Annotations belong to the project, not to a dashboard. They are dated to the day
       title: 'Pitfalls and limits',
       body: `- A dashboard holds at most 50 widgets.
 - From the interface, only trends, funnels and retention can be saved. The tabs of [Paths](/paths) (lifecycle, stickiness, correlation, attribution) cannot be added.
-- The chart type (line, area, bars) is not saved: trends are displayed as lines.
-- A compact widget summarises the analysis: a funnel shows its bars, retention its average curve, a correlation its first 6 rows. Open the analysis for the detail.
+- The chart type (line, area, bars) is saved with a trend. An older widget is displayed as a line: add it again to change its type.
+- If the dashboard changed since it was displayed (a colleague, another tab), your change is refused and the page is updated: make it again.
+- A compact widget summarises the analysis: a funnel shows its bars (with a breakdown, the conversion of each group), retention its average curve, a correlation its first 6 rows. Open the analysis for the detail.
 - If a widget fails (parameters that became invalid), it shows its error without preventing the others from displaying.
 - Results are computed on opening: a dashboard full of widgets over long periods opens slowly.`,
     },

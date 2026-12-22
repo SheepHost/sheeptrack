@@ -182,7 +182,7 @@ export class AlertsPage {
     return s === 'ok' ? 'success' : 'neutral';
   }
 
-  private value(r: AlertRule, v: number): string { return r.metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}%` : this.i18n.number(v); }
+  private value(r: AlertRule, v: number): string { return r.metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}${this.i18n.pctSign()}` : this.i18n.number(v); }
 
   protected sentence(r: AlertRule): string {
     const metric = this.metricSentence(r);

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnalyticsApi } from '../../core/api-analytics';
 import { Filters, GlobalFilters, parseFilters } from '../../core/filters';
 import { Workspace } from '../../core/workspace';
-import { analysis, mergeDraft, persisted, runAnalysis } from './analysis';
+import { analysis, dayLabel, failureText, mergeDraft, persisted, runAnalysis } from './analysis';
 
 const flush = () => TestBed.tick();
 
@@ -159,4 +159,23 @@ describe('analysis() with a call that throws before returning', () => {
     expect(f.componentInstance.a.error()).toBe('Error: Invalid API path');
     expect(f.componentInstance.a.loading()).toBe(false);
   });
+});
+
+describe('failureText()', () => {
+  const t = (k: string) => `<${k}>`;
+  const text = (status: number, error?: object) => failureText(t, new HttpErrorResponse({ status, error, statusText: 'English' }));
+  it('says why in the language of the page, and keeps the words of the server for a refused value only', () => {
+    expect(text(403, { message: 'Insufficient role' })).toBe('<ana.err.forbidden>');
+    expect([text(404, { message: 'Not Found' }), text(413), text(429), text(503), text(500, { message: 'Internal server error' }), text(502), text(0)])
+      .toEqual(['missing', 'tooLarge', 'busy', 'busy', 'server', 'server', 'network'].map((k) => `<ana.err.${k}>`));
+    expect(text(400, { message: ['a', 'b'] })).toBe('a, b');
+    expect(text(409, { error: 'dashboard_changed', message: 'This dashboard was changed' })).toBe('<dashboards.conflict>');
+    expect(text(409, { message: 'Other conflict' })).toBe('Other conflict');
+    expect(failureText(t, new Error('boom'))).toBe('Error: boom');
+  });
+});
+
+it('dayLabel writes a calendar day as it is, in any time zone', () => {
+  expect(dayLabel('2026-12-07', 'fr')).toBe('7 déc. 2026');
+  expect(dayLabel('2026-12-07T00:00:00', 'en')).toBe('Dec 7, 2026');
 });

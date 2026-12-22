@@ -8,7 +8,7 @@ import { QueryError, globToRegex } from './sql/common.js';
 import { listEvents } from './sql/events.js';
 import { oddsRatio } from './sql/correlation.js';
 import { MAX_TREND_POINTS, evalFormula, trendPoints } from './sql/trends.js';
-import { strictChain, type FunnelSpec } from './sql/funnel.js';
+import { funnelScanEnd, lagSince, strictChain, type FunnelSpec } from './sql/funnel.js';
 
 test('formulas: precedence, parentheses, null and division by zero', () => {
   assert.equal(evalFormula('A/B', { A: 3, B: 2 }), 1.5);
@@ -121,4 +121,15 @@ test('trend size: buckets (span / interval + 2) x series x breakdown values, che
   assert.equal(trendPoints({ ...q(400 * 24, 5, 10), interval: 'day' }), 402 * 50);
   assert.equal(trendPoints({ ...q(24, 5), formula: 'A/B' }), 26 * 6, 'a formula is one more series');
   assert.equal(trendPoints({ ...q(24, 5, 10), formula: 'A/B' }), 26 * 50, 'no formula series with a breakdown');
+});
+
+test('funnel comparison: the previous period gets the time to convert of the current one, never more than the window', () => {
+  const DAY = 86400_000, to = new Date(Date.now() - 20 * DAY);
+  const end = (over: Partial<FunnelSpec>) => (funnelScanEnd({ filters: { from: new Date(to.getTime() - 7 * DAY), to }, steps: [{ event: 'a' }, { event: 'b' }], ...over }).getTime() - to.getTime()) / DAY;
+  assert.equal(end({}), 14, 'on its own: the whole window');
+  assert.equal(end({ maxLagMs: 2 * DAY }), 2, 'compared with a period that ended two days ago');
+  assert.equal(end({ maxLagMs: 30 * DAY }), 14);
+  assert.equal(end({ maxLagMs: 0 }), 0, 'compared with a period that ends now');
+  assert.equal(lagSince(new Date(1000), 5000), 4000);
+  assert.equal(lagSince(new Date(9000), 5000), 0, 'a period still running');
 });

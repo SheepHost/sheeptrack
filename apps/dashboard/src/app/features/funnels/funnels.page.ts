@@ -11,7 +11,8 @@ import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, T
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
-import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl } from './funnels.logic';
+import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl, clampWindow, maxWindow, moveOpen } from './funnels.logic';
+import { eventLabel, groupLabel } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
@@ -56,13 +57,14 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
           <summary><span>{{ t('funnels.options') }}</span> <span class="muted small">{{ optsSummary() }}</span></summary>
         <div class="form-row opts">
           <div class="field"><span>{{ t('funnels.window') }}</span>
-            <div class="win"><input class="f num" type="number" min="1" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="patch({ windowValue: +$any($event.target).value || 1 })" />
-              <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="patch({ windowUnit: $any($event) })" /></div></div>
+            <div class="win"><input class="f num" type="number" min="1" [max]="maxWindow(draft().windowUnit)" [value]="draft().windowValue" [attr.aria-label]="t('funnels.window')" (input)="setWindow(+$any($event.target).value, draft().windowUnit)" (change)="$any($event.target).value = draft().windowValue" />
+              <st-select [options]="units()" [value]="draft().windowUnit" [label]="t('funnels.window')" [hideLabel]="true" (valueChange)="setWindow(draft().windowValue, $any($event))" /></div></div>
           <div class="field"><span>{{ t('funnels.order') }}</span>
             <st-segmented [options]="orders()" [value]="draft().order" [label]="t('funnels.order')" (valueChange)="patch({ order: $any($event) })" /></div>
           @if (pd.allowed()) { <st-event-input class="bd" source="props" [label]="t('funnels.breakdown')" [placeholder]="t('funnels.breakdownHint')" [value]="draft().breakdown" (valueChange)="patch({ breakdown: $event })" /> }
           <label class="chk"><input type="checkbox" [checked]="draft().compare" (change)="patch({ compare: $any($event.target).checked })" />{{ t('funnels.compare') }}</label>
         </div>
+        <p class="muted small rule">{{ t('funnels.windowRule.' + draft().order) }}</p>
         </details>
         @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
@@ -72,27 +74,27 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="!!g() && g()!.steps[0].count === 0" [emptyTitle]="t('funnels.noData')" [emptyText]="t('funnels.noDataText')" (retry)="a.reload()">
           @if (g(); as grp) {
-            <div class="stats">
-              <st-stat [label]="t('funnels.entered')" [value]="grp.steps[0].count" />
-              <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
-              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" suffix="%" [delta]="delta()" />
-              <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
-            </div>
-
+            <!-- above the figures: with a breakdown, they are those of the group chosen here -->
             @if ((res()?.groups?.length ?? 0) > 1) {
               <div class="card groups">
                 <h2>{{ t('funnels.breakdown') }}</h2>
                 <st-segmented [options]="groupOptions()" [value]="'' + group()" [label]="t('funnels.breakdown')" (valueChange)="group.set(+$event)" />
               </div>
             }
+            <div class="stats">
+              <st-stat [label]="t('funnels.entered')" [value]="grp.steps[0].count" />
+              <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
+              <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" [suffix]="i18n.pctSign()" [delta]="delta()" />
+              <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
+            </div>
 
             <section class="card" [attr.aria-label]="t('nav.funnels')">
               <ul class="bars">
                 @for (r of rows(); track r.index) {
                   <li>
                     <button type="button" class="bar" [class.sel]="selected() === r.index" [disabled]="!r.selectable" (click)="select(r.index)" [attr.aria-pressed]="selected() === r.index"
-                      [attr.aria-label]="r.event + ': ' + fmt(r.count) + ', ' + pct(r.fromFirst)">
-                      <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ r.event }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
+                      [attr.aria-label]="eventLabel(t, r.event) + ': ' + fmt(r.count) + ', ' + pct(r.fromFirst)">
+                      <span class="lbl"><span class="num idx">{{ r.index }}</span>{{ eventLabel(t, r.event) }}@if (r.optional) { <em class="muted small"> {{ t('funnels.optional') }}</em> }</span>
                       <span class="track">
                         @if (r.index > 1) { <span class="lost" [style.width.%]="r.prevWidth * 100"></span> }
                         <span class="fill" [style.transform]="'scaleX(' + r.width + ')'"></span>
@@ -158,7 +160,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .win { display: flex; gap: var(--sp-2); } .win .f { width: 84px; text-align: center; } .bd { flex: 1 1 200px; }
     .srow .url { width: 100%; }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; }
-    .more .opts { padding-top: var(--sp-3); }
+    .more .opts { padding-top: var(--sp-3); } .rule { margin: var(--sp-3) 0 0; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
     .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }
@@ -175,7 +177,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .fill { background: var(--accent); }
     .lost { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 35%, transparent) 0 3px, transparent 3px 7px); border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-left: 0; }
     .pmark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text); opacity: .7; }
-    .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(min(200px, 24%) + var(--sp-5)); }
+    .val { text-align: right; display: flex; justify-content: flex-end; gap: var(--sp-2); } .drop { margin: 0; padding-left: calc(200px + var(--sp-2) + var(--sp-3)); }
     @media (max-width: 640px) { .bar { grid-template-columns: 1fr auto; } .track { grid-column: 1 / -1; grid-row: 2; } .drop { padding-left: var(--sp-2); } }
    
   `],
@@ -195,14 +197,16 @@ export class FunnelsPage {
   protected readonly selected = signal<number | null>(null);
   protected readonly dropLimit = signal(50);
   protected readonly pct = inject(I18n).pct;
+  protected readonly maxWindow = maxWindow;
   protected readonly stepUrl = stepUrl;
   protected readonly withStepUrl = withStepUrl;
   /** Folded options stay readable: "14 days · strict · by country · compared". */
   protected readonly optsSummary = computed(() => {
     const d = this.draft();
-    return [`${d.windowValue} ${this.t('funnels.unit.' + d.windowUnit)}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
+    return [`${this.i18n.number(d.windowValue)} ${this.t('funnels.unit.' + d.windowUnit + (d.windowValue === 1 ? '.one' : ''))}`, this.t(d.order === 'strict' ? 'funnels.strict' : 'funnels.loose'),
       ...(d.breakdown && this.pd.allowed() ? [this.t('funnels.by', { p: d.breakdown })] : []), ...(d.compare ? [this.t('funnels.compared')] : [])].join(' · ');
   });
+  protected readonly eventLabel = eventLabel;
   protected readonly dur = inject(I18n).duration;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected fmt = (n: number) => this.i18n.number(n);
@@ -220,12 +224,12 @@ export class FunnelsPage {
   private readonly prev = computed(() => { const r = this.res(), g = this.g(); return r?.previous?.groups.find((x) => x.breakdown === g?.breakdown) ?? (g?.breakdown === undefined ? r?.previous?.groups[0] : undefined); });
   protected readonly rows = computed(() => { const g = this.g(); return g ? barRows(g, this.prev()) : []; });
   protected readonly delta = computed(() => { const g = this.g(), p = this.prev(); return g && p && p.conversionRate > 0 ? Math.round(((g.conversionRate - p.conversionRate) / p.conversionRate) * 100) : null; });
-  protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: x.breakdown ?? '-' })));
+  protected readonly groupOptions = computed(() => (this.res()?.groups ?? []).map((x, i) => ({ value: '' + i, label: groupLabel(this.t, x.breakdown) })));
   protected readonly groupCols = computed(() => [
     { key: 'name', label: (this.pd.allowed() && this.draft().breakdown) || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
   ]);
-  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: x.breakdown ?? '-', entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: groupLabel(this.t, x.breakdown), entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
 
   // Not a computed: read again on reload, so a "last hour" range starts from the current time.
   private readonly dreq = () => {
@@ -240,10 +244,12 @@ export class FunnelsPage {
 
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); if ('breakdown' in p) this.group.set(0); }
   protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }
+  protected setWindow(v: number, windowUnit: WindowUnit) { this.patch({ windowValue: clampWindow(v, windowUnit), windowUnit }); }
   protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
-  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.selected.set(null); }
+  protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.open.update((o) => moveOpen(o, (j) => (j === i ? null : j > i ? j - 1 : j))); this.selected.set(null); }
   protected move(i: number, by: number) {
     this.draft.update((d) => { const s = [...d.steps]; [s[i], s[i + by]] = [s[i + by], s[i]]; return { ...d, steps: s }; });
+    this.open.update((o) => moveOpen(o, (j) => (j === i ? i + by : j === i + by ? i : j))); // an open filter panel follows its step
     this.selected.set(null);
   }
   protected toggleFilters(i: number) { this.open.update((o) => toggleIn(o, i)); }

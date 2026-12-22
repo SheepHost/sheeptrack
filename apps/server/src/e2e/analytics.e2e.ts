@@ -420,6 +420,18 @@ test('trends: buckets, unique, numeric aggregates, formula, breakdown, compariso
   assert.equal((await A.client.req('POST', api('/dashboards', pid), { name: 'bad', widgets: [{ title: 'x', type: 'trends', params: { interval: 'year' } }] })).status, 400);
   const dash = await A.client.req('POST', api('/dashboards', pid), { name: 'main', widgets: [{ title: 'tr', type: 'trends', params: bodyOk }] });
   assert.equal(dash.status, 201, dash.text);
+  // the widget list replaces the whole list: one edited from an older version is refused when the caller says which version it was
+  const one = `/dashboards/${dash.json.id}`, tr = dash.json.widgets[0];
+  const first = await A.client.req('PATCH', api(one, pid), { widgets: [tr, { title: 'bars', type: 'trends', params: { ...bodyOk, chart: 'bar' } }], updatedAt: dash.json.updatedAt });
+  assert.equal(first.status, 200, first.text);
+  const stale = await A.client.req('PATCH', api(one, pid), { widgets: [], updatedAt: dash.json.updatedAt });
+  assert.deepEqual([stale.status, stale.json.error, stale.json.updatedAt], [409, 'dashboard_changed', first.json.updatedAt]);
+  assert.equal((await A.client.req('GET', api(one, pid))).json.widgets.length, 2, 'nothing saved');
+  const race = await Promise.all([1, 2].map((n) => A.client.req('PATCH', api(one, pid), { name: `main ${n}`, updatedAt: first.json.updatedAt })));
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'two saves at once from the same version: one wins');
+  assert.equal((await A.client.req('PATCH', api(one, pid), { updatedAt: 'yesterday' })).status, 400);
+  assert.equal((await A.client.req('PATCH', api(one, pid), { widgets: [{ title: 'x', type: 'trends', params: { ...bodyOk, chart: 'pie' } }] })).status, 400);
+  assert.equal((await A.client.req('PATCH', api(one, pid), { name: 'main', widgets: [tr] })).status, 200, 'without a version: applied as before');
   const res = await A.client.req('GET', api(`/dashboards/${dash.json.id}/results`, pid));
   assert.equal(res.json[0].result.series[0].id, 'A');
   const an = await A.client.req('POST', api('/annotations', pid), { ts: at(1).toISOString(), text: 'deploy 1.2' });

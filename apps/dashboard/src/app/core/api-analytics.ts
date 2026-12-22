@@ -22,7 +22,7 @@ export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90
 export type Math_ = (typeof MATHS)[number];
 export interface SeriesDef { id: string; event: string; math?: Math_; property?: string; properties?: PropFilter[]; label?: string }
 export type Interval = 'hour' | 'day' | 'week';
-export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; filters?: QueryFilters }
+export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; /** how a dashboard draws the widget (line when absent) */ chart?: 'line' | 'area' | 'bar'; filters?: QueryFilters }
 export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
 export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
 
@@ -122,7 +122,8 @@ export class AnalyticsApi {
   dashboards(p: string) { return this.http.get<Dashboard[]>(this.p(p, '/dashboards')); }
   dashboard(p: string, id: string) { return this.http.get<Dashboard>(this.p(p, `/dashboards/${seg(id)}`)); }
   createDashboard(p: string, b: { name: string; widgets?: Widget[] }) { return this.http.post<Dashboard>(this.p(p, '/dashboards'), b); }
-  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
+  /** `updatedAt`: the version the list was edited from; the server answers 409 when the dashboard changed since. */
+  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[]; updatedAt?: string }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
   deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${seg(id)}`)); }
   dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${seg(id)}/results`)); }
   private reports(p: string, id: string, rest = '') { return this.p(p, `/dashboards/${seg(id)}/report-schedules${rest}`); }

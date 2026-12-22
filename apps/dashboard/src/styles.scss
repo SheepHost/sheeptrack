@@ -52,9 +52,12 @@ st-skeleton.cards > .content { display: grid; gap: var(--sp-4); grid-template-co
    Before .row so a ".row actions" bar keeps the row gap. */
 .f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
 .f:focus-visible { outline-offset: 1px; }
+/* a file field is as tall as the others: its button and file name sit in the middle, not at the top */
+input[type=file].f { padding-block: calc((var(--hit) - 2px - 1.5rem) / 2); line-height: 1.5rem; }
 /* Touch: iOS Safari zooms the page when a field under 16px gets focus. !important because component styles
-   (st-select, st-textarea, chips) set smaller sizes with higher specificity, and this rule must win on every field. */
-@media (pointer: coarse) { .f, input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea { font-size: 16px !important; } }
+   (st-select, st-textarea, chips) set smaller sizes with higher specificity, and this rule must win on every field. A page title that is
+   an input (.title, 28px) keeps its size: it does not zoom. */
+@media (pointer: coarse) { .f, input:not([type=checkbox], [type=radio], [type=range], [type=color], .title), select, textarea { font-size: 16px !important; } }
 textarea.f { padding-block: var(--sp-2); resize: vertical; }
 /* A form shown to a role that cannot save it: every control reads as locked, buttons included (same value as a disabled st-select). */
 fieldset:disabled :is(input, select, textarea, button) { opacity: 0.55; cursor: not-allowed; }

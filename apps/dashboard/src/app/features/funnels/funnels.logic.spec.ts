@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FunnelGroup } from '../../core/api-analytics';
-import { barRows, buildQuery, DEFAULT_DRAFT, funnelLink, stepUrl, withStepUrl, droppedBody } from './funnels.logic';
+import { clampWindow, moveOpen, normalizeDraft, barRows, buildQuery, DEFAULT_DRAFT, funnelLink, stepUrl, withStepUrl, droppedBody } from './funnels.logic';
 
 const st = (index: number, count: number) => ({ index, event: 'e' + index, optional: false, count, reached: count, conversionFromPrevious: null, conversionFromFirst: 0, dropOff: 0, medianSecondsFromFirst: null });
 
@@ -89,5 +89,18 @@ describe('droppedBody', () => {
     expect(droppedBody(bq, 2, 50, null)).toBeNull();
     expect(droppedBody(bq, 2, 50, {} as never)).toBeNull();
     expect(droppedBody(q, 2, 50, { breakdown: 'pro' } as never)).not.toHaveProperty('breakdownValue'); // stale group, no breakdown any more
+  });
+});
+
+describe('funnel editor', () => {
+  it('shows the window that is computed: 90 days at most, whatever the unit, and never zero or negative', () => {
+    expect([clampWindow(9999, 'day'), clampWindow(9999, 'hour'), clampWindow(-5, 'day'), clampWindow(0, 'minute'), clampWindow(Number.NaN, 'day'), clampWindow(1.5, 'day')]).toEqual([90, 2160, 1, 1, 1, 1.5]);
+    const norm = (windowValue: unknown) => normalizeDraft({ ...DEFAULT_DRAFT, windowValue } as never).windowValue;
+    expect([norm(9999), norm(-5), norm('x'), norm(undefined), norm(7)]).toEqual([90, 1, 14, 14, 7]);
+  });
+  it('keeps the filters of a step open when the step moves, and closes them when it is removed', () => {
+    const down = (i: number) => (i === 0 ? 1 : i === 1 ? 0 : i), without1 = (i: number) => (i === 1 ? null : i > 1 ? i - 1 : i);
+    expect([...moveOpen(new Set([0, 2]), down)]).toEqual([1, 2]);
+    expect([...moveOpen(new Set([0, 1, 2]), without1)]).toEqual([0, 1]);
   });
 });

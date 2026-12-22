@@ -21,6 +21,7 @@ export class CreateDashboardDto {
 export class UpdateDashboardDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) name?: string;
   @ApiPropertyOptional({ type: [WidgetDto] }) @IsOptional() @IsArray() @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => WidgetDto) widgets?: WidgetDto[];
+  @ApiPropertyOptional({ format: 'date-time', description: '`updatedAt` of the dashboard this change was made from. When given and the dashboard changed since, nothing is saved and the answer is 409 `dashboard_changed`. Without it the change always applies' }) @IsOptional() @IsDateString({ strict: true }) updatedAt?: string;
 }
 
 export class AnnotationDto {

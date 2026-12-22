@@ -28,7 +28,7 @@ Sur un tableau de bord, chaque widget a des boutons pour :
 - le monter ou le descendre dans la liste (↑ ↓) ;
 - l'afficher sur toute la largeur (⇔) ;
 - le renommer (✎) ;
-- le supprimer (×).
+- le supprimer (×), après confirmation.
 
 Le lien « Ouvrir → » rouvre l'analyse dans son écran avec ses réglages, pour la modifier. Le nom du tableau de bord se change en cliquant dessus. « Supprimer » retire le tableau de bord et tous ses widgets, après confirmation.`,
     },
@@ -59,8 +59,9 @@ Les annotations appartiennent au projet, pas à un tableau de bord. Elles sont d
       title: 'Pièges et limites',
       body: `- Un tableau de bord contient 50 widgets au plus.
 - Depuis l'interface, seuls les tendances, entonnoirs et rétentions s'enregistrent. Les onglets de [Parcours](/paths) (cycle de vie, stickiness, corrélation, attribution) ne s'ajoutent pas.
-- Le type de graphique (courbe, aire, barres) n'est pas enregistré : les tendances s'affichent en courbe.
-- Un widget compact résume l'analyse : un entonnoir montre ses barres, une rétention sa courbe moyenne, une corrélation ses 6 premières lignes. Ouvrez l'analyse pour le détail.
+- Le type de graphique (courbe, aire, barres) est enregistré avec une tendance. Un widget plus ancien s'affiche en courbe : ajoutez-le de nouveau pour changer son type.
+- Si le tableau de bord a changé depuis son affichage (un collègue, un autre onglet), votre modification est refusée et la page se met à jour : refaites-la.
+- Un widget compact résume l'analyse : un entonnoir montre ses barres (avec une répartition, la conversion de chaque groupe), une rétention sa courbe moyenne, une corrélation ses 6 premières lignes. Ouvrez l'analyse pour le détail.
 - Si un widget échoue (paramètres devenus invalides), il affiche son erreur sans empêcher les autres de s'afficher.
 - Les résultats sont calculés à l'ouverture : un tableau de bord chargé de widgets sur de longues périodes s'ouvre lentement.`,
     },

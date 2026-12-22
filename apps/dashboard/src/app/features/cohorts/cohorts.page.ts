@@ -6,10 +6,10 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Badge, Button, SegmentedControl, Sheet, Table } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
-import { RulesDraft, emptyRules, parseCsvIds, toDefinition } from './cohorts.logic';
+import { RulesDraft, emptyRules, parseCsvIds, ruleWithoutValue, toDefinition } from './cohorts.logic';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 
@@ -38,7 +38,7 @@ import { ProjectGate } from '../observe/project-gate';
 
       <st-sheet [(open)]="sheet" [title]="t('cohorts.new')">
         <div class="form">
-          <label class="field"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
+          <label class="field"><span>{{ t('ana.name') }}</span><input class="f" maxlength="100" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
           <st-segmented [options]="kinds()" [value]="kind()" [label]="t('cohorts.kind')" (valueChange)="kind.set($any($event))" />
           @if (kind() === 'dynamic') { <st-cohort-rules [(value)]="rules" /> }
           @else {
@@ -91,6 +91,8 @@ export class CohortsPage {
   protected async create(): Promise<void> {
     const p = this.ws.project()?.id;
     if (!p) return;
+    const noValue = this.kind() === 'dynamic' ? ruleWithoutValue(this.rules()) : null;
+    if (noValue) { this.err.set(this.t('cohorts.needValue', { key: noValue })); return; }
     this.busy.set(true); this.err.set('');
     try {
       const c = await firstValueFrom(this.api.createCohort(p, this.kind() === 'dynamic'
@@ -98,6 +100,6 @@ export class CohortsPage {
         : { name: this.name().trim(), kind: 'static', distinctIds: this.ids() }));
       this.sheet.set(false);
       this.go(c);
-    } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 }

@@ -2,8 +2,10 @@ import { Interval, MATHS, Math_, PropFilter, QueryFilters, SeriesDef, TrendsQuer
 import { cleanFilters, isRecord, oneOf, sanitizeFilters, text } from '../analytics-shared/analysis';
 import { Serie } from '../analytics-shared/series-chart';
 
+export const CHARTS = ['line', 'area', 'bar'] as const;
+export type ChartType = (typeof CHARTS)[number];
 export interface SeriesDraft { event: string; math: Math_; property: string; properties: PropFilter[] }
-export interface InsightDraft { series: SeriesDraft[]; formula: string; interval: Interval; breakdown: string; compare: boolean; chart: 'line' | 'area' | 'bar' }
+export interface InsightDraft { series: SeriesDraft[]; formula: string; interval: Interval; breakdown: string; compare: boolean; chart: ChartType }
 export const NEEDS_PROPERTY: Math_[] = ['sum', 'avg', 'min', 'max', 'p50', 'p90', 'p99'];
 export const LETTERS = 'ABCDE';
 export const emptySeries = (): SeriesDraft => ({ event: '', math: 'total', property: '', properties: [] });
@@ -13,7 +15,7 @@ export function normalizeDraft(d: InsightDraft): InsightDraft {
   const series = (Array.isArray(d.series) ? d.series : []).filter(isRecord).slice(0, 5).map((s): SeriesDraft => ({
     event: text(s['event']), math: oneOf(s['math'], MATHS, 'total'), property: text(s['property']), properties: sanitizeFilters(s['properties']),
   }));
-  return { ...d, series: series.length ? series : DEFAULT_DRAFT.series, interval: oneOf(d.interval, ['hour', 'day', 'week'], 'day'), chart: oneOf(d.chart, ['line', 'area', 'bar'], 'line') };
+  return { ...d, series: series.length ? series : DEFAULT_DRAFT.series, interval: oneOf(d.interval, ['hour', 'day', 'week'], 'day'), chart: oneOf(d.chart, CHARTS, 'line') };
 }
 
 /** `?q=` of a trend of `event` (total count, other settings at their defaults). */
@@ -32,6 +34,9 @@ export function buildQuery(d: InsightDraft, filters: QueryFilters): TrendsQuery 
     ...(d.compare ? { compare: true } : {}),
   };
 }
+
+/** The query as a widget keeps it: with the way it is drawn, which the analysis itself does not need. */
+export const widgetParams = (q: TrendsQuery | null, chart: ChartType): TrendsQuery | null => (q && chart !== 'line' ? { ...q, chart } : q);
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 /** Events of the SDK that have a plain name; any other event is shown under the name the project gave it. */

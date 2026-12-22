@@ -4,7 +4,7 @@ import { Workspace } from '../../core/workspace';
 import { roleNotice } from '../analytics-shared/personal-data';
 import { Button, IconButton, SegmentedControl, Select } from '../../ui';
 import { EventInput, PropFilters } from '../analytics-shared/parts';
-import { CountOp, EventRuleDraft, RulesDraft } from './cohorts.logic';
+import { CountOp, EventRuleDraft, RulesDraft, whole } from './cohorts.logic';
 import { patchAt, removeAt } from '../../core/list';
 
 /** Dynamic cohort rule editor: person properties plus behaviour ("did X at least N times in the last D days"). */
@@ -29,12 +29,13 @@ import { patchAt, removeAt } from '../../core/list';
           </div>
           <div class="count">
             <st-select [options]="ops()" [value]="e.countOp" [label]="t('cohorts.times')" [hideLabel]="true" (valueChange)="patchEvent(i, { countOp: $any($event) })" />
-            <input class="f num n" type="number" min="1" [value]="e.count" [attr.aria-label]="t('cohorts.times')" (input)="patchEvent(i, { count: +$any($event.target).value || 1 })" />
+            <input class="f num n" type="number" min="1" [value]="e.count" [attr.aria-label]="t('cohorts.times')" (input)="patchEvent(i, { count: whole(+$any($event.target).value, 1000000) })" (change)="$any($event.target).value = e.count" />
             <span class="muted small">{{ t('cohorts.timesIn') }}</span>
-            <input class="f num n" type="number" min="1" max="400" [value]="e.days" [attr.aria-label]="t('cohorts.days')" (input)="patchEvent(i, { days: +$any($event.target).value || 1 })" />
+            <input class="f num n" type="number" min="1" max="400" [value]="e.days" [attr.aria-label]="t('cohorts.days')" (input)="patchEvent(i, { days: whole(+$any($event.target).value, 400) })" (change)="$any($event.target).value = e.days" />
             <span class="muted small">{{ t('cohorts.days') }}</span>
           </div>
         </div>
+        @if (e.properties?.length) { <p class="muted small only" data-test="event-filters">{{ t('cohorts.eventFilters', { filters: personal() ? filtersText(e) : '***' }) }}</p> }
       }
       <button st-button variant="ghost" size="sm" type="button" (click)="addEvent()">{{ t('cohorts.addEvent') }}</button>
     </fieldset>
@@ -51,7 +52,7 @@ import { patchAt, removeAt } from '../../core/list';
       .erow { display: flex; align-items: center; } .erow + .erow { padding-top: 0; border-top: 0; }
       .what, .count { display: contents; } .erow st-icon-button { order: 10; margin-left: auto; }
     }
-    .erow st-select { width: 90px; } .erow .n { width: 84px; text-align: center; }`],
+    .only { margin: 0; } .erow st-select { width: 90px; } .erow .n { width: 84px; text-align: center; }`],
 })
 export class CohortRules {
   readonly value = model.required<RulesDraft>();
@@ -63,6 +64,10 @@ export class CohortRules {
   });
   protected readonly matches = computed(() => [{ value: 'all', label: this.t('cohorts.matchAll') }, { value: 'any', label: this.t('cohorts.matchAny') }]);
   protected readonly ops = computed(() => (['gte', 'gt', 'eq', 'lte', 'lt'] as CountOp[]).map((o) => ({ value: o, label: this.t('ana.op.' + (o === 'eq' ? 'eq' : o)) })));
+  protected readonly whole = whole;
+  protected filtersText(e: EventRuleDraft): string {
+    return (e.properties ?? []).map((f) => [f.key, this.t('ana.op.' + f.op), ...(f.value === undefined || f.op === 'set' || f.op === 'not_set' ? [] : [Array.isArray(f.value) ? f.value.join(', ') : String(f.value)])].join(' ')).join(' ; ');
+  }
   protected patch(p: Partial<RulesDraft>) { this.value.update((v) => ({ ...v, ...p })); }
   protected patchEvent(i: number, p: Partial<EventRuleDraft>) { this.value.update((v) => ({ ...v, events: patchAt(v.events, i, p) })); }
   protected addEvent() { this.value.update((v) => ({ ...v, events: [...v.events, { event: '', countOp: 'gte', count: 1, days: 30 }] })); }
