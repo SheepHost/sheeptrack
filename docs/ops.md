@@ -4,7 +4,7 @@
 
 | Time (server) | Task | Role |
 |---|---|---|
-| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), deletion of organizations whose grace period has elapsed |
+| 02:30 | `retention` | partitions at +3 months, DROP of partitions beyond the maximum retention, per-project DELETE, purge of replay chunks (S3 then rows), purge of persons (with their identity links and cohort memberships), orphaned identity links, issues not seen within the event retention and replay AI summaries older than the replay retention (all per project, in batches), purge of `consent_logs`, purge of `audit_log` (`AUDIT_LOG_RETENTION_DAYS`, longer with the `audit_log_advanced` module; an organization whose module check fails is skipped until the next run), purge of `operator_audit_log` entries older than 365 days (through `purge_operator_audit_log`, which refuses a shorter duration), invitations 30 days after they expired, deletion of organizations whose grace period has elapsed |
 
 | every minute | `alerts` | module `alerts` (see Alerts): evaluates the alert rules whose turn has come, under the `alerts.tick` lock |
 | 03:00 | `reconcile` | S3 blobs without a row / rows without a blob (objects younger than 24 h are ignored) |
@@ -426,7 +426,7 @@ whose email is verified (the server reports it through `isOperator` in `GET /me`
 `GET /operator/organizations/:id` (detail), `POST` and `DELETE /operator/organizations/:id/deletion` (schedule or cancel the deletion),
 `GET /operator/billing/status` (Stripe keys present, test or live mode, prices read) and `GET /operator/audit` (operator's log).
 Every change (plans, billing, organizations, support access) is written to `operator_audit_log` (append-only, outside organization
-isolation); those that affect an organization are also in its own log. The revenue shown is an **estimate**:
+isolation, kept 365 days); those that affect an organization are also in its own log. The revenue shown is an **estimate**:
 `active` subscriptions × catalog or plan price, excluding taxes, discounts and seats. Limits specific to a single organization do not
 exist: for a special agreement, create a dedicated plan. A suspended organization refuses event ingestion (its members can still
 sign in).

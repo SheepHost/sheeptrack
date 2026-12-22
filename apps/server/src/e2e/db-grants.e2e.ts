@@ -100,7 +100,7 @@ test('tables: the app role reads and writes rows, never truncates, never reaches
 });
 
 /** The functions that run as their owner. Each one is a hole in the app role's limits, so a new one must be added here by someone who read it. */
-const SECURITY_DEFINER = ['custom_domain_index()', 'drop_old_event_partitions(timestamp with time zone)', 'due_flag_schedules()', 'due_report_schedules(integer,timestamp with time zone)', 'ensure_event_partitions(integer,integer)', 'operator_usage(text)'];
+const SECURITY_DEFINER = ['custom_domain_index()', 'drop_old_event_partitions(timestamp with time zone)', 'due_flag_schedules()', 'due_report_schedules(integer,timestamp with time zone)', 'ensure_event_partitions(integer,integer)', 'operator_usage(text)', 'purge_operator_audit_log(timestamp with time zone,integer)'];
 const APP_EXECUTES = [...SECURITY_DEFINER, 'st_pageview_fact(events)', 'st_url_host(text)', 'st_url_path(text)', 'st_version_gt(text,text)', 'st_visit_source(jsonb)'].sort();
 
 test('functions: none open to every role, owner-run ones listed and safe from the caller\'s temporary objects', async () => {
