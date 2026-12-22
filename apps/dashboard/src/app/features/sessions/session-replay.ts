@@ -97,13 +97,13 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
             </nav>
           }
 
-          <div class="layout">
+          <div class="layout" [style.--ratio]="ratio()">
             <div class="main" #main>
               @if (d.chunks.length) {
                 @if (embed(); as e) {
                   <!-- sandbox must be static (Angular forbids binding it). allow-same-origin only for a player on another origin (SEC-07). -->
                   <!-- The one-item @for remounts the iframe (new key) when the player never answered and the user retries. -->
-                  <div class="screen" [style.--ratio]="ratio()">
+                  <div class="screen">
                   @for (k of frameKeys(); track k) {
                     @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                     @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
@@ -266,7 +266,9 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     /* Four tabs with the AI summary: columns sized to their labels (the thumb follows the measured button), so "Problems 2" and
        "AI summary" are not cut while "Story" has room to spare. */
     .side st-segmented { width: 100%; grid-auto-columns: auto; }
-    .story { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r-card); max-height: min(60vh, 560px); overflow-y: auto; }
+    .story { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r-card); overflow-y: auto;
+      /* the list ends with the player beside it: same height, minus the tabs above and the technical details below */
+      max-height: max(320px, calc(clamp(320px, calc((100cqw - 360px - var(--sp-4)) * var(--ratio, .625) + 88px), min(74vh, 800px)) - 2 * var(--hit) - 2 * var(--sp-3) - 20px)); }
     .pg { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: var(--sp-2); background: var(--surface); padding: var(--sp-2) var(--sp-3) var(--sp-1);
       font-weight: 600; font-size: var(--fs-13); border-top: 1px solid var(--border); }
     .pg:first-child { border-top: 0; } .pg .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pg .num { font-weight: 400; color: var(--text-2); }
