@@ -1,9 +1,33 @@
 // Pure helpers for the consent screens: validation (mirrors apps/server/src/consent/consent.lib.ts), colours, acceptance stats.
-import type { ConsentCategory, ConsentContent, ConsentLogRow, ConsentState } from '../../core/api-product';
+import type { BannerText, ConsentCategory, ConsentContent, ConsentLogRow, ConsentSettings, ConsentState } from '../../core/api-product';
 
 export const CATEGORY_KEYS: ConsentCategory[] = ['necessary', 'analytics', 'replay', 'personalization', 'marketing'];
 export const TEXT_FIELDS = ['title', 'body', 'accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
 export const MAX_VALIDITY_DAYS = 395;
+/** Longest event retention with exempt measurement on (EXEMPT_MAX_EVENTS_DAYS in apps/server/src/consent/consent.lib.ts). */
+export const EXEMPT_MAX_EVENTS_DAYS = 760;
+
+/**
+ * What the server adds to the banner it serves (servedTexts in apps/server/src/consent/consent.lib.ts), for a faithful preview:
+ * {days} replaced by the validity and, with exempt measurement on, the note saying what goes on without consent and the label of the
+ * banner's own refusal control. Banner texts, not interface texts: they are in the visitor's language, so they live here, not in i18n.
+ */
+export const EXEMPT_NOTE: Record<string, string> = {
+  fr: 'Une mesure d’audience limitée fonctionne sans votre accord et continue si vous refusez : pages vues, clics et défilement, sans rien écrire dans votre navigateur et sans enregistrer votre navigation. Vous pouvez la refuser aussi.',
+  en: 'A limited audience measurement runs without your consent and continues if you refuse: pages viewed, clicks and scrolling, without writing anything in your browser or recording your browsing. You can refuse it too.',
+};
+export const REFUSE_MEASUREMENT: Record<string, string> = { fr: 'Refuser aussi la mesure d’audience', en: 'Also refuse audience measurement' };
+export function servedText(t: BannerText, lang: string, s: Pick<ConsentSettings, 'exempt_analytics' | 'validity_days'>): BannerText {
+  const base = lang.slice(0, 2), note = EXEMPT_NOTE[base] ?? EXEMPT_NOTE['en'];
+  const body = (t.body ?? '').replaceAll('{days}', String(s.validity_days || 180));
+  return {
+    ...t,
+    body: s.exempt_analytics && !body.includes(note) ? `${body} ${note}` : body,
+    refuse_measurement: s.exempt_analytics ? (t.refuse_measurement?.trim() || REFUSE_MEASUREMENT[base] || REFUSE_MEASUREMENT['en']) : undefined,
+  };
+}
+/** A body written before {days} existed, that announces a fixed duration ("6 mois", "6 months"): it no longer follows the validity. */
+export const fixedDuration = (body: string | undefined): boolean => !!body && !body.includes('{days}') && /\b\d+\s*(mois|months?|jours|days)\b/i.test(body);
 const COLOR = /^(#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([\d\s.,%]+\)|[a-z]{3,20})$/i;
 const FONT = /^[\w ,'"-]{1,100}$/;
 const HEX6 = /^#[0-9a-f]{6}$/i;
@@ -44,6 +68,7 @@ export function validateContent(c: ConsentContent): Record<string, string> {
   for (const lang of ['fr', 'en']) {
     const t = c.texts[lang];
     for (const f of TEXT_FIELDS) if (!t?.[f]?.trim() || t[f].length > (f === 'body' ? 3000 : 200)) e[`texts.${lang}.${f}`] = 'text';
+    if ((t?.refuse_measurement?.length ?? 0) > 200) e[`texts.${lang}.refuse_measurement`] = 'text';
     for (const cat of c.categories) {
       const x = t?.categories?.[cat.key];
       if (x && (!x.label.trim() || !x.description.trim())) e[`texts.${lang}.categories.${cat.key}`] = 'text';

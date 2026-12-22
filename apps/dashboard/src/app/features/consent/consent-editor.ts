@@ -6,10 +6,12 @@ import { I18n } from '../../core/i18n';
 import { focusFirstError, parseDecimal } from '../../core/forms';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { NgTemplateOutlet } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import { Workspace } from '../../core/workspace';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, SegmentedControl, Skeleton, Toasts, Toggle } from '../../ui';
 import { Sheet } from '../../ui/sheet';
 import { ConsentPreview } from './consent-preview';
-import { CATEGORY_KEYS, contrast, isHex6, normalized, validateContent, withCategory } from './consent.model';
+import { CATEGORY_KEYS, EXEMPT_MAX_EVENTS_DAYS, contrast, fixedDuration, isHex6, normalized, validateContent, withCategory } from './consent.model';
 import { errorMessage } from '../analytics-shared/analysis';
 
 const BUTTONS = ['accept_all', 'reject_all', 'customize', 'save', 'manage'] as const;
@@ -18,7 +20,7 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
 
 @Component({
   selector: 'st-consent-editor',
-  imports: [Badge, Button, ConfirmSheet, ConsentPreview, EmptyState, Input, NgTemplateOutlet, SegmentedControl, Sheet, Skeleton, Toggle],
+  imports: [Badge, Button, ConfirmSheet, ConsentPreview, EmptyState, Input, NgTemplateOutlet, RouterLink, SegmentedControl, Sheet, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-skeleton [loading]="loading()" [lines]="8">
@@ -39,6 +41,16 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
               <button st-button variant="primary" type="button" [disabled]="!canPublish()" (click)="askPublish()">{{ t('consent.publish') }}</button>
             </div>
             @if (serverError(); as e) { <p class="err" role="alert">{{ e }}</p> }
+            @if (unprotected()) {
+              <section class="card stack notice-box" role="status" data-testid="no-banner">
+                <h2>{{ t('consent.noBanner.title') }}</h2>
+                <p class="small">{{ t('consent.noBanner.body') }}</p>
+                <div class="row wrap">
+                  <button st-button variant="primary" type="button" [disabled]="saving()" (click)="fix('banner')">{{ t('consent.noBanner.publish') }}</button>
+                  <button st-button type="button" [disabled]="saving()" (click)="fix('strict')">{{ t('consent.noBanner.strict') }}</button>
+                </div>
+              </section>
+            }
 
             <section class="card stack"><h2>{{ t('consent.section.behavior') }}</h2>
               <div class="row"><st-toggle [label]="t('consent.enabled')" [checked]="cc.settings.enabled" (checkedChange)="setSettings({ enabled: $event })" /> <span>{{ t('consent.enabled') }}</span></div>
@@ -49,6 +61,11 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
               <p class="small muted">{{ t('consent.gpcHint') }}</p>
               <div class="row"><st-toggle [label]="t('consent.exempt')" [checked]="cc.settings.exempt_analytics" (checkedChange)="setSettings({ exempt_analytics: $event })" /> <span>{{ t('consent.exempt') }}</span></div>
               <p class="small muted">{{ t('consent.exemptHint') }}</p>
+              @if (!cc.settings.enabled && !cc.settings.exempt_analytics) { <p class="warn small" role="status">{{ t('consent.offNoExempt') }}</p> }
+              @if (cc.settings.exempt_analytics && longRetention(); as days) {
+                <p class="warn small" role="status" data-testid="exempt-retention">{{ t('consent.exemptRetention', { days, max: exemptMax }) }}
+                  <a [routerLink]="['/settings/project']">{{ t('consent.exemptRetentionLink') }}</a></p>
+              }
               <st-input [label]="t('consent.validity')" inputmode="numeric" [value]="validity()" [error]="err('validity')" (valueChange)="setValidity($event)" />
             </section>
 
@@ -73,11 +90,17 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
                   <label class="stack"><span class="small">{{ t('consent.text.' + f) }}</span>
                     <textarea class="f" rows="5" [value]="tx[f]" (input)="setText({ body: $any($event.target).value })"></textarea></label>
                   @if (err('texts.' + lang() + '.' + f); as e) { <p class="err small" role="alert">{{ e }}</p> }
+                  <p class="small muted">{{ t('consent.bodyHint') }}</p>
+                  @if (fixedDuration(tx.body)) { <p class="warn small" role="status" data-testid="fixed-duration">{{ t('consent.bodyFixedDuration') }}</p> }
                 } @else {
                   <st-input [label]="t('consent.text.' + f)" [value]="tx[f]" [error]="err('texts.' + lang() + '.' + f)" (valueChange)="setField(f, $event)" />
                 }
               }
               @for (b of buttons; track b) { <st-input [label]="t('consent.text.' + b)" [value]="tx[b]" [error]="err('texts.' + lang() + '.' + b)" (valueChange)="setField(b, $event)" /> }
+              @if (cc.settings.exempt_analytics) {
+                <st-input [label]="t('consent.text.refuse_measurement')" [value]="tx.refuse_measurement ?? ''" [placeholder]="t('consent.text.refuseDefault')"
+                  [error]="err('texts.' + lang() + '.refuse_measurement')" (valueChange)="setText({ refuse_measurement: $event || undefined })" />
+              }
               <h3>{{ t('consent.text.categories') }}</h3>
               @for (cat of cc.categories; track cat.key) {
                 <div class="stack">
@@ -141,6 +164,7 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
     .color { display: flex; gap: var(--sp-2); align-items: start; } .color input[type=color] { margin-top: calc(var(--fs-13) * var(--lh-13) + var(--sp-2)); } .color st-input { flex: 1; min-width: 0; }
     .color input[type=color] { width: var(--hit); height: var(--hit); padding: 2px; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--control-bg); cursor: pointer; }
     .cat { padding: var(--sp-1) 0; border-bottom: 1px solid var(--border); }
+    .notice-box { border-color: var(--warning-text); } .wrap { flex-wrap: wrap; gap: var(--sp-2); }
   `,
 })
 export class ConsentEditor {
@@ -150,6 +174,9 @@ export class ConsentEditor {
   private readonly injector = inject(Injector);
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
+  private readonly ws = inject(Workspace);
+  protected readonly exemptMax = EXEMPT_MAX_EVENTS_DAYS;
+  protected readonly fixedDuration = fixedDuration;
   protected readonly t = this.i18n.t;
   protected readonly keys = CATEGORY_KEYS;
   protected readonly fields = ['title', 'body'] as const;
@@ -187,6 +214,21 @@ export class ConsentEditor {
     return s?.draft ? this.t('consent.status.draft', { v: s.draft.version }) : s?.published ? this.t('consent.status.published', { v: s.published.version }) : this.t('consent.status.none');
   });
   protected readonly text = computed<BannerText>(() => this.c()?.texts[this.lang()] ?? { title: '', body: '', accept_all: '', reject_all: '', customize: '', save: '', manage: '', categories: {} });
+  /**
+   * What visitors get today (the published config, not the form): no banner, and no strict measurement either, so visitors in the EU
+   * are measured without having consented. Nothing published at all counts too.
+   */
+  protected readonly unprotected = computed(() => {
+    const s = this.state();
+    if (!s) return false;
+    const st = s.published?.settings;
+    return !s.published || (st?.enabled === false && st.exempt_analytics !== true);
+  });
+  /** The project's event retention when it is above what exempt measurement allows (it is not shortened: said, with the way out). */
+  protected readonly longRetention = computed(() => {
+    const p = this.ws.project();
+    return p && p.id === this.projectId() && p.retentionEventsDays > EXEMPT_MAX_EVENTS_DAYS ? p.retentionEventsDays : null;
+  });
   protected readonly lowContrast = computed(() => {
     const st = this.c()?.settings.style, r = contrast(st?.text, st?.background);
     return r !== null && r < 4.5 ? r.toFixed(1) : null;
@@ -244,6 +286,12 @@ export class ConsentEditor {
     const langs = Object.keys(this.errors()).map((k) => /^texts\.(\w+)/.exec(k)?.[1]);
     if (langs.every((l) => l && l !== this.lang())) this.lang.set(langs[0]!);
     afterNextRender(() => focusFirstError(this.host), { injector: this.injector });
+  }
+
+  /** The two ways out of "no banner, no strict measurement": both are published at once (after the confirmation). */
+  protected fix(way: 'banner' | 'strict'): void {
+    this.setSettings(way === 'banner' ? { enabled: true } : { exempt_analytics: true });
+    this.askPublish();
   }
 
   protected askPublish(): void {

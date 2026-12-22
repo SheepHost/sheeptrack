@@ -601,3 +601,51 @@ test('/metrics: internal network only (no token), Bearer when METRICS_TOKEN is s
   assert.equal((await fetch(`${h.base}/metrics`)).status, 200, 'direct loopback');
   assert.equal((await fetch(`${h.base}/metrics`, { headers: { 'x-forwarded-for': '203.0.113.9' } })).status, 404, 'came through the proxy');
 });
+
+test('exempt measurement keeps events 760 days at most: a longer change is refused, a longer saved one is kept as it is', async () => {
+  const A = await newOrg('exempt-retention');
+  const pid = A.project.id, patch = (days: number) => A.client.req('PATCH', `/api/v1/projects/${pid}`, { retentionEventsDays: days });
+  const saved = async () => (await q('SELECT retention_events_days d FROM projects WHERE id = $1', [pid])).rows[0].d;
+  // Exempt measurement off (the default banner): any duration up to 3650.
+  assert.equal((await patch(3650)).status, 200);
+  // Turned on while the project keeps 3650 days: allowed, and nothing is shortened behind the owner's back.
+  assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: true } })).status, 200);
+  assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+  assert.equal(await saved(), 3650);
+  assert.equal((await patch(3650)).status, 200, 'the same value sent again (a form saving every field) goes through');
+  assert.equal((await patch(1000)).status, 200, 'shorter, even if still above the limit');
+  const refused = await patch(1001);
+  assert.equal(refused.status, 400);
+  assert.match(refused.json.message, /exempt measurement is on/);
+  assert.equal(await saved(), 1000);
+  assert.equal((await patch(760)).status, 200);
+  assert.equal((await patch(761)).status, 400, 'just above the limit');
+  assert.equal((await patch(760)).status, 200);
+  assert.equal((await patch(1)).status, 200);
+  assert.equal((await patch(760)).status, 200, 'back up to the limit');
+  // Switched off again: the limit goes with it.
+  assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: false } })).status, 200);
+  assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+  assert.equal((await patch(3650)).status, 200);
+});
+
+test('retention: invitations go 30 days after they expired, operator audit entries after a year (and the app role cannot cut it shorter)', async () => {
+  const A = await newOrg('purge-invites');
+  const inv = async (expiredDaysAgo: number, accepted = false) => (await q(`INSERT INTO invitations (organization_id, email, role, token_hash, expires_at, accepted_at)
+    VALUES ($1, $2, 'member', $3, $4, $5) RETURNING id`, [A.orgId, `x-${randomUUID()}@example.com`, randomUUID(), ago(expiredDaysAgo), accepted ? ago(expiredDaysAgo + 5) : null])).rows[0].id as string;
+  const old = await inv(31), oldAccepted = await inv(40, true), recent = await inv(29), pending = await inv(-5);
+  await retention.purgeInvitations();
+  const left = (await q('SELECT id FROM invitations WHERE id = ANY($1::uuid[])', [[old, oldAccepted, recent, pending]])).rows.map((r) => r.id);
+  assert.deepEqual(left.sort(), [recent, pending].sort());
+
+  const op = async (daysAgo: number) => (await q(`INSERT INTO operator_audit_log (actor, action, ts) VALUES ('user:x', 'test.purge', $1) RETURNING id`, [ago(daysAgo)])).rows[0].id as string;
+  const opOld = await op(366), opRecent = await op(364);
+  assert.ok((await retention.purgeOperatorAudit()) >= 1);
+  assert.deepEqual((await q('SELECT id FROM operator_audit_log WHERE id = ANY($1::uuid[])', [[opOld, opRecent]])).rows.map((r) => r.id), [opRecent]);
+  // The app role: no DELETE on the journal, and the function refuses a cutoff less than 365 days ago.
+  const { PrismaService } = await import('../core/prisma.service.js');
+  const prisma = h.app.get(PrismaService);
+  await assert.rejects(prisma.$executeRawUnsafe('DELETE FROM operator_audit_log WHERE id = $1::uuid', opRecent), /permission denied/);
+  await assert.rejects(prisma.$queryRawUnsafe('SELECT purge_operator_audit_log($1::timestamptz, 10)', ago(364)), /kept at least 365 days/);
+  assert.equal(await count('operator_audit_log', 'id = $1', [opRecent]), 1);
+});

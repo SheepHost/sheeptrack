@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConsentContent, ConsentLogRow } from '../../core/api-product';
 import { acceptanceStats, contrast, onPrimary, validateContent, withCategory } from './consent.model';
+import { EXEMPT_NOTE, REFUSE_MEASUREMENT, fixedDuration, servedText } from './consent.model';
 
 const txt = { title: 't', body: 'b', accept_all: 'a', reject_all: 'r', customize: 'c', save: 's', manage: 'm', categories: {} };
 const base = (): ConsentContent => ({
@@ -54,5 +55,24 @@ describe('consent model', () => {
     expect(c.categories.map((x) => x.key)).toEqual(['necessary', 'analytics', 'replay']);
     expect(withCategory(c, 'necessary', false).categories).toHaveLength(3);
     expect(withCategory(c, 'analytics', false).categories.map((x) => x.key)).toEqual(['necessary', 'replay']);
+  });
+});
+
+describe('servedText and fixedDuration (what the server serves, for the preview)', () => {
+  const t = { title: 'T', body: 'Kept {days} days.', accept_all: 'a', reject_all: 'r', customize: 'c', save: 's', manage: 'm', categories: {} };
+  it('replaces {days} and adds the exempt note and refusal label only with exempt measurement on', () => {
+    expect(servedText(t, 'en', { exempt_analytics: false, validity_days: 90 })).toMatchObject({ body: 'Kept 90 days.', refuse_measurement: undefined });
+    const on = servedText(t, 'fr-FR', { exempt_analytics: true, validity_days: 30 });
+    expect(on.body).toBe(`Kept 30 days. ${EXEMPT_NOTE['fr']}`);
+    expect(on.refuse_measurement).toBe(REFUSE_MEASUREMENT['fr']);
+    expect(servedText({ ...t, refuse_measurement: 'Non merci' }, 'de', { exempt_analytics: true, validity_days: 30 })).toMatchObject({ refuse_measurement: 'Non merci', body: `Kept 30 days. ${EXEMPT_NOTE['en']}` });
+    expect(servedText({ ...t, body: `x ${EXEMPT_NOTE['en']}` }, 'en', { exempt_analytics: true, validity_days: 30 }).body).toBe(`x ${EXEMPT_NOTE['en']}`);
+  });
+  it('flags a body with a fixed duration, not one using {days}', () => {
+    expect(fixedDuration('Votre choix est conservé 6 mois.')).toBe(true);
+    expect(fixedDuration('Your choice is kept for 6 months.')).toBe(true);
+    expect(fixedDuration('Kept {days} days, 6 months max.')).toBe(false);
+    expect(fixedDuration('No duration here.')).toBe(false);
+    expect(fixedDuration(undefined)).toBe(false);
   });
 });

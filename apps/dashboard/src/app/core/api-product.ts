@@ -111,6 +111,8 @@ export class ExperimentsApi {
 export type ConsentCategory = 'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing';
 export interface BannerText {
   title: string; body: string; accept_all: string; reject_all: string; customize: string; save: string; manage: string;
+  /** Label of the banner's own "refuse audience measurement too" control, shown with exempt measurement on (a default is served when empty). */
+  refuse_measurement?: string;
   categories: Partial<Record<ConsentCategory, { label: string; description: string }>>;
 }
 export interface ConsentSettings {
@@ -119,7 +121,7 @@ export interface ConsentSettings {
 }
 export interface ConsentContent { categories: { key: ConsentCategory; required: boolean }[]; texts: Record<string, BannerText>; settings: ConsentSettings }
 export interface ConsentState {
-  draft: { version: number } | null; published: { version: number; publishedAt: string } | null;
+  draft: { version: number } | null; published: { version: number; publishedAt: string; settings?: Partial<ConsentSettings> } | null;
   working: ConsentContent & { version: number }; /** Published ones, with the categories their banner offered. */ versions: { version: number; publishedAt: string; categories?: string[] }[];
 }
 export interface ConsentLogRow { id: string; consentId: string; ts: string; policyVersion: number; choices: Record<string, boolean>; country: string | null; source: string }

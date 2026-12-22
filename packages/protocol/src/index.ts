@@ -2,6 +2,7 @@
 // Kotlin and future SDKs port these shapes 1:1; see docs/PROTOCOL.md for transport rules.
 
 export * from './flags.js';
+export * from './strict.js';
 
 /** Values of the reserved `platform` property. */
 export const PLATFORMS = ['web', 'android', 'ios', 'capacitor', 'flutter'] as const;
@@ -11,6 +12,13 @@ export const CONSENT_CATEGORIES = ['necessary', 'analytics', 'replay', 'personal
 export type ConsentCategory = (typeof CONSENT_CATEGORIES)[number];
 
 /** Consent state attached to every batch and replay chunk; the server re-checks it against consent_logs (FR-CMP-08). */
+/**
+ * Strict exempt measurement: the only event types sent while a visitor of a project with exempt measurement on has not accepted
+ * analytics (page or screen views, clicks, scroll depth). The SDK marks those events with `props.$strict: true`; the server keeps
+ * only the major browser and OS versions for them, and never reads the mark as a reason to keep more.
+ */
+export const STRICT_EVENTS: readonly string[] = ['$pageview', '$screen', '$autocapture', '$scroll_depth'];
+
 export interface ConsentState {
   /** Anonymous consent identifier, the key of consent_logs. Absent = no choice made yet (= refusal). */
   id?: string;
@@ -109,9 +117,16 @@ export interface RemoteConfig {
     validity_days: number;
     regions: 'eu' | 'always';
     categories: { key: ConsentCategory; required: boolean }[];
-    texts: Record<string /* lang */, { title: string; body: string; accept_all: string; reject_all: string; customize: string; save: string; manage: string; categories: Partial<Record<ConsentCategory, { label: string; description: string }>> }>;
+    /** refuse_measurement: label of the banner's own "refuse the exempt measurement too" control (filled by the server when exempt_analytics is on). */
+    texts: Record<string /* lang */, { title: string; body: string; accept_all: string; reject_all: string; customize: string; save: string; manage: string; refuse_measurement?: string; categories: Partial<Record<ConsentCategory, { label: string; description: string }>> }>;
     style: { primary?: string; background?: string; text?: string; font?: string; position?: 'bottom' | 'bottom-left' | 'center'; logo_url?: string };
   } | null;
+  /**
+   * Settings of a project that publishes no banner (or switched it off): what the measurement without a banner follows. Absent when a
+   * banner is served (its own settings apply) or nothing was ever published (GPC and Do Not Track are then respected).
+   * A separate field: an older SDK reads `consent: null` as "no banner" and must keep doing so.
+   */
+  measurement?: { exempt_analytics: boolean; respect_gpc: boolean; validity_days: number } | null;
   flags_etag: string;
 }
 

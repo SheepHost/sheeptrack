@@ -15,7 +15,7 @@ import { CUSTOM_HOSTS, type CustomHosts } from '../modules/custom-hosts.js';
 import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
 import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
-import { defaultContent } from '../consent/consent.lib.js';
+import { EXEMPT_MAX_EVENTS_DAYS, defaultContent, exemptOn } from '../consent/consent.lib.js';
 import { LegalService } from '../legal/legal.service.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
@@ -96,6 +96,18 @@ export class ProjectsController {
     return project;
   }
 
+  /**
+   * Exempt measurement keeps events 760 days at most. Only a longer duration than the one saved is refused: the same value sent again (a
+   * form that saves every field) or a shorter one that is still above the limit goes through, and nothing already stored is shortened.
+   */
+  private async assertExemptRetention(id: string, days: number | undefined) {
+    if (days === undefined || days <= EXEMPT_MAX_EVENTS_DAYS) return;
+    const { retentionEventsDays } = await this.prisma.project.findUniqueOrThrow({ where: { id }, select: { retentionEventsDays: true } });
+    if (days <= retentionEventsDays) return;
+    const row = await this.prisma.tenant((tx) => tx.consentConfig.findFirst({ where: { projectId: id, publishedAt: { not: null } }, orderBy: { version: 'desc' }, select: { settings: true } }));
+    if (exemptOn(row)) throw new BadRequestException(`retentionEventsDays: exempt measurement is on, so events are kept ${EXEMPT_MAX_EVENTS_DAYS} days at most`);
+  }
+
   @NoCapability()
   @Get(':projectId')
   get(@Param('projectId') id: string) {
@@ -107,6 +119,7 @@ export class ProjectsController {
   @Patch(':projectId')
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
     await this.assertTimeZone(dto.timezone);
+    await this.assertExemptRetention(id, dto.retentionEventsDays);
     const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
     // The ingestion front door caches the key's project for 30 s: an origin just added (or removed) must count at once, not after a refused install check.
     this.ingest.forgetKeys(project.publicKey, project.previousPublicKey);

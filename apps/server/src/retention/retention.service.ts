@@ -18,6 +18,10 @@ const HEATMAP_BATCH = 50_000;
 const DEFAULT_EVENTS_DAYS = 395;
 /** Projects read per page: the retention jobs never hold every project of the instance in memory. */
 const PROJECT_PAGE = 200;
+/** Operator (back office) audit entries are kept one year; the database function refuses less. */
+const OPERATOR_AUDIT_DAYS = 365;
+/** Days an invitation is kept after it expired. */
+const INVITATION_KEEP_DAYS = 30;
 /** Rows deleted per transaction for persons, identity links and issues. */
 const PERSON_BATCH = 10_000;
 type ProjectRow = { id: string; organizationId: string; retentionEventsDays: number; retentionReplayDays: number; retentionReplayExtendedDays: number | null; retentionReplayExtendedLostAt: Date | null };
@@ -79,6 +83,8 @@ export class RetentionService {
       ['personal data', () => this.purgePersonalData(now)],
       ['consent logs', () => this.purgeConsentLogs(now)],
       ['audit log', () => this.purgeAuditLog(now)],
+      ['operator audit log', () => this.purgeOperatorAudit(now)],
+      ['expired invitations', () => this.purgeInvitations(now)],
       ['organization deletions', () => this.deleteDueOrganizations(now)],
       ['contract acceptances', () => this.purgeContractAcceptances()],
     ];
@@ -312,6 +318,33 @@ export class RetentionService {
     }
     if (total) this.log.log(`purged ${total} audit log entr${total === 1 ? 'y' : 'ies'}`);
     return total;
+  }
+
+  /**
+   * Operator (back office) audit entries older than OPERATOR_AUDIT_DAYS. The app role cannot DELETE that journal: a SECURITY DEFINER
+   * function does it, and refuses a cutoff less than 365 days ago.
+   */
+  async purgeOperatorAudit(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - OPERATOR_AUDIT_DAYS * DAY);
+    let total = 0;
+    for (;;) {
+      const [{ n }] = await this.prisma.$queryRaw<{ n: number }[]>`SELECT purge_operator_audit_log(${cutoff}::timestamptz, 5000) AS n`;
+      total += n;
+      if (n < 5000) break;
+    }
+    if (total) this.log.log(`purged ${total} operator audit entr${total === 1 ? 'y' : 'ies'}`);
+    return total;
+  }
+
+  /**
+   * Invitations INVITATION_KEEP_DAYS after they expired, accepted or not: an e-mail address with no use left. An expired one stays
+   * listed (and can be sent again) until then; sending it again moves its expiry, so it is kept.
+   */
+  async purgeInvitations(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - INVITATION_KEEP_DAYS * DAY);
+    const { count } = await this.prisma.invitation.deleteMany({ where: { expiresAt: { lt: cutoff } } });
+    if (count) this.log.log(`purged ${count} expired invitation${count === 1 ? '' : 's'}`);
+    return count;
   }
 
   /** FR-ORG-12: organizations whose grace period has elapsed. Blobs first, rows after; a failure is retried at the next run. */

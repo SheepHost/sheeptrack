@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { csvCell, defaultContent, mergeSettings, normalizeContent } from './consent.lib.js';
+import { DEFAULT_TEXTS, EXEMPT_NOTE, csvCell, defaultContent, mergeSettings, normalizeContent, servedTexts } from './consent.lib.js';
 
 test('default content is valid and CNIL-balanced (reject as visible as accept)', () => {
   const d = defaultContent();
@@ -63,4 +63,43 @@ test('mergeSettings: empty, null and absent patches change nothing; unknown fiel
   assert.equal(withUnknown.enabled, false);
   assert.throws(() => normalizeContent({ ...d, settings: mergeSettings(current, { validity_days: 9999 }) }), /validity_days/);
   assert.deepEqual(normalizeContent({ ...d, settings: mergeSettings(current, { style: {} }) }).settings.style, {}, 'a sent style replaces the style');
+});
+
+test('servedTexts: {days} replaced by the validity, exempt note and refusal label only with exempt measurement on', () => {
+  const plain = servedTexts(DEFAULT_TEXTS, { exempt_analytics: false, validity_days: 90 }) as Record<string, { body: string; refuse_measurement?: string }>;
+  assert.match(plain.fr.body, /conservé 90 jours/);
+  assert.match(plain.en.body, /kept for 90 days/);
+  assert.ok(!plain.fr.body.includes(EXEMPT_NOTE.fr));
+  // the label stays in the stored defaults, but the SDK only shows it with exempt measurement on (cfg.exempt_analytics)
+  const on = servedTexts(DEFAULT_TEXTS, { exempt_analytics: true, validity_days: 180 }) as typeof plain;
+  assert.ok(on.fr.body.endsWith(EXEMPT_NOTE.fr) && on.en.body.endsWith(EXEMPT_NOTE.en));
+  assert.match(on.fr.body, /conservé 180 jours/);
+  assert.equal(on.fr.refuse_measurement, 'Refuser aussi la mesure d’audience');
+  // a banner saved before the field existed gets a default label; another language gets the English note and label
+  const old = servedTexts({ de: { title: 'T', body: 'Gespeichert 6 Monate.' }, fr: { title: 'T', body: 'Texte.', refuse_measurement: '  ' } }, { exempt_analytics: true }) as typeof plain;
+  assert.equal(old.de.body, `Gespeichert 6 Monate. ${EXEMPT_NOTE.en}`);
+  assert.equal(old.de.refuse_measurement, DEFAULT_TEXTS.en.refuse_measurement);
+  assert.equal(old.fr.refuse_measurement, DEFAULT_TEXTS.fr.refuse_measurement);
+  // the note is never added twice (a site owner may have pasted it already); malformed input passes through
+  const twice = servedTexts({ en: { body: `Hi. ${EXEMPT_NOTE.en}` } }, { exempt_analytics: true }) as typeof plain;
+  assert.equal(twice.en.body, `Hi. ${EXEMPT_NOTE.en}`);
+  assert.deepEqual(servedTexts(null, {}), {});
+  assert.deepEqual(servedTexts({ en: 'x' }, { exempt_analytics: true }), { en: 'x' });
+});
+
+test('servedTexts: the "form fields are masked" sentence goes when the project records form fields', () => {
+  const desc = (masked: boolean, lang: string) => ((servedTexts(DEFAULT_TEXTS, {}, masked) as Record<string, { categories: { replay: { description: string } } }>)[lang]).categories.replay.description;
+  assert.match(desc(true, 'fr'), /Les champs de saisie sont masqués\.$/);
+  assert.ok(!desc(false, 'fr').includes('masqués') && desc(false, 'fr').endsWith('améliorer le site.'));
+  assert.ok(!desc(false, 'en').includes('masked') && desc(false, 'en').endsWith('improve the site.'));
+  assert.equal(DEFAULT_TEXTS.fr.categories.replay?.description.includes('masqués'), true, 'the stored texts are not changed');
+});
+
+test('normalizeContent keeps an optional refuse_measurement label and checks its length', () => {
+  const d = defaultContent();
+  assert.equal(normalizeContent(d).texts.fr.refuse_measurement, DEFAULT_TEXTS.fr.refuse_measurement);
+  const t = structuredClone(d); delete (t.texts.fr as { refuse_measurement?: string }).refuse_measurement;
+  assert.equal(normalizeContent(t).texts.fr.refuse_measurement, undefined);
+  t.texts.fr.refuse_measurement = 'x'.repeat(201);
+  assert.throws(() => normalizeContent(t));
 });

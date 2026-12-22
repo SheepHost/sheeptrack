@@ -15,11 +15,13 @@ import java.util.concurrent.TimeUnit
 /** Remote project config (GET /i/v1/config). Thin wrapper: absent fields get strict defaults. */
 internal class Config(val json: JSONObject) {
     private val consentJson: JSONObject? = json.optJSONObject("consent")
+    /** Settings of a project that serves no banner (null consent): only read for the exempt measurement and its validity. */
+    private val measurementJson: JSONObject? = json.optJSONObject("measurement")
     private val replayJson = json.optJSONObject("replay")
     val consentEnabled get() = consentJson?.optBoolean("enabled", true) ?: true // absent consent object = fail closed
     val version get() = consentJson?.optInt("version", 1) ?: 1
-    val exemptAnalytics get() = consentJson?.optBoolean("exempt_analytics") == true
-    val validityDays get() = consentJson?.optInt("validity_days", 180) ?: 180
+    val exemptAnalytics get() = (consentJson ?: measurementJson)?.optBoolean("exempt_analytics") == true
+    val validityDays get() = (consentJson ?: measurementJson)?.optInt("validity_days", 180) ?: 180
     val categories: List<Pair<String, Boolean>> get() = consentJson?.optJSONArray("categories")?.let { a ->
         (0 until a.length()).map { a.getJSONObject(it).let { c -> c.getString("key") to c.optBoolean("required") } }
     } ?: CATEGORIES.map { it to (it == "necessary") }
@@ -65,6 +67,11 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     private val lock = Any()
     @Volatile var config: Config? = null
     private var stored: Stored? = null
+    /**
+     * When the visitor also refused the exempt measurement (Consent.optOut(), or the sheet's own link), 0 if never. Kept in its own file:
+     * it outlives a new policy version (unlike the choice), not the validity, and accepting audience measurement clears it.
+     */
+    @Volatile private var refusedAt = 0L
     private var anon = "anon_" + uuid7()
     /** The id, session or events in memory were once written to disk (a persistent grant): a refusal must forget them even if that grant has since expired. */
     @Volatile private var persisted = false
@@ -148,6 +155,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             Stored(j.getString("id"), j.optInt("version"), j.optLong("ts"), CATEGORIES.associateWith { j.getJSONObject("categories").optBoolean(it) }, j.optString("source", "api"))
         } }.getOrNull()
         val defs = runCatching { parseDefsLenient(File(dir, "flags.json").readText()) }.getOrNull()
+        runCatching { File(dir, REFUSED_FILE).readText().trim().toLong() }.getOrNull()?.let { if (refusedAt == 0L) refusedAt = it }
         // If the API stopped waiting (stuck disk), what the app did meanwhile wins over what is on disk: a choice made, a reset, an
         // identify. Config and flag definitions are only ever replaced on this thread, after this task: null/empty means not set.
         var withdrawn: Set<String> = emptySet()
@@ -248,7 +256,15 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
      * FR-CMP-04: the exempt measurement is anonymous and in memory only (see persistent()), so it needs no consent and a refusal does not
      * stop it. Android has no GPC/DNT signal to honour here, unlike the web SDK.
      */
-    fun allowed(cat: String): Boolean = granted(cat) || (cat == "analytics" && config?.exemptAnalytics == true)
+    fun allowed(cat: String): Boolean = granted(cat) || (cat == "analytics" && config?.exemptAnalytics == true && !exemptRefused())
+
+    private fun exemptRefused() = refusedAt > 0 && System.currentTimeMillis() - refusedAt < (config?.validityDays ?: 180) * 86_400_000L
+
+    /**
+     * The strict exempt measurement: the visitor has not accepted audience measurement and the exempt one runs. Only STRICT_EVENTS go out,
+     * marked `$strict` (the server cuts them down again), and flags give their default without any network call.
+     */
+    fun strict() = config != null && !granted("analytics") && allowed("analytics")
 
     /** Identifiers/events may be written to disk only with a valid analytics choice (or when no consent is required). */
     fun persistent() = config?.let { !it.consentEnabled || validChoice()?.categories?.get("analytics") == true } == true
@@ -273,8 +289,9 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     /** The categories the project marks as required (plus "necessary"): "reject all" does not refuse them. */
     private fun requiredCategories(): Set<String> = (runCatching { config?.categories?.filter { it.second }?.map { it.first } }.getOrNull() ?: emptyList()).toSet() + "necessary"
 
-    fun applyChoice(choices: Map<String, Boolean>, source: String) {
+    fun applyChoice(choices: Map<String, Boolean>, source: String, refuseExempt: Boolean = false) {
         val c = config
+        val wasStrict = strict()
         val before = CATEGORIES.associateWith { granted(it) }
         val required = requiredCategories()
         val cats = CATEGORIES.associateWith { it in required || choices[it] == true }
@@ -282,13 +299,17 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         val s = synchronized(lock) { Stored(stored?.id ?: uuid7(), config?.version ?: 0, System.currentTimeMillis(), cats, source).also { stored = it; consentRev++ } }
         val withdrawn = cats.any { (k, v) -> !v && before[k] == true }
         val hadPersisted = persisted
-        val forget = !cats.getValue("analytics") && (withdrawn || hadPersisted)
+        val forget = !cats.getValue("analytics") && (withdrawn || hadPersisted || refuseExempt)
+        // The refusal of the exempt measurement stays until the visitor accepts audience measurement (or it expires).
+        if (cats.getValue("analytics")) refusedAt = 0L else if (refuseExempt) refusedAt = System.currentTimeMillis()
+        val refused = refusedAt
         var replaced = false
         // Everything that touches files is queued on the io thread, behind any state write already queued: deleting state.json from here
         // while a saveState() was still waiting there brought the file back.
         bg {
             dir.mkdirs()
             writeStored(stored ?: s) // the current one: the config may have given it its version while this task waited
+            if (refused > 0) File(dir, REFUSED_FILE).writeText(refused.toString()) else File(dir, REFUSED_FILE).delete()
             if (withdrawn || forget) { // FR-CMP-07: withdrawal deletes persistent ids and empties the queues
                 // The consent receipts are not analytics data. Replay chunks go with the analytics consent too: replay needs both.
                 if (!cats.getValue("analytics")) queue.purge { it != OfflineQueue.CONSENT_PATH }
@@ -303,7 +324,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             flagCalled.clear() // a $feature_flag_called refused or dropped before this choice is sent again at the next evaluation, as on the web
             if (!cats.getValue("analytics")) {
                 // Nothing was persisted before and the exempt measurement goes on: keep its in-memory id, session and events.
-                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++; replaced = true; identityRev++ }
+                if (before.getValue("analytics") || hadPersisted || c?.exemptAnalytics != true || refuseExempt) { buffer.clear(); anon = "anon_" + uuid7(); sid = null; persisted = false; epoch++; replaced = true; identityRev++ }
             }
             // An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous.
             if (!cats.getValue("personalization") || !cats.getValue("analytics")) {
@@ -313,6 +334,8 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             }
         }
         if (withdrawn || forget) refreshServerFlags()
+        if (wasStrict && cats.getValue("analytics")) reloadFlags() // strict measurement fetched no flag: evaluated from now on
+        else if (!wasStrict && strict()) synchronized(lock) { sticky.clear() } // back to strict: flags give their default again
         if (!cats.getValue("replay") || !cats.getValue("analytics") || replaced) replay.discard() // a chunk of the session of the replaced id must not go out under the new one
         replay.refresh()
         applyPendingIdentify()
@@ -350,6 +373,12 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         else buffer.removeAll { it.event != EV_IDENTIFY && Math.random() >= c.sampleEvents }
     }
 
+    /** Events kept while the config was unknown, once it says the measurement is strict: only STRICT_EVENTS stay, marked. */
+    private fun strictBuffer() = synchronized(lock) {
+        buffer.removeAll { it.event !in STRICT_EVENTS }
+        for (i in buffer.indices) { val e = buffer[i]; if (e.props?.get("\$strict") != true) buffer[i] = e.copy(props = e.props.orEmpty() + ("\$strict" to true)) }
+    }
+
     private fun trigger(fired: Boolean) { if (fired) main.post { replay.refresh() } }
 
     fun emit(event: String, props: Map<String, Any?>? = null) {
@@ -358,10 +387,13 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
             val now = System.currentTimeMillis()
             rotateSession(now)
             val cfg = config
+            val strictNow = cfg != null && strict()
+            if (strictNow && event !in STRICT_EVENTS) return // custom events, errors, flag calls: dropped, not sent later
             if (cfg == null || admitted(cfg)) {
                 // `$replay` on each screen, decided for the session it belongs to (after the rotation): whether it is recorded, and why not.
                 val state = if (event == EV_SCREEN) runCatching { replay.state() }.getOrNull() else null
-                buffer += build(event, sanitizeProps(if (state == null) props else props.orEmpty() + ("\$replay" to state)), sid, now)
+                val p = if (state == null) props else props.orEmpty() + ("\$replay" to state)
+                buffer += build(event, sanitizeProps(if (strictNow) p.orEmpty() + ("\$strict" to true) else p), sid, now)
                 if (buffer.size > 500) buffer.removeAt(0) // pending-config / offline-exempt buffer stays bounded
                 flushNow = buffer.size >= opt.flushAt && cfg != null
             }
@@ -509,6 +541,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
         if (lapsedChoice()) { synchronized(lock) { stored = null }; dropLapsedData() }
         if (!persistent()) { File(dir, STATE_FILE).delete(); File(dir, FLAGS_FILE).delete() }
         if (first) sampleBuffer(c)
+        if (strict()) strictBuffer()
         main.post { replay.refresh() }
         applyPendingIdentify()
     }
@@ -598,7 +631,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     // ---- flags ---------------------------------------------------------------------------------------------------
 
     fun fetchFlags() {
-        if (!device.online()) return
+        if (!device.online() || strict()) return // strict measurement: no flag call at all
         val r = transport.get("/i/v1/flags/definitions?env=$env")
         if (r.code !in 200..299) return
         val defs = runCatching { parseDefsLenient(r.body) }.getOrNull() ?: return
@@ -629,6 +662,7 @@ internal class Client(val app: Application, val key: String, val opt: Options, v
     fun reloadFlags() { synchronized(lock) { sticky.clear() }; bg { fetchFlags() } }
 
     fun evaluate(flag: String): FlagResult? {
+        if (strict()) return null // the caller's default; no $feature_flag_called either
         // The session first: a new one clears the kept values, and must not do it between this evaluation and its $feature_flag_called.
         val (id, props) = synchronized(lock) { rotateSession(System.currentTimeMillis()); (user ?: anon) to flagProps() }
         val res = synchronized(lock) { sticky[flag] }
@@ -707,3 +741,6 @@ private const val REPLAY_PATH = "/replay/"
 private const val EV_IDENTIFY = "\$identify"
 private const val EV_ERROR = "\$error"
 private const val EV_SCREEN = "\$screen"
+private const val REFUSED_FILE = "exempt_refused"
+/** Same list as STRICT_EVENTS in packages/protocol/src/index.ts. */
+internal val STRICT_EVENTS = setOf("\$pageview", "\$screen", "\$autocapture", "\$scroll_depth")

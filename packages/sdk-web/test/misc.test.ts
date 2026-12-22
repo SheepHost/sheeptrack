@@ -250,7 +250,7 @@ describe('feature flag reloads', () => {
   it('overlapping reloads: the answer of the latest one wins, a slow older one does not overwrite it', async () => {
     const answers: ((v: unknown) => void)[] = [];
     const json = vi.fn((_p: string) => new Promise((r) => { answers.push(r); }));
-    const f = createFlags({ json, id: () => 'u', props: () => ({}), load: () => null, save: () => {}, capture: () => {}, key: 'pk', pollMs: 1e9, canPost: () => false });
+    const f = createFlags({ json, id: () => 'u', props: () => ({}), load: () => null, save: () => {}, capture: () => {}, key: 'pk', pollMs: 1e9, canPost: () => false, off: () => false });
     f.isEnabled('k'); // starts: reload #1 (pending)
     const second = f.reload(); // reload #2
     answers[1]({ flags: [def(true)] }); // the newer request answers first

@@ -2,7 +2,7 @@
 // Consent withdrawal must be immediate and complete: persisted before the config is known, followed by the other tabs, honoured by retries,
 // and it must reach what is already queued. Each test seeds the storage a previous page would have left.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { baseCfg, cfgCache, consentCfg, isolateListeners, load, mockFetch, tick, until, useTimers } from './helpers.js';
+import { baseCfg, cfgCache, consentCfg, isolateListeners, lazyLoad, load, mockFetch, tick, until, useTimers } from './helpers.js';
 
 const opts = { host: 'https://st.test', autocapture: false, errors: false, network: false, vitals: false, console: false as const, pageviews: false };
 isolateListeners();
@@ -53,7 +53,7 @@ describe('refusal before the config is known', () => {
     expect(proofs[0].body.choices.analytics).toBeFalsy();
   });
 
-  it('optOut() with no earlier choice and no config does not invent a consent record, and still records the refusal once the config is there', async () => {
+  it('optOut() with no earlier choice and no config writes the refusal at once (the exempt measurement must not start on a reload), and sends its receipt once the config is there', async () => {
     const be = mockFetch(cfg());
     let up = false;
     const real = fetch;
@@ -61,7 +61,8 @@ describe('refusal before the config is known', () => {
     const sdk = await load();
     sdk.init('pk', opts);
     sdk.optOut();
-    expect(localStorage.getItem('pt_consent')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('pt_consent')!)).toMatchObject({ v: 0, c: { necessary: true }, x: 1 });
+    expect(be.calls.filter((x) => x.url.endsWith('/i/v1/consent'))).toHaveLength(0); // no policy version yet: no receipt
     up = true;
     await tick(90_000); // the config is retried
     await until(() => be.calls.some((x) => x.url.endsWith('/i/v1/consent')));
@@ -418,8 +419,8 @@ describe('the exempt measurement at page hide', () => {
     sdk.init('pk', opts);
     await tick(10);
     sdk.optIn([]); // a refusal
-    sdk.track('anonymous');
-    await tick(100);
+    sdk.track('$pageview'); // the strict measurement sends page views, clicks and scroll depth only
+    await lazyLoad(); // strict.js, which narrows what is sent
     dispatchEvent(new Event('pagehide'));
     expect(beacon.mock.calls.filter((c: any[]) => String(c[0]).endsWith('/i/v1/events'))).toHaveLength(1);
     expect(localStorage.getItem('pt_q')).toBeNull();

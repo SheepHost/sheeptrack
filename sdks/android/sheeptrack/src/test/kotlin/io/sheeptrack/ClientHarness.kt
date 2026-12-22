@@ -32,6 +32,8 @@ class Req(val path: String, val query: String?, val body: String) { val json: JS
 /** A local backend that records what the SDK sends, answers the status the test asks for, and can hold the config back. */
 class FakeBackend {
     val requests = CopyOnWriteArrayList<Req>()
+    /** every path hit, config and flag reads included (requests keeps only what the SDK sends) */
+    val hits = CopyOnWriteArrayList<String>()
     /** status by path prefix; the first prefix that matches wins, 202 otherwise */
     @Volatile var statuses: Map<String, Int> = emptyMap()
     @Volatile var retryAfter: String? = null
@@ -42,7 +44,7 @@ class FakeBackend {
         createContext("/") { ex ->
             val raw = ex.requestBody.readBytes()
             val bytes = if (raw.size > 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()) GZIPInputStream(ByteArrayInputStream(raw)).readBytes() else raw
-            val path = ex.requestURI.path
+            val path = ex.requestURI.path; hits += path
             val (code, out) = when {
                 path == "/i/v1/config" -> { configGate?.await(10, java.util.concurrent.TimeUnit.SECONDS); (statuses["/i/v1/config"] ?: 200) to config.toString() }
                 path == "/i/v1/flags/definitions" -> 200 to flagDefs
@@ -59,6 +61,7 @@ class FakeBackend {
     fun stop() = server.stop(0)
     fun events(): List<JSONObject> = requests.filter { it.path == "/i/v1/events" }.flatMap { r -> r.json!!.getJSONArray("batch").let { a -> (0 until a.length()).map { a.getJSONObject(it) } } }
     fun count(path: String) = requests.count { it.path == path }
+    fun hitCount(path: String) = hits.count { it == path }
 }
 
 object ClientHarness {

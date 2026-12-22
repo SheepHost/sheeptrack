@@ -109,7 +109,9 @@ Creations, edits, toggles, rollbacks and deletions also appear in the audit log 
 
 Your own server can also call \`POST /i/v1/flags\` with the project's public key, a \`distinct_id\`, an \`environment\` and \`properties\`. It gets the result of every active flag of the project. These calls count toward "Flag evaluations" in the organization usage.
 
-On the first evaluation of a flag, the SDK sends the \`$feature_flag_called\` event. Experiments rely on it.`,
+On the first evaluation of a flag, the SDK sends the \`$feature_flag_called\` event. Experiments rely on it.
+
+**With exempt measurement**, while the visitor has not accepted audience measurement, the SDK does not fetch flags: each flag returns its default and no exposure is counted. They are evaluated as soon as the visitor accepts.`,
     },
   ],
   related: ['experiences', 'cohortes', 'equipe-et-roles', 'consentement'],

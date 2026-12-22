@@ -8,7 +8,7 @@ Browser SDK for SheepTrack. Core under 11.5 KB gzip (see `SIZES.md`); the consen
 <script src="https://YOUR-HOST/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://YOUR-HOST" async></script>
 <script>window.SheepTrack?.track('signup_clicked')</script>
 ```
-Serve `sheeptrack.js`, `replay.js`, `consent.js`, `fingerprint.js` and `hints.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
+Serve `sheeptrack.js`, `replay.js`, `consent.js`, `fingerprint.js`, `hints.js` and `strict.js` from the same folder. Without `data-key`, call `SheepTrack.init('pk_xxx', { host })` yourself.
 
 ## npm
 
@@ -26,6 +26,8 @@ consent.onChange((c) => c?.marketing && loadPixel()); // also window event 'pt:c
 Mark clickable elements with `data-pt-event="name"`. Mask text with `data-pt-mask`, block an element from replay with `data-pt-block`. Third-party scripts: `<script type="text/plain" data-pt-category="marketing" src="...">` run only after the matching consent.
 
 Without consent nothing is written to storage (no cookie, localStorage or sessionStorage); the anonymous id lives in memory.
+
+Exempt measurement (a project setting): until the visitor accepts `analytics`, only page views, clicks and scroll depth are sent, without campaign parameters, with the referrer cut to its site, and flags give their default. `track()` events are dropped in that mode (`debug: true` says so once). `optOut()` refuses this measurement too, with or without a banner.
 
 Consent banner: once a choice exists, a floating "Manage my cookies" button lets visitors withdraw at any time. Put `data-pt-consent-open` on your own footer link to replace it (`<a href="#" data-pt-consent-open>Manage my cookies</a>`). The banner takes the page font and colours; set `--pt-primary`, `--pt-primary-text`, `--pt-bg`, `--pt-text`, `--pt-border`, `--pt-font`, `--pt-radius` on `:root` to match the brand exactly (dashboard colours win). The floating button, `data-pt-consent-open`, `--pt-*`, `consent.get` and `consent.onChange` need 0.2.0 or later.
 
@@ -65,7 +67,7 @@ init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
 
 ## Debug
 
-`init(key, { host, debug: true })` (or `data-debug` on the script tag) logs, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403, with the server's reason and the `/i/v1/doctor` link), no consent banner published. The messages are in `hints.js`, loaded only in debug mode.
+`init(key, { host, debug: true })` (or `data-debug` on the script tag) logs, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403, with the server's reason and the `/i/v1/doctor` link), no consent banner published, custom events dropped by the strict exempt measurement. The messages are in `hints.js`, loaded only in debug mode.
 
 ## Setup command
 

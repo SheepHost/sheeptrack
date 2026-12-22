@@ -27,6 +27,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--fg);outline-off
 .l input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--p);flex:none}
 .l label{display:block;cursor:pointer}.l small{display:block;opacity:.85}
 .l[hidden]{display:none}
+.x{display:block;flex:none;min-height:24px;margin:12px 0 0;padding:0;font-size:13px;font-weight:400;background:none;border:0;color:inherit;text-decoration:underline;opacity:.85}
 `;
 
 /** [r, g, b] of a #rrggbb or a computed rgb()/rgba() colour; null when unknown or (almost) transparent. */
@@ -149,7 +150,7 @@ export function show({ cfg, current, onChoice, onClose }: BannerArgs): () => voi
   }
   const row = el('div', 'r', undefined, box);
   const btn = (label: string, fn: () => void) => { const b = el('button', '', label, row); b.type = 'button'; b.onclick = fn; return b; };
-  const choose = (all: boolean | null) => close(Object.fromEntries(checks.map(([k, cb]) => [k, all === null ? cb.checked : all || cb.disabled])) as Choices);
+  const choose = (all: boolean | null, x?: boolean) => close(Object.fromEntries(checks.map(([k, cb]) => [k, all === null ? cb.checked : all || cb.disabled])) as Choices, x);
   btn(t.reject_all, () => choose(false));
   const custom = btn(current ? t.save : t.customize, () => {
     if (!list.hidden) return choose(null);
@@ -157,14 +158,16 @@ export function show({ cfg, current, onChoice, onClose }: BannerArgs): () => voi
   });
   custom.setAttribute('aria-expanded', String(!list.hidden));
   btn(t.accept_all, () => choose(true));
+  // Exempt measurement on: it goes on after "Reject all", so the visitor gets their own way to refuse it (outside the row: smaller, after the equal buttons).
+  if (cfg.exempt_analytics && t.refuse_measurement) { const x = el('button', 'x', t.refuse_measurement, box); x.type = 'button'; x.onclick = () => choose(false, true); }
 
   const opener = document.activeElement as HTMLElement | null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let done = false;
-  function close(c?: Choices) {
+  function close(c?: Choices, x?: boolean) {
     if (done) return;
     done = true;
-    try { if (c) onChoice(c); } catch { /* the site's code must not leave the banner on screen: it would block the page */ } // applied at once; only the fade-out is deferred
+    try { if (c) onChoice(c, x); } catch { /* the site's code must not leave the banner on screen: it would block the page */ } // applied at once; only the fade-out is deferred
     let ended = false;
     const end = () => { if (ended) return; ended = true; host.remove(); opener?.focus?.(); onClose(); };
     if (reduced || !box.animate) return end();
