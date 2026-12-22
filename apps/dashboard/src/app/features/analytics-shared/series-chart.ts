@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
-import { areaPath, barPath, domainTicks, edgeLabel, lerp, linePath, lonePoints, niceDomain, niceStep, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
+import { areaPath, barPath, domainTicks, edgeLabel, lerp, linePath, lonePoints, niceDomain, niceStep, noteLabels, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
 
 export { barPath, niceStep, resample };
 
@@ -69,6 +69,7 @@ export const seriesColor = (i: number) => `var(--series-${(i % 6) + 1})`;
             @for (d of dots(); track $index; let i = $index) { @if (d !== null && !series()[i]?.dashed) { <circle [attr.cx]="ax()" [attr.cy]="d" r="5.5" [style.fill]="color(i)" class="dot on" /> } }
           }
         }
+        @for (n of noteTexts(); track $index) { <text [attr.x]="n.x" [attr.y]="pad.t + 7" [attr.text-anchor]="n.anchor" class="note-lab">{{ n.text }}</text> }
       </svg>
       <div class="tip" #tip [class.show]="active() !== null" [class.solo]="solo() >= 0" [style.transform]="'translate(' + tipX() + 'px, 8px)'" aria-hidden="true">
         @if (active() !== null) {
@@ -107,6 +108,7 @@ export const seriesColor = (i: number) => `var(--series-${(i % 6) + 1})`;
     svg:focus-visible { outline-offset: 4px; border-radius: 4px; }
     .grid { stroke: var(--border); stroke-width: 1; }
     .guide { stroke-width: 1; stroke-opacity: .45; }
+    .note-lab { fill: var(--text); font-size: var(--fs-12); font-weight: 600; letter-spacing: var(--track-12); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
     .note { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 3; opacity: .7; } .note-flag { fill: var(--text-2); }
     .axis { fill: var(--text-2); font-size: var(--fs-12); font-weight: 500; letter-spacing: var(--track-12); } .num { font-variant-numeric: tabular-nums; }
     .axis.on { fill: var(--text); font-weight: 650; }
@@ -209,6 +211,7 @@ export class SeriesChart {
     const ax = this.ax(), w = this.tipW();
     return ax + 12 + w <= this.width() ? ax + 12 : Math.max(0, Math.min(ax - 12 - w, this.width() - w));
   });
+  protected readonly noteTexts = computed(() => noteLabels(this.annotations().map((a) => ({ x: this.x(a.index), text: a.text })), PAD.l, this.width() - PAD.r));
   protected readonly notesAt = computed(() => this.annotations().filter((a) => a.index === this.active()));
   protected readonly announce = computed(() => {
     const i = this.active();

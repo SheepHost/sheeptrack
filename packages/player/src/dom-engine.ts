@@ -70,6 +70,7 @@ export class DomEngine implements Engine {
       skipInactive: false, // inactivity is skipped by the host from our own activity ranges (activity.ts)
       showWarning: false,
       triggerFocus: false,
+      mouseTail: { duration: 400, lineCap: 'round', lineWidth: 2, strokeStyle: 'rgb(0 124 128 / .45)' }, // the accent, faint: the default is a thick red line, and red means an error here
       // rrweb's canvas replay adds allow-scripts to the inner iframe sandbox: never (SEC-07). CanvasPainter does it instead.
       UNSAFE_replayCanvas: false,
     });

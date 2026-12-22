@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
@@ -9,6 +10,9 @@ import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
 import { Button, Column, EmptyState, Icon, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table } from '../../ui';
 import { countryName, fmtDuration, pageLabel, valueOf, visitorName } from '../observe/format';
 import { bucketLabel } from '../analytics-shared/analysis';
+import { AnalyticsApi } from '../../core/api-analytics';
+import { annotationIndex } from '../insights/insights.logic';
+import { measuredBefore } from './overview.logic';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
@@ -80,7 +84,7 @@ const RECENT = 5;
         <!-- the chart sits straight on the page (no card), like the keynote's hero figure -->
         <section class="chart" aria-labelledby="ov-chart-title">
           <header class="ch-h"><h3 id="ov-chart-title">{{ chartTitle() }}</h3></header>
-          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" kind="area" [smooth]="true" [points]="true" [height]="260" [loading]="data.isLoading()" />
+          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" kind="area" [smooth]="true" [points]="true" [height]="260" [loading]="data.isLoading()" [annotations]="notes()" />
         </section>
 
         <div class="lower-cq"><div class="lower">
@@ -262,6 +266,7 @@ export class OverviewPage {
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
+  private readonly analytics = inject(AnalyticsApi);
   protected readonly ws = inject(Workspace);
 
   protected readonly refreshIcon = RefreshCw;
@@ -311,7 +316,27 @@ export class OverviewPage {
     },
   });
 
-  protected refresh(): void { this.data.reload(); this.recent.reload(); }
+  /** Notes of the team on these dates ("new payment page"), drawn on the chart. Loaded apart: without them the page still reads. */
+  private readonly annotations = resource({
+    params: this.scope,
+    loader: async ({ params: { project, tz, range, from, to } }) => {
+      const b = rangeBounds({ range, from, to }, new Date(), tz);
+      const list = await firstValueFrom(this.analytics.annotations(project, b.from.toISOString(), b.to.toISOString()));
+      return Array.isArray(list) ? list : [];
+    },
+  });
+  protected readonly notes = computed(() => {
+    const d = valueOf(this.data);
+    return d ? (valueOf(this.annotations) ?? []).flatMap((n) => { const index = annotationIndex(d.trends.buckets, n.ts, d.tz, d.unit); return index === null ? [] : [{ index, text: n.text }]; }) : [];
+  });
+
+  protected refresh(): void { this.data.reload(); this.recent.reload(); this.annotations.reload(); }
+
+  /** False when the project was created during the previous period: comparing with a few hours of data gives "+4,558 %". */
+  private readonly comparable = computed(() => {
+    const d = valueOf(this.data);
+    return !!d && measuredBefore(this.ws.project()?.createdAt, previousBounds(d.bounds, d.tz).from, d.trends.previous?.series?.[1]?.data);
+  });
 
   protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series?.[2]?.total; });
   protected readonly received = everReceived(this.empty);
@@ -340,7 +365,7 @@ export class OverviewPage {
    */
   protected readonly alert = computed(() => {
     const d = valueOf(this.data);
-    if (!d) return null;
+    if (!d || !this.comparable()) return null;
     const now = d.trends.series?.[2]?.total ?? 0, before = d.trends.previous?.series?.[2]?.total ?? 0, pct = deltaPct(now, before);
     if (!(now > before) || (pct !== null && pct <= 0)) return null;
     const rise = this.i18n.number(now - before), prev = this.i18n.number(before);
@@ -356,7 +381,7 @@ export class OverviewPage {
     if (!d) return [];
     const errors = d.trends.series?.[2]?.total ?? 0, errorsBefore = d.trends.previous?.series?.[2]?.total ?? 0;
     const row = (key: string, value: number, before: number) =>
-      ({ key, label: this.t('overview.' + key), value, suffix: '', delta: deltaPct(value, before), metric: key in this.metricIndex });
+      ({ key, label: this.t('overview.' + key), value, suffix: '', delta: this.comparable() ? deltaPct(value, before) : null, metric: key in this.metricIndex });
     return [
       row('visitors', d.web.visitors, d.before.visitors), row('sessions', d.web.sessions, d.before.sessions),
       row('pageviews', d.web.pageviews, d.before.pageviews), row('errors', errors, errorsBefore),
@@ -383,7 +408,7 @@ export class OverviewPage {
     const v = (a?: (number | null)[]) => (a ?? []).map((x) => x ?? 0);
     return [
       { name: this.t('overview.currentPeriod'), values: v(d.trends.series[i]?.data) },
-      ...(d.trends.previous ? [{ name: this.t('overview.previousPeriod'), values: v(d.trends.previous.series[i]?.data), dashed: true }] : []),
+      ...(d.trends.previous && this.comparable() ? [{ name: this.t('overview.previousPeriod'), values: v(d.trends.previous.series[i]?.data), dashed: true }] : []),
     ];
   });
 

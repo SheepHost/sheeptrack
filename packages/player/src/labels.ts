@@ -11,11 +11,13 @@ type SNode = { type?: number; id?: number; tagName?: string; attributes?: Record
 interface N { tag?: string; text?: string; attrs?: Record<string, string>; children: number[]; parent?: number }
 
 /** Attributes worth reading for a label; never `value` (what the visitor typed) except on input buttons, where it is the button text. */
-const KEEP = ['aria-label', 'title', 'alt', 'placeholder', 'role', 'type', 'value'];
+const KEEP = ['aria-label', 'aria-labelledby', 'title', 'alt', 'placeholder', 'role', 'type', 'value', 'id', 'for'];
 const INTERACTIVE = new Set(['a', 'button', 'label', 'summary', 'option', 'select', 'input', 'textarea']);
 const ROLES = new Set(['button', 'link', 'menuitem', 'tab', 'option', 'checkbox', 'radio', 'switch']);
 const SKIP = new Set(['script', 'style', 'noscript', 'template']);
 const INPUT_BUTTONS = new Set(['submit', 'button', 'reset']);
+/** What a form control holds is the visitor's (an answer, a choice): left out when a field is named after the label around it. */
+const CONTROLS = new Set(['input', 'textarea', 'select', 'option']);
 /** Text longer than this on an element that is not a control means a container was clicked (a card, the page): no label. */
 const CONTAINER_TEXT = 120;
 const MAX_NODES = 400;
@@ -131,7 +133,7 @@ export class LabelIndex {
   }
 
   /** Visible text under a node (scripts and styles skipped), stopping once it is long enough to be a container. */
-  private textOf(id: number): string {
+  private textOf(id: number, skip: ReadonlySet<string> = SKIP): string {
     let out = '', seen = 0;
     const stack = [id];
     while (stack.length && seen < MAX_NODES && out.length <= CONTAINER_TEXT * 2) {
@@ -139,7 +141,7 @@ export class LabelIndex {
       if (x === BREAK) { out += ' '; continue; }
       const n = this.nodes.get(x);
       seen++;
-      if (!n || (n.tag && SKIP.has(n.tag))) continue;
+      if (!n || (n.tag && (SKIP.has(n.tag) || skip.has(n.tag)))) continue;
       // Like the rendered text: adjacent inline text joins as is ("Cart (" + "2" + ")"), a block or an image stands apart.
       if (n.text !== undefined) out += n.text;
       else if (n.tag === 'img' && n.attrs?.['alt']) out += ' ' + n.attrs['alt'] + ' ';
@@ -148,6 +150,22 @@ export class LabelIndex {
       for (let k = n.children.length - 1; k >= 0; k--) stack.push(n.children[k]);
     }
     return out.replace(/\s+/g, ' ').trim();
+  }
+
+  /** Name of a field on the page: `aria-labelledby`, the `<label for>` that points at it, or the `<label>` around it. */
+  private fieldName(id: number, a: Record<string, string>): string {
+    const said = (x: number | undefined) => (x === undefined ? '' : plain(this.textOf(x, CONTROLS)).replace(/[\s*:]+$/, '')); // "Card number *" is the card number
+    const find = (test: (n: N) => boolean): number | undefined => { for (const [k, n] of this.nodes) if (test(n)) return k; return undefined; };
+    const by = (a['aria-labelledby'] ?? '').split(/\s+/).filter(Boolean).slice(0, 5).map((ref) => said(find((n) => n.attrs?.['id'] === ref))).filter(Boolean).join(' ');
+    if (by) return by;
+    const own = a['id'] ? said(find((n) => n.tag === 'label' && n.attrs?.['for'] === a['id'])) : '';
+    if (own) return own;
+    for (let up = 0, x = this.nodes.get(id)?.parent; up < 6 && x !== undefined; up++) {
+      const m = this.nodes.get(x);
+      if (m?.tag === 'label') return said(x);
+      x = m?.parent;
+    }
+    return '';
   }
 
   /** Label of the element clicked: its nearest control (button, link, field...) or the element itself when its text is short. */
@@ -167,7 +185,7 @@ export class LabelIndex {
     if (node.tag === 'input' || node.tag === 'textarea' || node.tag === 'select') {
       // Fields: what the page says about them, never what the visitor typed.
       const v = node.tag === 'input' && INPUT_BUTTONS.has((a['type'] ?? '').toLowerCase()) ? a['value'] : undefined;
-      return first([a['aria-label'], v, a['placeholder'], a['title']]);
+      return first([a['aria-label'], v, this.fieldName(el, a), a['placeholder'], a['title']]);
     }
     const text = this.textOf(el);
     if (!control && text.length > CONTAINER_TEXT) return plain(a['aria-label'] ?? ''); // a container: only its own label

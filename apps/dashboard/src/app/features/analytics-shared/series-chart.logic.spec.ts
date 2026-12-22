@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { edgeLabel, areaPath, barPath, domainTicks, lerp, linePath, lonePoints, monotone, niceDomain, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
+import { edgeLabel, areaPath, barPath, domainTicks, lerp, linePath, lonePoints, monotone, niceDomain, noteLabels, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
+
+describe('noteLabels', () => {
+  it('writes on the right of the flag, or on the left near the edge', () => {
+    expect(noteLabels([{ x: 100, text: 'Launch' }], 44, 600)).toEqual([{ x: 108, anchor: 'start', text: 'Launch' }]);
+    expect(noteLabels([{ x: 590, text: 'Launch' }], 44, 600)).toEqual([{ x: 582, anchor: 'end', text: 'Launch' }]);
+  });
+  it('drops the text of a note without room, never overlapping a neighbour', () => {
+    expect(noteLabels([{ x: 100, text: 'New payment page' }, { x: 120, text: 'Fix' }], 44, 600)).toEqual([{ x: 128, anchor: 'start', text: 'Fix' }]);
+    expect(noteLabels([{ x: 60, text: 'New payment page' }], 44, 100)).toEqual([]);
+    expect(noteLabels([{ x: 100, text: 'One' }, { x: 100, text: 'Two' }], 44, 600).map((l) => l.anchor)).toEqual(['end', 'start']);
+  });
+  it('cuts a long text between characters and ignores an empty one', () => {
+    const [l] = noteLabels([{ x: 50, text: '🐑'.repeat(40) }], 44, 600);
+    expect(Array.from(l.text)).toHaveLength(30);
+    expect(l.text.endsWith('…')).toBe(true);
+    expect(noteLabels([{ x: 50, text: '  ' }], 44, 600)).toEqual([]);
+  });
+});
 
 describe('niceDomain', () => {
   it('keeps the old axis for positive values and gives an empty series a 0..1 axis', () => {

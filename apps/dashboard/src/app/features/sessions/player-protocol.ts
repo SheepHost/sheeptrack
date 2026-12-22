@@ -43,7 +43,7 @@ export type PlayerMessage =
   | { type: 'markerClick'; marker: Marker }
   | { type: 'needChunk'; seq: number }
   | { type: 'skipInactive'; value: boolean }
-  | { type: 'pageSize'; width: number; height: number }; // 'page' view: recorded document size in CSS px
+  | { type: 'pageSize'; width: number; height: number }; // CSS px: recorded document ('page' view), or recorded window ('player' view, once per load)
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

@@ -103,10 +103,12 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                 @if (embed(); as e) {
                   <!-- sandbox must be static (Angular forbids binding it). allow-same-origin only for a player on another origin (SEC-07). -->
                   <!-- The one-item @for remounts the iframe (new key) when the player never answered and the user retries. -->
+                  <div class="screen" [style.--ratio]="ratio()">
                   @for (k of frameKeys(); track k) {
                     @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                     @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                   }
+                  </div>
                 }
                 @if (noDomain()) {
                   <p class="notice small" role="note">{{ t('sessions.playerDomain') }}@if (!shared()) { {{ ' ' }}<a routerLink="/help/auto-hebergement">{{ t('sessions.playerDomainHelp') }}</a> }</p>
@@ -248,7 +250,10 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .tag.bad { background: var(--danger-tint); color: var(--danger-text); }
     .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
     .main { display: grid; gap: var(--sp-3); }
-    .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
+    /* The frame takes the proportions of the recorded window (--ratio, height over width) plus the player's own bars (86px), so a
+       desktop recording has no empty bands; a phone recording stops at the height of the screen. */
+    .screen { container-type: inline-size; }
+    .player { width: 100%; height: clamp(320px, calc(100cqw * var(--ratio, .625) + 88px), min(74vh, 800px)); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
     .player:fullscreen { border: 0; border-radius: 0; }
     .missing { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-5); display: grid; gap: var(--sp-3); align-content: start; min-height: 300px; }
     .missing p { margin: 0; }
@@ -284,7 +289,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
       background: none; padding: var(--sp-1) var(--sp-2); min-height: var(--hit); cursor: pointer; font: inherit; color: inherit; }
     .items button:hover, .items button:focus-visible { background: var(--hover); } .items button.bad code { color: var(--danger-text); }
     .items .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .story { max-height: 420px; } .player { height: 60vh; } }
+    @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .story { max-height: 420px; } }
   `,
 })
 export class SessionReplay {
@@ -332,6 +337,8 @@ export class SessionReplay {
   readonly time = signal(0);
   /** Texts of the clicked elements, read by the player in the recorded page. */
   private readonly labels = signal<ClickLabel[]>([]);
+  /** Height over width of the recorded window, once the player knows it. */
+  protected readonly ratio = signal<number | null>(null);
   private playing = false;
   private ready = false;
   /** Seek asked before the player was ready, sent once it is. */
@@ -479,6 +486,7 @@ export class SessionReplay {
         this.playing = m.playing;
       }
       else if (m.type === 'labels') { if (m.items.length) this.labels.update((cur) => mergeLabels(cur, m.items)); }
+      else if (m.type === 'pageSize') this.ratio.set(m.height / m.width);
       else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
     addEventListener('message', onMessage);
@@ -525,7 +533,7 @@ export class SessionReplay {
 
   private reset(): void {
     this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.pendingPlay = false; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
-    this.time.set(0); this.labels.set([]); this.techOpen.set(false);
+    this.time.set(0); this.ratio.set(null); this.labels.set([]); this.techOpen.set(false);
   }
 
   private post(m: ParentMessage): void {

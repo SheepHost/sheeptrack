@@ -49,6 +49,29 @@ describe('click labels read in the recorded page', () => {
     expect(JSON.stringify(out)).not.toMatch(/SECRET|hunter2|private/);
   });
 
+  it('a field without a name of its own takes the label of the page: around it, pointing at it, or by reference', () => {
+    const page = full(1000, [
+      el(10, 'label', {}, [text(11, 'Card number *'), el(12, 'input', { type: 'text', value: '4242' })]),
+      el(20, 'label', { for: 'mail' }, [text(21, 'E-mail:')]),
+      el(22, 'div', {}, [el(23, 'input', { id: 'mail', placeholder: 'you@example.com' })]),
+      el(30, 'span', { id: 'q' }, [text(31, 'Quantity')]), el(32, 'input', { 'aria-labelledby': 'missing q' }),
+      el(40, 'label', {}, [text(41, 'Country '), el(42, 'select', {}, [el(43, 'option', {}, [text(44, 'France')]), el(45, 'option', {}, [text(46, 'Spain')])])]),
+      el(50, 'label', {}, [text(51, 'Notes'), el(52, 'textarea', {}, [text(53, 'leave it with my neighbour')])]),
+    ]);
+    const out = labels([page, click(1100, 12), click(1200, 23), click(1300, 32), click(1400, 42), click(1500, 52)]);
+    expect(out.map((l) => l.text)).toEqual(['Card number', 'E-mail', 'Quantity', 'Country', 'Notes']);
+    expect(JSON.stringify(out)).not.toMatch(/4242|France|neighbour/);
+  });
+
+  it('a masked or empty label is no name: the placeholder is used, or nothing', () => {
+    const page = full(1000, [
+      el(10, 'label', {}, [text(11, '**** ******'), el(12, 'input', { placeholder: 'Search' })]),
+      el(20, 'label', {}, [el(21, 'input', { type: 'text' })]),
+      el(30, 'label', { for: '' }, [text(31, 'Nothing')]), el(32, 'input', { id: '' }),
+    ]);
+    expect(labels([page, click(1100, 12), click(1200, 21), click(1300, 32)]).map((l) => l.text)).toEqual(['Search', '', '']);
+  });
+
   it('masked text stays masked: a label made only of mask characters gives no label', () => {
     const page = full(1000, [el(10, 'button', {}, [text(11, '******')]), el(12, 'a', {}, [text(13, '•••• ••')])]);
     expect(labels([page, click(1100, 10), click(1200, 12)])).toEqual([{ t: 100, text: '' }, { t: 200, text: '' }]);
