@@ -60,7 +60,7 @@ Si rien n'arrive, dépliez **Rien n'arrive ?** :
 - Rechargez votre site. La bannière apparaît : cliquez sur **Tout accepter**.
 - Naviguez quelques secondes, puis ouvrez [Replays](/sessions) et cliquez sur la session. Le lecteur affiche le replay et la chronologie des événements.
 
-La bannière s'affiche par défaut pour les navigateurs en fuseau horaire européen (réglage **Régions d'affichage** : **UE uniquement**). Ailleurs, il n'y a pas de bannière, donc pas de replay non plus : pour enregistrer aussi ces visiteurs, choisissez **Partout**.
+La bannière s'affiche par défaut partout dans le monde (réglage **Régions d'affichage** : **Partout**). Avec **UE uniquement**, les visiteurs hors de l'UE ne voient pas de bannière, donc n'ont pas de replay non plus. Un projet créé avant ce changement garde le réglage qu'il a publié.
 
 Si la session n'a pas de replay, le lecteur affiche « Pas de replay pour cette session » : cause possible, échantillonnage, consentement ou quota.`,
     },

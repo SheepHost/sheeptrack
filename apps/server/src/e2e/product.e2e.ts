@@ -98,6 +98,7 @@ test('consent: a new project starts with the default banner published; draft, pu
   const first = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json.consent;
   assert.equal(first.version, 1, 'served before anyone touched the consent page');
   assert.equal(first.validity_days, 180);
+  assert.equal(first.regions, 'always', 'shown to every visitor: without a banner there is no consent, so no replay');
   assert.equal((await M.client.req('GET', `${base()}/consent`)).status, 403, 'administrators only');
   assert.equal((await A.client.req('PUT', `${base()}/consent`, { settings: { validity_days: 900 } })).status, 400);
   const draft = await A.client.req('PUT', `${base()}/consent`, { settings: { validity_days: 90, respect_gpc: true } });

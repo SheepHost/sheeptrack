@@ -14,7 +14,7 @@ const guide: Guide = {
 **Comportement**
 
 - **Afficher la bannière** : si vous la désactivez puis publiez, le SDK ne demande rien et mesure sans cookie, sans stockage (voir plus bas).
-- **Régions d'affichage** : « UE uniquement » (par défaut) ou « Partout ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité : ses visites n'ont ni replay ni utilisateur identifié.
+- **Régions d'affichage** : « Partout » (par défaut) ou « UE uniquement ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité : ses visites n'ont ni replay ni utilisateur identifié.
 - **Respecter Global Privacy Control** (activé par défaut) : un signal GPC du navigateur, ou Do Not Track activé, vaut refus des catégories facultatives. La bannière ne s'affiche pas.
 - **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure anonyme sans cookie, sans identifiant persistant, qui continue avant le choix du visiteur et même après un refus de la bannière. Un signal GPC (ou Do Not Track) l'arrête, comme les autres mesures. Le replay et l'identification restent soumis au consentement. Vérifiez avec votre juriste que votre usage relève bien de l'exemption.
 - **Validité du choix (jours)** : de 1 à 395, 180 par défaut. Passé ce délai, la bannière revient.

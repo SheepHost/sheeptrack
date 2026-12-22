@@ -59,7 +59,8 @@ export const DEFAULT_TEXTS: Record<string, BannerText> = {
   },
 };
 
-export const DEFAULT_SETTINGS: ConsentSettings = { enabled: true, exempt_analytics: false, respect_gpc: true, validity_days: 180, regions: 'eu', style: {} };
+/** Shown everywhere: a visitor who sees no banner cannot accept, so would never have a replay. Projects keep the regions they published. */
+export const DEFAULT_SETTINGS: ConsentSettings = { enabled: true, exempt_analytics: false, respect_gpc: true, validity_days: 180, regions: 'always', style: {} };
 
 export const defaultContent = (): ConsentContent => structuredClone({ categories: DEFAULT_CATEGORIES, texts: DEFAULT_TEXTS, settings: DEFAULT_SETTINGS });
 
