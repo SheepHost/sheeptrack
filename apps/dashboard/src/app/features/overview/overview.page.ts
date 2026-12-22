@@ -12,6 +12,7 @@ import { countryName, fmtDuration, pageLabel, valueOf, visitorName } from '../ob
 import { bucketLabel } from '../analytics-shared/analysis';
 import { AnalyticsApi } from '../../core/api-analytics';
 import { annotationIndex } from '../insights/insights.logic';
+import { FirstSteps } from './first-steps';
 import { measuredBefore } from './overview.logic';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
@@ -30,7 +31,7 @@ const RECENT = 5;
  */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, NgTemplateOutlet, SeriesChart, LoadError, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, FirstSteps, Icon, NgTemplateOutlet, SeriesChart, LoadError, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -59,9 +60,7 @@ const RECENT = 5;
           <button st-button variant="primary" type="button" (click)="filters.set(wide)">{{ t('observe.widen') }}</button>
         </st-empty-state>
       } @else if (empty() && received() === false) {
-        <st-empty-state [title]="t('overview.empty')" [description]="t('overview.emptyHint')" [help]="'installer-sdk-web'">
-          <a st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
-        </st-empty-state>
+        <st-first-steps (arrived)="started()" />
       } @else {
         <st-skeleton [loading]="!data.hasValue()" [lines]="3">
           <div class="cq"><section class="kpis" [attr.aria-label]="t('overview.counters')">
@@ -339,7 +338,11 @@ export class OverviewPage {
   });
 
   protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series?.[2]?.total; });
-  protected readonly received = everReceived(this.empty);
+  private readonly checked = everReceived(this.empty);
+  /** Project whose first event came in while this page was open. */
+  private readonly startedId = signal('');
+  protected readonly received = computed(() => (this.startedId() && this.startedId() === this.ws.project()?.id ? true : this.checked()));
+  protected started(): void { this.startedId.set(this.ws.project()?.id ?? ''); this.refresh(); }
   protected readonly wide = WIDE_FILTERS;
   protected readonly funnelLink = funnelLink;
   /** Heatmap (?p=) or funnel (?q=) of one page, keeping the global filters. */

@@ -241,6 +241,9 @@ const CONSENT = '/settings/consent';
       .appbar > .brand { display: flex; order: 0; margin-right: auto; min-height: 44px; }
       .acts { order: 1; }
       .appbar st-toolbar { order: 2; flex: 1 1 100%; }
+      /* the project name gives way first, so the period and the filters button stay on its line (360px wide included) */
+      .appbar .projbox { flex: 1 1 6rem; max-width: 14rem; }
+      .appbar st-toolbar ::ng-deep st-select.chip .wrap > select { padding-right: 28px; } .appbar st-toolbar ::ng-deep st-select.chip .chev { right: 8px; }
       .scrim { display: block; position: fixed; inset: 0; z-index: 45; background: var(--scrim); animation: st-fade-in var(--dur-fast) linear; touch-action: none; overscroll-behavior: contain; }
       .lbl { display: none; }
       /* Popovers pinned to the right edge: anchored to the button's left edge they ran off a phone's screen. */

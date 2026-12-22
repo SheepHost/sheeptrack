@@ -47,27 +47,14 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
           <p class="muted small">{{ t('install.hint') }}</p>
           <div class="scroll"><st-segmented [label]="t('install.stack')" [options]="options()" [(value)]="fw" /></div>
           <st-skeleton [loading]="!host()" [lines]="4">
-            <pre class="code" tabindex="0"><code>{{ code() }}</code></pre>
+            <pre class="code snippet" tabindex="0"><code>{{ code() }}</code></pre>
           </st-skeleton>
-          <div class="row"><button st-button variant="primary" type="button" [disabled]="!host()" (click)="toasts.copy(code(), 'projects.copied')">{{ t('install.copy') }}</button></div>
-          <div class="agent stack">
-            <div class="row tight">
-              <h3>{{ t('install.agent.title') }}</h3>
-              @if (host()) { <a class="small" [href]="docsHost() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
-            </div>
-            <p class="muted small">{{ t('install.agent.hint') }}</p>
-            <ul class="prompts" role="list">
-              @for (pr of prompts(); track pr.id) {
-                <li class="stack">
-                  <div class="row between">
-                    <div><strong>{{ t('install.agent.' + pr.id) }}</strong><p class="muted small">{{ t('install.agent.' + pr.id + 'Hint') }}</p></div>
-                    <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(pr.text, 'projects.copied')">{{ t('install.agent.copy') }}</button>
-                  </div>
-                  <details><summary class="small">{{ t('install.agent.show') }}</summary><pre class="code" tabindex="0"><code>{{ pr.text }}</code></pre></details>
-                </li>
-              }
-            </ul>
+          <div class="row">
+            <button st-button variant="primary" type="button" [disabled]="!host()" (click)="toasts.copy(code(), 'projects.copied')">{{ t('install.copy') }}</button>
+            <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(prompts()[0].text, 'install.promptCopied')">{{ t('install.copyPrompt') }}</button>
+            <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(message(), 'install.messageCopied')">{{ t('install.copyMessage') }}</button>
           </div>
+          <p class="muted small">{{ t('install.copyHint') }}</p>
         </section>
 
         <section class="card stack" aria-labelledby="step-verify" aria-live="polite">
@@ -103,6 +90,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
               <details class="trouble" [open]="probe() === 'gaveUp'">
                 <summary>{{ t('install.trouble.title') }}</summary>
                 <ul class="small">
+                  <li>{{ t('install.trouble.consent') }}</li>
                   <li>{{ t('install.trouble.origin') }}</li>
                   <li>{{ t('install.trouble.network') }}</li>
                   <li>{{ t('install.trouble.blocker') }}</li>
@@ -111,6 +99,25 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
               </details>
             }
           }
+        </section>
+
+        <section class="card stack" aria-labelledby="agent-prompts">
+          <div class="row tight">
+            <h2 id="agent-prompts">{{ t('install.agent.title') }}</h2>
+            @if (host()) { <a class="small" [href]="docsHost() + '/llms.txt'" target="_blank" rel="noopener">llms.txt</a> }
+          </div>
+          <p class="muted small">{{ t('install.agent.hint') }}</p>
+          <ul class="prompts" role="list">
+            @for (pr of prompts().slice(1); track pr.id) {
+              <li class="stack">
+                <div class="row between">
+                  <div><strong>{{ t('install.agent.' + pr.id) }}</strong><p class="muted small">{{ t('install.agent.' + pr.id + 'Hint') }}</p></div>
+                  <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(pr.text, 'projects.copied')">{{ t('install.agent.copy') }}</button>
+                </div>
+                <details><summary class="small">{{ t('install.agent.show') }}</summary><pre class="code" tabindex="0"><code>{{ pr.text }}</code></pre></details>
+              </li>
+            }
+          </ul>
         </section>
 
         <st-settings-custom-domain [projectId]="project()!.id" [admin]="ws.isAdmin() && ws.can('manage_project')" (changed)="reloadSnippet()" />
@@ -127,13 +134,12 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     .warn { color: var(--warning); font-weight: 560; }
     /* the button lines up with the field, under the label, whether or not an error shows below */
     .add { align-items: start; flex-wrap: nowrap; } .add .grow { flex: 1 1 16rem; min-width: 0; } .add button { flex: none; margin-top: calc(var(--fs-14) * var(--lh-14) + var(--sp-2)); }
-    .agent { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
     .prompts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .prompts > li { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); min-width: 0; }
     /* the copy button always stays on the right of the text, whatever its length */
     .prompts .between { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); align-items: start; } .prompts p { margin: 0; }
-    /* prompts are prose: wrap them instead of a sideways scroll (the SDK snippet keeps pre) */
-    .prompts .code { white-space: pre-wrap; overflow-wrap: anywhere; }
+    /* prompts and the one-line tag wrap: read whole, without a sideways scroll */
+    .prompts .code, .snippet.code { white-space: pre-wrap; overflow-wrap: anywhere; }
     .prompts summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); }
     .next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); }
     .next a { display: grid; gap: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); text-decoration: none; color: var(--text); }
@@ -178,6 +184,8 @@ export class SettingsInstallPage {
   protected readonly next = [
     { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' }, { key: 'consent', link: '/settings/consent' },
   ];
+  /** For the person who has access to the site's code, when that is someone else. */
+  protected readonly message = computed(() => this.t('install.message', { site: this.origins()[0] ?? this.project()?.name ?? '', code: this.code(), host: this.host(), doctor: this.doctorCmd(), guide: `${this.docsHost() || this.host()}/llms.txt` }));
   protected readonly prompts = computed(() => agentPrompts(this.project()?.publicKey ?? '', this.host(), this.docsHost() || this.host()));
 
   constructor() {
