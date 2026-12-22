@@ -4,9 +4,10 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { RouterLink } from '@angular/router';
 import { ProjectsApi } from '../../core/api';
-import { Badge, Button, Input, SegmentedControl, Skeleton, Toasts } from '../../ui';
+import { Badge, Button, Input, Skeleton, Toasts } from '../../ui';
+import { Select } from '../../ui/select';
 import { SettingsApi } from './settings.api';
-import { FRAMEWORKS, FirstEvent, Framework, agentPrompts, firstEvent, hasEvents, siteOrigin, snippetFor } from './settings.logic';
+import { FRAMEWORKS, FirstEvent, Framework, NO_CODE_STEPS, agentPrompts, firstEvent, hasEvents, siteOrigin, snippetFor } from './settings.logic';
 import { HelpLink } from '../help/help-link';
 import { SettingsNoProject } from './no-project';
 import { SettingsCustomDomain } from './settings-custom-domain';
@@ -17,7 +18,7 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
 /** UC1: copy the snippet for your stack, then watch "first events received" flip live (light poll, paused when the tab is hidden). */
 @Component({
   selector: 'st-settings-install-page',
-  imports: [HelpLink, SettingsNoProject, SettingsCustomDomain, Badge, Button, Input, RouterLink, SegmentedControl, Skeleton],
+  imports: [HelpLink, SettingsNoProject, SettingsCustomDomain, Badge, Button, Input, RouterLink, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -45,16 +46,21 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
         <section class="card stack" aria-labelledby="step-install">
           <div class="row tight"><h2 id="step-install" class="step"><span class="n" [class.done]="probe() === 'received'" aria-hidden="true">2</span>{{ t('install.title') }}</h2><st-help-link view="settings/install" /></div>
           <p class="muted small">{{ t('install.hint') }}</p>
-          <div class="scroll"><st-segmented [label]="t('install.stack')" [options]="options()" [(value)]="fw" /></div>
+          <st-select class="stack-pick" [label]="t('install.stack')" [options]="options()" [(value)]="fw" />
           <st-skeleton [loading]="!host()" [lines]="4">
             <pre class="code snippet" tabindex="0"><code>{{ code() }}</code></pre>
           </st-skeleton>
           <div class="row">
             <button st-button variant="primary" type="button" [disabled]="!host()" (click)="toasts.copy(code(), 'projects.copied')">{{ t('install.copy') }}</button>
-            <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(prompts()[0].text, 'install.promptCopied')">{{ t('install.copyPrompt') }}</button>
+            @if (!steps().length) { <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(prompts()[0].text, 'install.promptCopied')">{{ t('install.copyPrompt') }}</button> }
             <button st-button type="button" [disabled]="!host()" (click)="toasts.copy(message(), 'install.messageCopied')">{{ t('install.copyMessage') }}</button>
           </div>
-          <p class="muted small">{{ t('install.copyHint') }}</p>
+          <p class="muted small">{{ t(steps().length ? 'install.copyHintNoCode' : 'install.copyHint') }}</p>
+          @if (steps().length) {
+            <h3 id="install-steps">{{ t('install.where') }}</h3>
+            <ol class="steps small" aria-labelledby="install-steps">@for (s of steps(); track $index) { <li>{{ s }}</li> }</ol>
+            <p class="small note">{{ t('install.note.' + fw()) }}</p>
+          }
         </section>
 
         <section class="card stack" aria-labelledby="step-verify" aria-live="polite">
@@ -125,7 +131,8 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     </div>
   `,
   styles: `
-    .card { min-width: 0; grid-template-columns: minmax(0, 1fr); } .scroll { overflow-x: auto; }
+    .card { min-width: 0; grid-template-columns: minmax(0, 1fr); } .stack-pick { justify-self: start; min-width: min(100%, 18rem); }
+    .steps { margin: 0; padding-left: 1.4em; display: grid; gap: var(--sp-2); overflow-wrap: anywhere; } .note { margin: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); }
     .step { display: flex; align-items: center; gap: var(--sp-2); }
     .n { display: inline-grid; place-items: center; flex: none; width: 1.5rem; height: 1.5rem; border-radius: 50%; border: 1px solid var(--border-strong); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
     .n.done { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
@@ -174,6 +181,8 @@ export class SettingsInstallPage {
   protected readonly docsHost = signal('');
   protected readonly probe = signal<Probe>('waiting');
   protected readonly options = computed(() => FRAMEWORKS.map((f) => ({ value: f, label: this.t('install.fw.' + f) })));
+  /** The numbered steps of a no-code choice, empty for the others. */
+  protected readonly steps = computed(() => Array.from({ length: NO_CODE_STEPS[this.fw() as Framework] ?? 0 }, (_, i) => this.t(`install.steps.${this.fw()}.${i + 1}`)));
   protected readonly code = computed(() => snippetFor(this.fw() as Framework, this.project()?.publicKey ?? '', this.host()));
   protected readonly origins = computed(() => this.project()?.allowedOrigins ?? []);
   protected readonly site = signal('');
@@ -185,7 +194,14 @@ export class SettingsInstallPage {
     { key: 'events', link: '/help/evenements-personnalises' }, { key: 'funnels', link: '/funnels' }, { key: 'consent', link: '/settings/consent' },
   ];
   /** For the person who has access to the site's code, when that is someone else. */
-  protected readonly message = computed(() => this.t('install.message', { site: this.origins()[0] ?? this.project()?.name ?? '', code: this.code(), host: this.host(), doctor: this.doctorCmd(), guide: `${this.docsHost() || this.host()}/llms.txt` }));
+  protected readonly message = computed(() => {
+    const guide = `${this.docsHost() || this.host()}/llms.txt`;
+    // A mobile app has no web address, security header or web diagnosis.
+    if (this.fw() === 'android') return this.t('install.messageApp', { app: this.project()?.name ?? '', code: this.code(), guide });
+    const steps = this.steps().map((s, i) => `${i + 1}. ${s}`);
+    const where = steps.length ? `\n\n${this.t('install.where')}\n${steps.join('\n')}\n\n${this.t('install.note.' + this.fw())}` : '';
+    return this.t('install.message', { site: this.origins()[0] ?? this.project()?.name ?? '', code: this.code() + where, host: this.host(), doctor: this.doctorCmd(), guide });
+  });
   protected readonly prompts = computed(() => agentPrompts(this.project()?.publicKey ?? '', this.host(), this.docsHost() || this.host()));
 
   constructor() {

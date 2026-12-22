@@ -16,6 +16,7 @@ A test (`packages/sdk-web/test/docs.test.ts`) fails when a public export, an ini
 - [Caps and limits](#caps-and-limits)
 - [Offline and page close](#offline-and-page-close)
 - [Session replay](#session-replay)
+- [No-code tools](#no-code-tools)
 - [Framework recipes](#framework-recipes)
 - [Troubleshooting](#troubleshooting)
 
@@ -370,6 +371,29 @@ Replay is configured in the dashboard (project settings), not in `init`. It star
 - **Chunks**: sent every 5 s or when about 1 MB would travel (2 MB raw). Up to 20 chunks wait during an outage; beyond that the newest are dropped, and a new full snapshot is taken once there is room. A full snapshot is taken at the start and at least every 2 minutes.
 - **403**: the server refused the replay (no replay consent, or replay disabled): the recorder stops, discards its data, and stays paused until `replay.resume()` or a reload.
 - Canvas content and cross-origin iframes are opt-in project settings: see [replay-canvas.md](replay-canvas.md) and [install.md](install.md).
+
+## No-code tools
+
+The script tag works on any site that lets you add code to `<head>`. The dashboard (Settings > Installation) shows these steps with your key filled in.
+
+- **WordPress and WooCommerce**: Plugins > Add Plugin, install WPCode, then Code Snippets > Header & Footer, paste the tag in **Header** and save. WooCommerce cart and checkout are WordPress pages, so they are covered.
+- **Shopify**: Online Store > Themes > "…" > Edit code, paste the tag before `</head>` in `layout/theme.liquid`. The checkout, thank you and order status pages do not run theme code, so the tag does not see purchases.
+- **Webflow**: Site settings > Custom code > Head code, save and publish. Needs a paid Site plan or a paid Workspace.
+- **Google Tag Manager**: GTM strips `data-*` attributes from script tags, so use a Custom HTML tag (trigger All Pages) that creates the element in JavaScript:
+
+```html
+<script>
+  (function () {
+    var s = document.createElement('script');
+    s.src = 'https://YOUR-HOST/sdk/sheeptrack.js';
+    s.setAttribute('data-key', 'pk_xxx');
+    s.setAttribute('data-host', 'https://YOUR-HOST');
+    document.head.appendChild(s);
+  })();
+</script>
+```
+
+With the default consent banner, a visit only counts after the visitor accepts it, including your own test visit.
 
 ## Framework recipes
 

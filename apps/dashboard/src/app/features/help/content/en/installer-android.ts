@@ -11,18 +11,39 @@ const guide: Guide = {
     {
       id: 'ajouter-le-sdk',
       title: 'Add the SDK to your project',
-      body: `The SDK is written in Kotlin, with \`minSdk 24\` and no third-party dependency. The repository sets up no Maven publication: add it as a Gradle module, from the \`sdks/android\` folder of the SheepTrack repository.
+      body: `The SDK is written in Kotlin, with \`minSdk 24\` and no third-party dependency. It is published on [JitPack](https://jitpack.io), a free service that builds the library from the GitHub repository. No account needed.
+
+**1. Find the version.** Open the [release list](https://github.com/SheepHost/sheeptrack/releases) and take the latest one whose name starts with \`android\`. Write the full tag, prefix included, for example \`android-v0.1.0\`.
+
+**2. Declare the JitPack repository** in \`settings.gradle.kts\`: add the last line to the block that is already there.
 
 ${fence}kotlin
-// settings.gradle.kts
-include(":sheeptrack")
-project(":sheeptrack").projectDir = file("PATH/TO/SheepTrack/sdks/android/sheeptrack")
-
-// app/build.gradle.kts
-dependencies { implementation(project(":sheeptrack")) }
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+}
 ${fence}
 
-The SDK manifest adds the \`INTERNET\` and \`ACCESS_NETWORK_STATE\` permissions. For Jetpack Compose, add the \`:sheeptrack-compose\` module the same way (see below).`,
+**3. Add the dependency** in \`app/build.gradle.kts\`, then click **Sync Now** in Android Studio. The first time JitPack builds a version, it can take a few minutes.
+
+${fence}kotlin
+dependencies {
+    implementation("com.github.SheepHost.sheeptrack:sheeptrack:android-v0.1.0")
+}
+${fence}
+
+The SDK manifest adds the \`INTERNET\` and \`ACCESS_NETWORK_STATE\` permissions. For Jetpack Compose, also add \`com.github.SheepHost.sheeptrack:sheeptrack-compose\` with the same version.
+
+**4. See the first event.** Follow "Initialize" and "Allow the app" below, then add this line to the \`onCreate\` of your first screen: the consent sheet opens on first launch.
+
+${fence}kotlin
+if (!SheepTrack.consent.isValid) SheepTrack.consent.show(this)
+${fence}
+
+With the default banner, **nothing is sent until the person accepts**: tap **Accept all**, change screen, then look at [Live events](/events/live). On the very first launch the sheet may show in English, until the project texts arrive.`,
     },
     {
       id: 'initialiser',

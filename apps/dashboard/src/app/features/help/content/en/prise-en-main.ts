@@ -28,7 +28,7 @@ These addresses become the **allowed origins**: the server refuses events from a
 
 **Step 1, Allow your site**: check the address list. Your site is missing, or \`www.\` is? Add it right there.
 
-**Step 2, Install the SDK**: pick your **Stack** (HTML, npm, Astro, Angular, React or Android), then click **Copy snippet**. For an HTML site, paste it in the \`<head>\` of your pages:
+**Step 2, Install the SDK**: under **Your site is built with**, pick your tool (WordPress, Shopify, Webflow, Google Tag Manager, HTML, Vue, Android…), then click **Copy the code**. For no-code tools, the steps with the menu names appear below. For an HTML site, paste the code in the \`<head>\` of your pages:
 
 ${fence}html
 <script src="https://YOUR-HOST/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://YOUR-HOST" defer></script>
@@ -36,12 +36,12 @@ ${fence}
 
 The snippet already holds the public key (\`pk_…\`) and your instance address. That key can only send data, so it may sit in the site code. Private keys (\`sk_…\`) never go in a browser.
 
-Using a coding agent (Claude Code, Cursor…)? Further down the same page, under **Prompts for AI agents**, click **Copy** on the **Install SheepTrack** card and paste the prompt: it detects your stack, installs the SDK and checks the installation. See [Install with an AI agent](/help/installer-avec-un-agent).`,
+Using a coding agent (Claude Code, Cursor…)? Click **Copy the prompt for an AI** and paste it there: it detects your stack, installs the SDK and checks the installation. See [Install with an AI agent](/help/installer-avec-un-agent).`,
     },
     {
       id: 'voir-le-premier-evenement',
       title: '3. See the first event',
-      body: `Deploy, then load a page of your site. In step 3, **Installation check** goes from "Waiting for the first event…" to **First events received**, without reloading. The SDK sends events in batches, every 5 seconds or from 20 events.
+      body: `Deploy, then load a page of your site. **Accept the consent banner**: with the default banner, a visit only counts after it is accepted. In step 3, **Installation check** goes from "Waiting for the first event…" to **First events received**, without reloading. The SDK sends events in batches, every 5 seconds or from 20 events.
 
 The first event shows up (name, page, time, device) with a **See the overview** button, followed by three **What next?** suggestions: track a key action, create a funnel, review the consent banner. With no event after 15 minutes, checking stops and offers to start again.
 

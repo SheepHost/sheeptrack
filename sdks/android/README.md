@@ -23,7 +23,19 @@ dependencies {
 ```
 
 Replace `<tag>` with the latest release tag: `android-v0.1.0`. <!-- x-release-please-version -->
-Build status: `https://jitpack.io/#SheepHost/sheeptrack`. Changes: [CHANGELOG.md](CHANGELOG.md).
+Write the whole tag, `android-` prefix included. Newer ones are the `android-v…` entries of the
+[release list](https://github.com/SheepHost/sheeptrack/releases). No JitPack account is needed: the first request for a version builds it,
+which can take a few minutes. Build status: `https://jitpack.io/#SheepHost/sheeptrack`. Changes: [CHANGELOG.md](CHANGELOG.md).
+
+## First event
+
+1. Call `SheepTrack.init` in your `Application` class (below) and declare that class in `android:name` of the manifest.
+2. In the dashboard, Settings > Project, add the app's package name to **Mobile app identifiers**, or the server answers 403.
+3. In your first Activity: `if (!SheepTrack.consent.isValid) SheepTrack.consent.show(this)`.
+4. Run the app and accept. With the default consent banner nothing is sent before that. Change screen, then open **Live events**.
+
+On the very first launch the sheet may show built-in English texts, until the project's configuration has been downloaded.
+The host must be `https://` in release builds.
 
 ## Integration
 
