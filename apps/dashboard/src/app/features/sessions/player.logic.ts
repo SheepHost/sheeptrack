@@ -54,6 +54,9 @@ export const skipInactivePref = (get: (k: string) => string | null): boolean => 
 export const saveSkipInactivePref = (set: (k: string, v: string) => void, on: boolean): void => set(SKIP_KEY, String(on));
 
 /** Jump target (`?at=`): a plain number is a ms offset, anything else an ISO timestamp of an event. */
+/** Context shown before the moment a link or a row jumps to (`?at=`, a problem, a comment). */
+export const JUMP_LEAD_MS = 2000;
+
 export function jumpTarget(at: string | null | undefined, origin: number): number | null {
   if (!at) return null;
   const v = /^\d+$/.test(at) ? Number(at) : Date.parse(at) - origin;

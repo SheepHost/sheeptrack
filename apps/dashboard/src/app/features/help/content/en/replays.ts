@@ -66,7 +66,7 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
     {
       id: 'share',
       title: 'Share and delete',
-      body: `**Share**: on a session page, "Share", link duration (1, 7 or 30 days), "Create link". Copy it right away: it is shown only once. Anyone with the link watches this session read-only until it expires, without an account. [Settings, Share links](/settings/share) lists the links and revokes them. Deleting the session revokes its links.
+      body: `**Share**: on a session page, "Share", link duration (1, 7 or 30 days), "Create link". Copy it right away: it is shown only once. Anyone with the link watches this session read-only until it expires, without an account. [Settings, Share links](/settings/share) lists the links and revokes them. Deleting the session revokes its links. You can also ask for a password and open the link at the current moment: see the guide "Secure replay sharing".
 
 **Delete**: the "Delete" button removes the session, its replay and its events, permanently. It is reserved for admins and owners.`,
     },

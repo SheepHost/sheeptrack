@@ -47,6 +47,42 @@ async function setup() {
   return { f, page, api, gates, dels, navigate };
 }
 
+type SharePage = { createLink(): Promise<void>; link(): ShareLink | null; protect: { set(v: boolean): void }; sharePassword: { set(v: string): void; (): string };
+  passwordError(): string; shareAt: { set(v: number): void }; startHere: { set(v: boolean): void }; linkUrl(): string };
+
+describe('SessionPlayerPage share options', () => {
+  it('a password shorter than the minimum is refused before any call; a long enough one is sent once and then forgotten', async () => {
+    const { page, api, gates } = await setup();
+    const p = page as unknown as SharePage;
+    p.protect.set(true); p.sharePassword.set('1234567');
+    await p.createLink();
+    expect(api.createShare).not.toHaveBeenCalled();
+    expect(p.passwordError()).not.toBe('');
+    p.sharePassword.set('12345678');
+    expect(p.passwordError()).toBe('');
+    const pending = p.createLink();
+    expect(api.createShare).toHaveBeenCalledWith('p1', 'A', 7, '12345678');
+    gates[0].next({ ...share('pw'), hasPassword: true }); await pending;
+    expect(p.sharePassword()).toBe('');
+  });
+
+  it('without the option no password is sent; the link opens at the chosen second, or at the start when unticked or before 0:01', async () => {
+    const { page, api, gates } = await setup();
+    const p = page as unknown as SharePage;
+    p.shareAt.set(83_456);
+    let pending = p.createLink();
+    expect(api.createShare).toHaveBeenLastCalledWith('p1', 'A', 7, undefined);
+    gates[0].next(share('a')); await pending;
+    expect(p.linkUrl()).toBe('https://x/share/a?at=85000'); // 1:23 shown, plus the 2 s the jump starts early
+    p.startHere.set(false);
+    pending = p.createLink(); gates[1].next(share('b')); await pending;
+    expect(p.linkUrl()).toBe('https://x/share/b');
+    p.startHere.set(true); p.shareAt.set(999);
+    pending = p.createLink(); gates[2].next(share('c')); await pending;
+    expect(p.linkUrl()).toBe('https://x/share/c');
+  });
+});
+
 describe('SessionPlayerPage', () => {
   it('the share link of session A is not shown once the page is on session B', async () => {
     const { f, page, gates } = await setup();

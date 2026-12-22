@@ -66,7 +66,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
     {
       id: 'share',
       title: 'Partager et supprimer',
-      body: `**Partager** : sur la page d'une session, « Partager », durée du lien (1, 7 ou 30 jours), « Créer le lien ». Copiez-le tout de suite : il n'est affiché qu'une fois. Toute personne qui a le lien voit cette session en lecture seule jusqu'à l'expiration, sans compte. [Paramètres, Liens de partage](/settings/share) liste les liens et permet de les révoquer. Supprimer la session révoque ses liens.
+      body: `**Partager** : sur la page d'une session, « Partager », durée du lien (1, 7 ou 30 jours), « Créer le lien ». Copiez-le tout de suite : il n'est affiché qu'une fois. Toute personne qui a le lien voit cette session en lecture seule jusqu'à l'expiration, sans compte. [Paramètres, Liens de partage](/settings/share) liste les liens et permet de les révoquer. Supprimer la session révoque ses liens. Vous pouvez aussi demander un mot de passe et ouvrir le lien au moment en cours : voir le guide « Partage sécurisé de replays ».
 
 **Supprimer** : le bouton « Supprimer » retire la session, son replay et ses événements, définitivement. Il est réservé aux administrateurs et propriétaires.`,
     },

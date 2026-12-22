@@ -21,6 +21,20 @@ Les rôles membre, administrateur et propriétaire peuvent créer un lien. Un le
 Le lien a la forme \`https://votre-instance/share/JETON\`. La personne qui l'ouvre n'a pas besoin de compte : elle voit une page « Lecture seule » avec la mention « Expire le ... ».`,
     },
     {
+      id: 'mot-de-passe',
+      title: 'Mot de passe, moment de départ et texte pour un ticket',
+      body: `Dans la fenêtre **Partager**, avant **Créer le lien** :
+
+- **Commencer à 1:23** (la position actuelle du replay) : activé par défaut quand le replay n'est pas à 0:00. La page partagée s'ouvre à ce moment. Décochez-le pour partir du début.
+- **Demander un mot de passe** : saisissez au moins 8 caractères. La personne qui ouvre le lien ne voit qu'un champ de mot de passe, rien de la session (pas même sa date ni sa page) tant que le mot de passe n'est pas bon. Envoyez le mot de passe autrement que le lien, par exemple par téléphone.
+
+Le mot de passe est enregistré sous forme chiffrée, comme ceux des comptes, et n'est plus jamais affiché. Après 10 essais faux en 15 minutes, le lien refuse tout essai jusqu'à la fin des 15 minutes, même le bon mot de passe. Une fois saisi, le mot de passe ouvre le lien pendant 12 heures dans cet onglet du navigateur.
+
+Une fois le lien créé, **Copier un texte pour un ticket** copie quelques lignes à coller dans un ticket de support : la page, la date, le premier problème trouvé et le lien. Le mot de passe n'y figure jamais ; si le lien en a un, le texte précise qu'il est envoyé à part.
+
+La liste de [Paramètres, Liens de partage](/settings/share) indique quels liens demandent un mot de passe. Les liens créés avant cette option continuent de fonctionner sans.`,
+    },
+    {
       id: 'portee',
       title: 'Ce que le lien donne accès à',
       body: `- Un lien créé depuis une session ouvre **cette session uniquement** : métadonnées, chronologie des événements (clics, erreurs, requêtes réseau, console, événements personnalisés) et replay.

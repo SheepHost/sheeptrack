@@ -21,6 +21,20 @@ The member, admin and owner roles can create a link. A viewer can see the list o
 The link looks like \`https://your-instance/share/TOKEN\`. Whoever opens it needs no account: they see a "Read-only" page with "Expires ...".`,
     },
     {
+      id: 'mot-de-passe',
+      title: 'Password, start time and ticket text',
+      body: `In the **Share** window, before **Create link**:
+
+- **Start at 1:23** (the current position of the replay): on by default when the replay is past 0:00. The shared page opens at that moment. Untick it to start from the beginning.
+- **Ask for a password**: type at least 8 characters. Whoever opens the link sees only a password form, nothing of the session (not even its date or page) until the password is right. Send the password another way than the link, for example by phone.
+
+The password is stored hashed, like account passwords, and is never shown again. After 10 wrong tries in 15 minutes the link refuses every try for the rest of the 15 minutes, even the right password. Once typed, the password opens the link for 12 hours in that browser tab.
+
+Once the link is created, **Copy text for a ticket** copies a few lines ready to paste in a support ticket: the page, the date, the first problem found and the link. The password is never in it; when the link has one, the text says it is sent separately.
+
+The list in [Settings, Share links](/settings/share) shows which links ask for a password. Links created before this option keep working without one.`,
+    },
+    {
       id: 'portee',
       title: 'What the link gives access to',
       body: `- A link created from a session opens **that session only**: metadata, the event timeline (clicks, errors, network requests, console, custom events) and the replay.

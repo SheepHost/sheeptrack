@@ -59,7 +59,8 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
     catchError((e: HttpErrorResponse) => {
       net.offline.set(e.status === 0); // any answer, even an error, means the connection is back
       // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
-      if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
+      // Same for a share link that asks for its password (/share/): the person may be signed in to their own account meanwhile.
+      if (e.status === 401 && !req.url.includes('/auth/') && !req.url.includes('/api/v1/share/')) net.unauthorized.update((n) => n + 1);
       if (e.status === 402 && e.error?.error === 'module_required' && typeof e.error.module === 'string') net.moduleRequired.update((p) => ({ module: e.error.module, n: (p?.n ?? 0) + 1 }));
       if (e.status === 403 && e.error?.error === 'capability_required' && typeof e.error.capability === 'string') net.capabilityDenied.update((p) => ({ capability: e.error.capability, n: (p?.n ?? 0) + 1 }));
       return throwError(() => e);

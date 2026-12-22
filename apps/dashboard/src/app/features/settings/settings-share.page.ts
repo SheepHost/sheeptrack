@@ -34,6 +34,7 @@ export const canRevokeLink = (l: ShareLink, admin: boolean): boolean => l.status
                   @if (row.targetKind === 'project') { <st-badge tone="primary">{{ t('share.project') }}</st-badge> }
                   @else { <a [routerLink]="['/sessions', row.targetId]" [queryParams]="filters.params()"><code>{{ row.targetId }}</code></a> }
                 }
+                @case ('password') { @if (row.hasPassword) { <st-badge tone="primary">{{ t('share.withPassword') }}</st-badge> } @else { <span class="muted">{{ t('share.noPassword') }}</span> } }
                 @case ('status') { <st-badge [tone]="row.status === 'active' ? 'success' : row.status === 'revoked' ? 'danger' : 'neutral'">{{ t('share.status.' + row.status) }}</st-badge> }
                 @case ('actions') { @if (canRevoke(row)) { <button st-button size="sm" variant="danger" type="button" [attr.aria-label]="t('share.revoke') + ' ' + (row.targetId ?? t('share.project'))" (click)="revoking.set(row)">{{ t('share.revoke') }}</button> } }
                 @default { {{ cellText(row, col.key) }} }
@@ -61,7 +62,7 @@ export class SettingsSharePage {
   protected readonly revoking = signal<ShareLink | null>(null);
   protected readonly columns = computed<Column<ShareLink>[]>(() => [
     { key: 'target', label: this.t('share.target') }, { key: 'createdAt', label: this.t('projects.created') }, { key: 'expiresAt', label: this.t('share.expires') },
-    { key: 'status', label: this.t('keys.status') }, { key: 'actions', label: '' },
+    { key: 'password', label: this.t('share.password') }, { key: 'status', label: this.t('keys.status') }, { key: 'actions', label: '' },
   ]);
 
   /** Share links are replays: a custom role without view_replays cannot list them (the server refuses with 403 capability_required). */

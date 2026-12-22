@@ -6,7 +6,7 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { SessionsQuery } from '../replay/dto.js';
 import { sendChunk } from '../replay/replay.controller.js';
 import { ReplayService } from '../replay/replay.service.js';
-import { CreateShareLinkDto } from './dto.js';
+import { CreateShareLinkDto, UnlockShareLinkDto } from './dto.js';
 import { ShareLinksService } from './share-links.service.js';
 
 /** Link management (FR-PRJ-10, UC7). */
@@ -53,15 +53,26 @@ export class PublicShareController {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Referrer-Policy', 'no-referrer');
     const link = await this.links.resolve(req, token);
+    this.links.assertUnlocked(req, link); // before anything of the link, even its kind, leaves
     if (sessionId !== undefined && !ShareLinksService.allows(link, sessionId)) throw new NotFoundException();
     return link;
   }
 
-  @ApiOperation({ summary: 'Link info; for a replay link also the session: { kind, projectId, expiresAt, session?, events? }' })
+  @ApiOperation({ summary: 'Checks the password of a protected link. Returns a grant to send in the X-Share-Unlock header of the other routes (401 wrong_password, 429 after too many tries).' })
+  @Post('unlock')
+  @HttpCode(200)
+  async unlock(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string, @Body() dto: UnlockShareLinkDto) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    return this.links.unlock(req, token, dto.password);
+  }
+
+  @ApiOperation({ summary: 'Link info; for a replay link also the session: { kind, projectId, expiresAt, hasPassword, session?, events? }. 401 password_required until unlocked.' })
   @Get()
   async info(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('token') token: string) {
     const l = await this.open(req, res, token);
-    const base = { kind: l.targetKind, projectId: l.projectId, expiresAt: l.expiresAt };
+    const base = { kind: l.targetKind, projectId: l.projectId, expiresAt: l.expiresAt, hasPassword: l.passwordHash !== null };
     return l.targetKind === 'replay' ? { ...base, ...(await this.replay.detail(l.organizationId, l.projectId, l.targetId!, { share: true })) } : base;
   }
 
