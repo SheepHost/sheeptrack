@@ -791,6 +791,8 @@ model ReportSchedule {
   creator        User?    @relation(fields: [createdBy], references: [id], onDelete: SetNull)
   recipients     ReportRecipient[]
   deliveries     ReportDelivery[]
+  externalRecipients ReportExternalRecipient[]
+  externalDeliveries ReportExternalDelivery[]
 
   @@index([dashboardId])
   @@index([organizationId])
@@ -1434,4 +1436,60 @@ model AlertRule {
   @@index([projectId, createdAt])
   @@index([organizationId, enabled])
   @@map("alert_rules")
+}
+
+/// Someone outside the organization who gets a schedule's report once they confirmed their address (#198). No account, no role:
+/// their report leaves out every widget that shows personal data. The foreign keys (organization, inviting user) are in the SQL.
+model ReportExternalRecipient {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scheduleId     String    @map("schedule_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  email          String
+  language       String    @default("en")
+  /// pending | confirmed | unsubscribed
+  state          String    @default("pending")
+  tokenHash      String?   @unique @map("token_hash")
+  tokenExpiresAt DateTime? @map("token_expires_at") @db.Timestamptz
+  invitedAt      DateTime  @default(now()) @map("invited_at") @db.Timestamptz
+  invitedBy      String?   @map("invited_by") @db.Uuid
+  confirmedAt    DateTime? @map("confirmed_at") @db.Timestamptz
+  unsubscribedAt DateTime? @map("unsubscribed_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  schedule       ReportSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  deliveries     ReportExternalDelivery[]
+
+  @@unique([scheduleId, email], map: "report_external_recipients_schedule_email_key")
+  @@index([organizationId])
+  @@map("report_external_recipients")
+}
+
+/// Confirmation mails sent to outside addresses, kept 30 days: the caps count them, so removing and adding an address again changes nothing.
+model ReportExternalInvite {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  email          String
+  sentAt         DateTime @default(now()) @map("sent_at") @db.Timestamptz
+
+  @@index([organizationId, sentAt], map: "report_external_invites_org_sent_idx")
+  @@map("report_external_invites")
+}
+
+/// Same as ReportDelivery, for an external recipient.
+model ReportExternalDelivery {
+  scheduleId     String   @map("schedule_id") @db.Uuid
+  slot           DateTime @db.Timestamptz
+  recipientId    String   @map("recipient_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// pending | sent | failed
+  state          String   @default("pending")
+  attempts       Int      @default(0)
+  error          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  schedule       ReportSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  recipient      ReportExternalRecipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@id([scheduleId, slot, recipientId])
+  @@index([slot])
+  @@map("report_external_deliveries")
 }

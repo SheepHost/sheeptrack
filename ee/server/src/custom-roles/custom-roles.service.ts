@@ -202,10 +202,10 @@ export class CustomRolesService {
 
   /** What the members' new access no longer lets them create goes (see revokeAboveRole in the core). */
   private async revokeFor(tx: Tx, orgId: string, users: string[]) {
-    const total = { apiKeys: 0, shareLinks: 0, invitations: 0 };
+    const total = { apiKeys: 0, shareLinks: 0, invitations: 0, reportRecipients: 0 };
     for (const u of users) {
       const r = await revokeAboveRole(tx, orgId, u);
-      total.apiKeys += r.apiKeys; total.shareLinks += r.shareLinks; total.invitations += r.invitations;
+      total.apiKeys += r.apiKeys; total.shareLinks += r.shareLinks; total.invitations += r.invitations; total.reportRecipients += r.reportRecipients;
     }
     return total;
   }

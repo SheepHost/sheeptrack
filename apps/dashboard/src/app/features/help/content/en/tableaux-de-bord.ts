@@ -52,6 +52,26 @@ The "Open →" link reopens the analysis in its own screen with its settings, so
 Annotations belong to the project, not to a dashboard. They are dated to the day (midnight in the project's time zone) and can be deleted with ×.`,
     },
     {
+      id: 'reports',
+      title: 'Sending by e-mail',
+      body: `A dashboard can be e-mailed every week or every month (E-mail reports module).
+
+1. On a dashboard, click "Schedule by e-mail".
+2. Pick the frequency, the day, the hour and the time zone.
+3. Tick the members who get it. Each one reads it in their own language, with the rights of their role.
+4. Save. "Send me a test now" sends it now, to you only.
+
+**People outside the organization** (administrators only): type an address and click "Add", 10 addresses at most per schedule and 50 per organization.
+
+- The person first gets an e-mail that says who invites them and for which dashboard, with no data. They get the report only after clicking "Yes, send me this report". The link is valid for 7 days.
+- Their report keeps only trends, funnels, retention, lifecycle, stickiness and the web traffic figures, with no breakdown, property filter or cohort. Paths, correlations, attribution and lists of pages or sources are left out: a page address or a value can hold an id or an e-mail. The report holds no link to SheepTrack.
+- The list of schedules shows the state of each address: waiting, link expired, confirmed, unsubscribed. "Send the e-mail again" works once an hour, and 3 times a week at most for the same address.
+- Someone who unsubscribed gets nothing more. To come back, they must be invited again and confirm.
+- Deleting the schedule, the dashboard or the organization erases these addresses. An administrator who becomes a member or leaves the organization takes the addresses they added with them.
+
+A dashboard with no widget sends nothing: the form and the list say so.`,
+    },
+    {
       id: 'limits',
       title: 'Pitfalls and limits',
       body: `- A dashboard holds at most 50 widgets.

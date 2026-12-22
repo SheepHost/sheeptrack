@@ -15,6 +15,9 @@ import type { Role } from '../generated/prisma/enums.js';
  *   admin, or when it is below owner for an invitation to the owner role. Invitations are organization-wide, so project
  *   overrides do not count. Accepted invitations are left alone: the new member already exists.
  *
+ * - Outside recipients of scheduled reports (admin and edit_dashboards to add, in the schedule's project): deleted where the
+ *   effective role is below admin or lacks edit_dashboards, so a former administrator's invitations stop with their rights. Their deliveries go with them. Other recipients stay.
+ *
  * - Custom roles (module custom_roles) count the same way: a key needs manage_project, a share link view_replays and
  *   view_personal_data (it shows the sessions with their users and raw events), and an invitation manage_members, which no
  *   custom role keeps.
@@ -50,12 +53,19 @@ export async function revokeAboveRole(tx: Tx, orgId: string, userId: string) {
     .filter((l) => { const a = accessIn(l.projectId); return a.rank < (l.targetKind === 'project' ? ROLE_RANK.admin : ROLE_RANK.member) || a.removed.includes('view_replays') || a.removed.includes('view_personal_data'); }).map((l) => l.id);
   const shareLinks = links.length ? (await tx.shareLink.updateMany({ where: { id: { in: links }, revokedAt: null }, data: { revokedAt: now } })).count : 0;
 
+  // Outside recipients of scheduled reports: adding one needs admin and edit_dashboards in the schedule's project (the table is tenant-isolated).
+  const reportRecipients = await asOrg(tx, orgId, async () => {
+    const rows = (await tx.reportExternalRecipient.findMany({ where: { organizationId: orgId, invitedBy: userId }, select: { id: true, schedule: { select: { projectId: true } } } }))
+      .filter((r) => { const a = accessIn(r.schedule.projectId); return a.rank < ROLE_RANK.admin || a.removed.includes('edit_dashboards'); }).map((r) => r.id);
+    return rows.length ? (await tx.reportExternalRecipient.deleteMany({ where: { id: { in: rows } } })).count : 0;
+  });
+
   // Invitations need manage_members, which no custom role keeps: a restricted inviter loses every pending invitation.
   const invitations = (await tx.invitation.deleteMany({
     where: { organizationId: orgId, invitedBy: userId, acceptedAt: null, ...invitationsToRevoke(accessIn()) },
   })).count;
 
-  return { apiKeys, shareLinks, invitations };
+  return { apiKeys, shareLinks, invitations, reportRecipients };
 }
 
 /**
@@ -68,16 +78,23 @@ function invitationsToRevoke(org: { rank: number; removed: readonly Capability[]
   return { id: { in: [] as string[] } };
 }
 
-/** Custom roles by id. The table is tenant-isolated: the transaction reads it as `orgId`, then gets its previous context back. */
-async function customRolesOf(tx: Tx, orgId: string, ids: (string | null | undefined)[]) {
-  const wanted = [...new Set(ids.filter((id): id is string => !!id))];
-  if (!wanted.length) return new Map<string, { baseRole: Role; removed: string[] }>();
+/** Runs `fn` with the transaction reading tenant-isolated tables as `orgId`, then gives it its previous context back. */
+async function asOrg<T>(tx: Tx, orgId: string, fn: () => Promise<T>): Promise<T> {
   const [{ before }] = await tx.$queryRaw<{ before: string | null }[]>`SELECT current_setting('app.org_id', true) AS before`;
   await tx.$executeRaw`SELECT set_config('app.org_id', ${orgId}, true)`;
   try {
-    const rows = await tx.customRole.findMany({ where: { id: { in: wanted }, organizationId: orgId }, select: { id: true, baseRole: true, removed: true } });
-    return new Map(rows.map((r) => [r.id, r]));
+    return await fn();
   } finally {
     await tx.$executeRaw`SELECT set_config('app.org_id', ${before ?? ''}, true)`;
   }
+}
+
+/** Custom roles by id (a tenant-isolated table). */
+async function customRolesOf(tx: Tx, orgId: string, ids: (string | null | undefined)[]) {
+  const wanted = [...new Set(ids.filter((id): id is string => !!id))];
+  if (!wanted.length) return new Map<string, { baseRole: Role; removed: string[] }>();
+  return asOrg(tx, orgId, async () => {
+    const rows = await tx.customRole.findMany({ where: { id: { in: wanted }, organizationId: orgId }, select: { id: true, baseRole: true, removed: true } });
+    return new Map(rows.map((r) => [r.id, r]));
+  });
 }

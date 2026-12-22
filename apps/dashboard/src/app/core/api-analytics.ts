@@ -57,12 +57,17 @@ export interface WidgetResult { id: string; type: WidgetType; result?: unknown; 
 /** A dashboard sent by e-mail (`scheduled_reports` module). Weekday 1 = Monday ... 7 = Sunday; monthly reports go out on the 1st. */
 export type ReportFrequency = 'weekly' | 'monthly';
 export interface ReportRecipient { userId: string; email: string; name: string | null; unsubscribed: boolean }
+/** Someone outside the organization (administrators only): masked address for everyone else. `resendAt`: when the confirmation e-mail can go again. */
+export type ExternalRecipientState = 'pending' | 'expired' | 'confirmed' | 'unsubscribed';
+export interface ExternalRecipient { id: string; email: string; state: ExternalRecipientState; invitedAt: string; confirmedAt: string | null; resendAt: string | null }
 export interface ReportSchedule {
   id: string; dashboardId: string; frequency: ReportFrequency; weekday: number | null; hour: number; timeZone: string; enabled: boolean;
   nextRunAt: string; lastAttemptAt: string | null; lastSentAt: string | null; lastError: string | null; createdAt: string; recipients: ReportRecipient[];
+  /** Absent from older servers. */
+  externalRecipients?: ExternalRecipient[];
 }
 export interface ReportCandidate { userId: string; email: string; name: string | null }
-export interface ReportScheduleInput { frequency: ReportFrequency; weekday?: number; hour: number; timeZone: string; recipients: string[] }
+export interface ReportScheduleInput { frequency: ReportFrequency; weekday?: number; hour: number; timeZone: string; recipients: string[]; externalRecipients?: string[] }
 export interface Annotation { id: string; ts: string; text: string }
 export interface HeatmapPage { urlPattern: string; clicks: number; pageViewsWithScroll: number }
 /** Layout a heatmap is drawn for: mobile = viewport under 768 px or a native app. */
@@ -132,6 +137,9 @@ export class AnalyticsApi {
   createReportSchedule(p: string, id: string, b: ReportScheduleInput) { return this.http.post<ReportSchedule>(this.reports(p, id), b); }
   updateReportSchedule(p: string, id: string, sid: string, b: Partial<ReportScheduleInput> & { enabled?: boolean }) { return this.http.patch<ReportSchedule>(this.reports(p, id, `/${seg(sid)}`), b); }
   deleteReportSchedule(p: string, id: string, sid: string) { return this.http.delete<void>(this.reports(p, id, `/${seg(sid)}`)); }
+  /** Sends the confirmation e-mail of an outside address again (administrators, once an hour at most). */
+  resendReportInvite(p: string, id: string, sid: string, rid: string) { return this.http.post<ReportSchedule>(this.reports(p, id, `/${seg(sid)}/external-recipients/${seg(rid)}/resend`), {}); }
+  removeReportExternal(p: string, id: string, sid: string, rid: string) { return this.http.delete<void>(this.reports(p, id, `/${seg(sid)}/external-recipients/${seg(rid)}`)); }
   /** Sends the report to the signed-in person only, marked as a test. */
   testReport(p: string, id: string, b: { frequency?: ReportFrequency; timeZone?: string }) { return this.http.post<{ sent: boolean }>(this.reports(p, id, '/test'), b); }
   annotations(p: string, dateFrom?: string, dateTo?: string) { return this.http.get<Annotation[]>(this.p(p, '/annotations'), { params: { ...(dateFrom ? { dateFrom } : {}), ...(dateTo ? { dateTo } : {}) } }); }

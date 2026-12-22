@@ -52,6 +52,26 @@ Le lien « Ouvrir → » rouvre l'analyse dans son écran avec ses réglages, po
 Les annotations appartiennent au projet, pas à un tableau de bord. Elles sont datées au jour près (minuit dans le fuseau du projet) et supprimables avec ×.`,
     },
     {
+      id: 'reports',
+      title: 'Envoi par e-mail',
+      body: `Un tableau de bord peut partir par e-mail chaque semaine ou chaque mois (module Rapports par e-mail).
+
+1. Sur un tableau de bord, cliquez sur « Planifier par e-mail ».
+2. Choisissez le rythme, le jour, l'heure et le fuseau.
+3. Cochez les membres qui le reçoivent. Chacun le lit dans sa langue, avec les droits de son rôle.
+4. Enregistrez. « M'envoyer un test maintenant » l'envoie tout de suite, à vous seul.
+
+**Personnes extérieures à l'organisation** (administrateurs seulement) : saisissez une adresse et cliquez sur « Ajouter », 10 adresses au plus par envoi et 50 par organisation.
+
+- La personne reçoit d'abord un e-mail qui dit qui l'invite et pour quel tableau de bord, sans aucune donnée. Elle ne reçoit le rapport qu'après avoir cliqué sur « Oui, envoyez-moi ce rapport ». Le lien vaut 7 jours.
+- Son rapport ne garde que les tendances, entonnoirs, rétentions, cycles de vie, stickiness et chiffres du trafic web, sans répartition, filtre sur les propriétés ni cohorte. Les parcours, corrélations, attributions et listes de pages ou de sources sont retirés : une adresse de page ou une valeur peut contenir un identifiant ou un e-mail. Le rapport ne contient pas de lien vers SheepTrack.
+- La liste des envois montre l'état de chaque adresse : en attente, lien expiré, confirmée, désabonnée. « Renvoyer l'e-mail » est possible une fois par heure, et 3 fois par semaine au plus pour une même adresse.
+- Une personne désabonnée ne reçoit plus rien. Pour revenir, il faut l'inviter de nouveau et qu'elle confirme.
+- Supprimer l'envoi, le tableau de bord ou l'organisation efface ces adresses. Un administrateur qui devient membre ou quitte l'organisation emporte les adresses qu'il a ajoutées.
+
+Un tableau de bord sans widget n'envoie rien : le formulaire et la liste le signalent.`,
+    },
+    {
       id: 'limits',
       title: 'Pièges et limites',
       body: `- Un tableau de bord contient 50 widgets au plus.
