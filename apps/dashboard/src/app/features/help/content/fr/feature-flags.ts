@@ -109,7 +109,9 @@ Les créations, modifications, bascules, retours arrière et suppressions appara
 
 Votre propre serveur peut aussi appeler \`POST /i/v1/flags\` avec la clé publique du projet, un \`distinct_id\`, un \`environment\` et des \`properties\`. Il reçoit le résultat de tous les flags actifs du projet. Ces appels comptent dans « Évaluations de flags » de l'usage de l'organisation.
 
-À la première évaluation d'un flag, le SDK envoie l'événement \`$feature_flag_called\`. Les expériences s'appuient sur lui.`,
+À la première évaluation d'un flag, le SDK envoie l'événement \`$feature_flag_called\`. Les expériences s'appuient sur lui.
+
+**Avec la mesure exemptée**, tant que le visiteur n'a pas accepté la mesure d'audience, le SDK ne télécharge pas les flags : chaque flag renvoie sa valeur par défaut et aucune exposition n'est comptée. Ils sont évalués dès que le visiteur accepte.`,
     },
   ],
   related: ['experiences', 'cohortes', 'equipe-et-roles', 'consentement'],

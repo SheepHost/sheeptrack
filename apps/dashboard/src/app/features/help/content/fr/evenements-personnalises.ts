@@ -32,7 +32,7 @@ ${fence}html
 <button data-pt-event="cta_click">Essayer</button>
 ${fence}
 
-Sur le web, un \`track\` appelé avant \`init\` est ignoré. Les événements sont envoyés par lots, puis visibles dans [Événements en direct](/events/live).`,
+Sur le web, un \`track\` appelé avant \`init\` est ignoré. Avec la mesure exemptée, un \`track\` (ou un \`data-pt-event\`) d'un visiteur qui n'a pas encore accepté la mesure d'audience n'est pas envoyé, ni maintenant ni plus tard ; l'option \`debug\` l'indique une fois dans la console. Les événements sont envoyés par lots, puis visibles dans [Événements en direct](/events/live).`,
     },
     {
       id: 'proprietes',

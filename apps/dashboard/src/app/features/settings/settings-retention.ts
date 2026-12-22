@@ -57,6 +57,7 @@ const EXEMPT_MAX = 760;
     :host { display: block; }
     .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .bar { justify-content: flex-end; }
+    .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .warn { color: var(--warning-text); }
   `,
 })
 export class SettingsRetention {
