@@ -1,10 +1,10 @@
-import { Bounds, Issue, IssueStatus } from '../../core/api-observe';
+import { Bounds, Issue, IssueSeen, IssueStatus } from '../../core/api-observe';
 import { Filters } from '../../core/filters';
 
 /** Status filter of the list: the default view hides what is done with. */
 export const STATUS_FILTERS = { active: 'open,regressed', resolved: 'resolved', ignored: 'ignored', all: 'open,regressed,resolved,ignored' } as const;
 export type StatusFilter = keyof typeof STATUS_FILTERS;
-export const ISSUE_SORTS = ['lastSeen', 'firstSeen', 'count'] as const;
+export const ISSUE_SORTS = ['lastSeen', 'people', 'firstSeen', 'count'] as const;
 
 export const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === 'string' && Object.hasOwn(STATUS_FILTERS, v); // not `in`: `?status=constructor` walks the prototype
 export const isIssueSort = (v: unknown): v is (typeof ISSUE_SORTS)[number] => ISSUE_SORTS.includes(v as never);
@@ -92,3 +92,9 @@ export function githubFrameLinks(rawStack: unknown, release: unknown, gh: Github
 /** Status after an action, applied optimistically before the server answers. */
 export const withStatus = (i: Issue, status: 'open' | 'resolved' | 'ignored'): Issue => ({ ...i, status, resolvedVersion: status === 'resolved' ? i.lastVersion : null });
 export const canTransition = (from: IssueStatus, to: 'open' | 'resolved' | 'ignored') => (to === 'open' ? from !== 'open' && from !== 'regressed' : from !== to);
+
+/** The sentence that says what the visitor saw: a translation key and its values. */
+export function seenSentence(s: IssueSeen): { key: string; params?: Record<string, string | number> } {
+  if (s.kind === 'request') return { key: s.afterClick ? 'errors.seen.requestAfterClick' : 'errors.seen.request', params: { status: s.status, path: s.path } };
+  return { key: `errors.seen.${s.kind}${s.button ? 'Button' : ''}` };
+}

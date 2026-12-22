@@ -146,7 +146,12 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   }, ['flagKey', 'from', 'to', 'computedAt', 'analysis', 'note', 'winner', 'shipped']),
 
   Issue: obj(issueProps),
-  IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })) }),
+  IssuePlace: obj({ path: { ...str, description: 'Path of the page (no query string) or name of the app screen' }, people: int, occurrences: int }),
+  IssueSeen: obj({
+    kind: { ...str, enum: ['blocked', 'request', 'repeated', 'click'] }, button: { ...bool, description: 'The element clicked is a button' },
+    status: { ...int, description: 'kind=request: HTTP status of the failed request' }, path: str, afterClick: bool,
+  }, ['button', 'status', 'path', 'afterClick']),
+  IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })), people: { ...int, description: 'People affected over the period' }, pages: arr(ref('IssuePlace')), pageCount: int, seen: nref('IssueSeen') }),
   IssuePage: page('IssueListItem'),
   IssueOccurrence: obj({ id: str, ts: dt, distinctId: nul(str), sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
   IssueSession: obj({
@@ -159,7 +164,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     reason: nul(en('not_linked', 'no_release', 'no_frame', 'not_found', 'paused', 'unavailable')),
     frame: nul(obj({ path: str, line: int, ref: str })),
   }),
-  IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')) }),
+  IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')), impact: obj({ people: int, occurrences: int, pages: arr(ref('IssuePlace')), pageCount: int }), seen: nref('IssueSeen') }),
 
   Session: obj(sessionProps, ['viewed']),
   SessionPage: page('Session'),
