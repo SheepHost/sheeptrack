@@ -60,12 +60,16 @@ The IP address is never stored: only the country is derived from it.`,
       title: 'Delete a project or an organization, and backups',
       body: `**Project.** [Settings, Project](/settings/project), danger zone: "Delete project". The project's events, related rows and replay files are deleted, irreversibly. If the object storage cleanup fails, the 03:00 reconciliation finishes it.
 
-**Organization.** There is no screen for this yet. Ask the operator of the instance for the deletion: they schedule it in Administration, Organizations.
+**Organization.** [Organization](/organization?tab=data), **Data** tab (owner): **Delete the organization**, then type its name to confirm.
 
-- A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`), 0 to 90 days in the request.
-- During that period, the operator can cancel the deletion in the same place.
+- A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`). Until it ends, every member sees the deletion date at the top of the Organization page, and an owner can cancel it in the same tab.
+- A subscription that is still active blocks the deletion: cancel it first from the **Plan** tab.
+- The operator of the instance can also schedule or cancel a deletion in Administration, Organizations. On a single-organization instance, the tab does not offer the deletion.
 - After it, the 02:30 task deletes the files, the events and everything else in the organization, export archives included.
-- The API also has routes for the deletion and for a full export (\`/api/v1/organizations/ORG_ID/deletion\` and \`/export\`), but they only accept the session of a signed-in owner. An API key is refused (403).
+
+**Export the whole organization.** In the same tab, **Create an export** prepares a compressed JSON archive: members, projects, sessions, events (1 million at most) and the rest of the data. Replay files are not in it, the archive lists them. A large organization takes several minutes; the archive then appears in the list, ready to download. Do it before deleting the organization. An archive is a copy: erasing a person later does not change it.
+
+The API routes (\`/api/v1/organizations/ORG_ID/deletion\` and \`/export\`) only accept the session of a signed-in owner. An API key is refused (403).
 
 **Backups.** The database is backed up every day at 04:15 into object storage (\`backups/\`) and kept for 14 days. Erased or expired data therefore stays in backups for up to 14 days, and comes back if you restore a backup older than the erasure. Replay files are not in the database backup: they live in object storage. See the guide "Self-hosting".`,
     },

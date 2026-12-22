@@ -60,12 +60,16 @@ L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
       title: 'Supprimer un projet ou une organisation, et les sauvegardes',
       body: `**Projet.** [Paramètres, Projet](/settings/project), zone dangereuse : « Supprimer le projet ». Les événements, les lignes liées et les fichiers de replay du projet sont supprimés, de façon irréversible. Si le nettoyage du stockage objet échoue, la réconciliation de 03:00 le termine.
 
-**Organisation.** Il n'y a pas encore d'écran pour cela. Demandez la suppression à l'opérateur de l'instance : il la programme dans Administration, Organisations.
+**Organisation.** [Organisation](/organization?tab=data), onglet **Données** (propriétaire) : **Supprimer l'organisation**, puis saisissez son nom pour confirmer.
 
-- Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`), de 0 à 90 jours à la demande.
-- Pendant ce délai, l'opérateur peut annuler la suppression au même endroit.
+- Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`). Pendant ce délai, tous les membres voient la date de suppression en haut de la page Organisation, et un propriétaire peut l'annuler dans le même onglet.
+- Un abonnement encore actif bloque la suppression : résiliez-le d'abord depuis l'onglet **Plan**.
+- L'opérateur de l'instance peut aussi programmer ou annuler une suppression dans Administration, Organisations. Sur une instance à organisation unique, l'onglet ne propose pas la suppression.
 - Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation, archives d'export comprises.
-- L'API a aussi des routes de suppression et d'export complet (\`/api/v1/organizations/ORG_ID/deletion\` et \`/export\`), mais elles n'acceptent que la session d'un propriétaire connecté. Une clé d'API est refusée (403).
+
+**Exporter toute l'organisation.** Dans le même onglet, **Créer un export** prépare une archive JSON compressée : membres, projets, sessions, événements (1 million au plus) et le reste des données. Les fichiers de replay n'y sont pas, l'archive en donne la liste. Une grande organisation demande plusieurs minutes ; l'archive apparaît ensuite dans la liste, prête à télécharger. Faites-le avant de supprimer l'organisation. Une archive est une copie : effacer une personne plus tard ne la modifie pas.
+
+Les routes de l'API (\`/api/v1/organizations/ORG_ID/deletion\` et \`/export\`) n'acceptent que la session d'un propriétaire connecté. Une clé d'API est refusée (403).
 
 **Sauvegardes.** Une sauvegarde de la base est faite chaque jour à 04:15 dans le stockage objet (\`backups/\`) et conservée 14 jours. Une donnée effacée ou expirée reste donc dans les sauvegardes jusqu'à 14 jours, et revient si vous restaurez une sauvegarde antérieure à l'effacement. Les fichiers de replay ne sont pas dans la sauvegarde de la base : ils sont dans le stockage objet. Voir le guide « Auto-hébergement ».`,
     },

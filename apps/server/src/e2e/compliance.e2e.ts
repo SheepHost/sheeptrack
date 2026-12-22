@@ -358,6 +358,15 @@ test('organization export, then deletion only after the grace period (rows and b
   assert.equal(archive.projects[0].id, A.project.id);
   assert.ok(!JSON.stringify(archive).includes('key_hash'), 'no secrets in the archive');
 
+  const listed = await A.client.req('GET', `${orgPath}/exports`);
+  assert.deepEqual(listed.json.map((x: { id: string; bytes: number }) => [x.id, x.bytes]), [[exp.json.id, exp.json.bytes]]);
+  assert.ok(Math.abs(Date.now() - Date.parse(listed.json[0].createdAt)) < 300_000);
+  const stranger = await newOrg('orgdel-stranger');
+  assert.deepEqual((await stranger.client.req('GET', `/api/v1/organizations/${stranger.orgId}/exports`)).json, [], 'only its own archives');
+  assert.ok([403, 404].includes((await stranger.client.req('GET', `${orgPath}/exports`)).status));
+  const status = (await A.client.req('GET', `${orgPath}/deletion`)).json;
+  assert.deepEqual([status.pending, typeof status.graceDays], [false, 'number']);
+
   const req = await A.client.req('POST', `${orgPath}/deletion`, { graceDays: 1 });
   assert.equal(req.status, 200, req.text);
   assert.equal((await A.client.req('GET', `${orgPath}/deletion`)).json.pending, true);

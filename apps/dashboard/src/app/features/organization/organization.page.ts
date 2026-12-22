@@ -16,6 +16,7 @@ import { OrganizationRoles } from './organization-roles';
 import { isBuiltIn, roleErrorKey } from './custom-roles.logic';
 import { formatBytes } from '../admin/admin.logic';
 import { deniedText } from '../observe/denied';
+import { OrganizationData } from './organization-data';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
@@ -31,11 +32,11 @@ import { nameProblem } from '../settings/settings.logic';
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage, else members. */
+/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage / data, else members. */
 export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
   if (q.has('billing')) return 'plan';
   const tab = q.get('tab');
-  return tab === 'plan' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
+  return tab === 'plan' || tab === 'data' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
 }
 
 /** Message key of a refused invitation: the reasons the server names, or a generic one. */
@@ -46,7 +47,7 @@ export const inviteErrorKey = (err: unknown): string => {
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, NgTemplateOutlet, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, NgTemplateOutlet, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationData, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -67,6 +68,7 @@ export const inviteErrorKey = (err: unknown): string => {
           </section>
         } @else { <st-empty-state [title]="t('org.none')" [description]="ws.noOrg() ? t('org.none.ask') : ''" /> }
       } @else {
+        @if (detail()?.deletionScheduledAt; as at) { <p class="card" role="status" data-test="deletion-notice">{{ t('org.data.deletePending', { date: i18n.date(at) }) }}</p> }
         <div class="scroll"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
 
         @switch (tab()) {
@@ -172,6 +174,10 @@ export const inviteErrorKey = (err: unknown): string => {
             }
             <st-organization-billing [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
           }
+          @case ('data') {
+            @if (myRole() === 'owner') { <st-organization-data [orgId]="ws.org()!.id" [orgName]="ws.org()!.name" (changed)="load()" /> }
+            @else { <st-empty-state [title]="t('org.data.ownerOnly')" /> }
+          }
         }
       }
     </div>
@@ -228,7 +234,7 @@ export class OrganizationPage {
   private readonly authApi = inject(AuthApi);
   private readonly settingsApi = inject(SettingsApi);
   protected readonly toasts = inject(Toasts);
-  private readonly i18n = inject(I18n);
+  protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly roles = ROLES;
   protected readonly projectRoles: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
@@ -289,7 +295,7 @@ export class OrganizationPage {
   protected customOverride(m: Member): boolean { const v = this.overrides()[m.userId]; return !!v && !isBuiltIn(v); }
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
-  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan', 'data'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
     ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },

@@ -19,6 +19,7 @@ import { GrantSupportDto, RequestDeletionDto } from './lifecycle.dto.js';
 
 type ExportResult = { id: string; bytes: number; blobs: number; eventsTruncated: boolean; tables: ExportStats['tables'] };
 const EXPORT_ID_RE = /^[A-Za-z0-9_-]{8,60}$/;
+const EXPORT_LIST_MAX = 50;
 
 /** FR-ORG-12 (export, deletion with grace period) and FR-ORG-13 (support access grants). Owner only; refused in a support session. */
 @ApiTags('organizations')
@@ -82,6 +83,20 @@ export class OrgLifecycleController {
     return { id, bytes, blobs: stats.blobs, eventsTruncated: stats.eventsTruncated, tables: stats.tables };
   }
 
+  /** Archives already made, newest first (an export that is still being written is not there yet). */
+  @MinRole('owner')
+  @Capability('export_data')
+  @Get('exports')
+  async listExports(@Tenant() t: TenantStore, @Param('orgId') orgId: string) {
+    this.owner(t);
+    const prefix = exportKey(orgId), out: Array<{ id: string; bytes: number; createdAt: Date }> = [];
+    for await (const o of this.s3.list(prefix)) {
+      const id = o.key.slice(prefix.length).replace(/\.json\.gz$/, '');
+      if (EXPORT_ID_RE.test(id)) out.push({ id, bytes: o.size, createdAt: o.lastModified });
+    }
+    return out.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, EXPORT_LIST_MAX);
+  }
+
   @MinRole('owner')
   @Capability('export_data')
   @Get('exports/:exportId')
@@ -102,7 +117,7 @@ export class OrgLifecycleController {
   @Get('deletion')
   async deletionStatus(@Param('orgId') orgId: string) {
     const o = await this.prisma.organization.findUniqueOrThrow({ where: { id: orgId }, select: { deletionRequestedAt: true, deletionScheduledAt: true } });
-    return { pending: !!o.deletionScheduledAt, requestedAt: o.deletionRequestedAt, scheduledAt: o.deletionScheduledAt };
+    return { pending: !!o.deletionScheduledAt, requestedAt: o.deletionRequestedAt, scheduledAt: o.deletionScheduledAt, graceDays: config.orgDeletionGraceDays };
   }
 
   /** Data, blobs and keys are removed by the daily retention task once the grace period is over; until then it can be cancelled. */
