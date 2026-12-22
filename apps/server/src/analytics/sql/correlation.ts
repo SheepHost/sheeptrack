@@ -1,4 +1,4 @@
-import { FROM_EVENTS, UID, num, raw, sql, whereSql, type Run, type Scope } from './common.js';
+import { FROM_EVENTS, UID, avoidNestedLoops, num, raw, sql, whereSql, type Run, type Scope } from './common.js';
 import { DEFAULT_WINDOW_S, checkSteps, funnelOutcomeCtes, type FunnelSpec } from './funnel.js';
 
 export interface CorrelationSpec extends Omit<FunnelSpec, 'breakdown' | 'compare' | 'order'> {
@@ -45,6 +45,7 @@ export async function correlation(run: Run, s: Scope, q: CorrelationSpec): Promi
   const limit = Math.min(q.limit ?? 30, 200);
   // Counted, filtered (minUsers) and ranked by |ln odds ratio| in SQL: a property-rich funnel has far more (key, value) pairs than it returns.
   const z = sql`(CASE WHEN sw = 0 OR swo = 0 OR fw = 0 OR fwo = 0 THEN 0.5 ELSE 0 END)`;
+  await avoidNestedLoops(run);
   const rows = await run<{ su: number; fu: number; kind: 'property' | 'event' | null; k: string; v: string | null; sw: number; fw: number }>(sql`
     WITH ${ctes},
     pop AS (SELECT s1.uid, s1.t1, s1.fp, (sl.uid IS NOT NULL) AS ok FROM s1 LEFT JOIN ${raw(`s${last}`)} sl ON sl.uid = s1.uid),

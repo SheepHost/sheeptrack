@@ -20,6 +20,8 @@ import { parseMarkdown } from './markdown';
     pre { margin: 0; padding: var(--sp-3) var(--sp-4); padding-right: 5.5rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-control);
       overflow-x: auto; white-space: pre; line-height: 1.5; }
     button { position: absolute; top: var(--sp-2); right: var(--sp-2); min-height: 28px; }
+    /* phones: a touch-size button is taller than a line of code and would hide the end of it, so it goes under the block */
+    @media (max-width: 560px) { :host { display: grid; gap: var(--sp-1); } pre { padding-right: var(--sp-4); } button { position: static; justify-self: end; } }
   `,
 })
 export class CodeBlock {

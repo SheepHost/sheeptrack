@@ -1,5 +1,6 @@
 // Pure helpers behind the flag editor: rules <-> form, validation, reach preview, history diff.
 import type { Role } from '../../core/models';
+import { parseDecimal } from '../../core/forms';
 import type { FlagRow, FlagSnapshot, FlagVariant, FlagWrite, RuleCondition, RuleGroup } from '../../core/api-product';
 
 /** Operators of packages/protocol/src/flags.ts. */
@@ -15,7 +16,7 @@ export interface GroupForm { conditions: CondForm[]; rollout: string; variant: s
 export interface PayloadForm { key: string; json: string }
 export interface FlagForm {
   key: string; environment: 'prod' | 'dev'; name: string; description: string; active: boolean; rollout: number;
-  groups: GroupForm[]; variants: { key: string; weight: number }[]; payloads: PayloadForm[];
+  groups: GroupForm[]; /** Weights as typed. */ variants: { key: string; weight: string }[]; payloads: PayloadForm[];
   scheduleOn: string; scheduleOff: string; dependsOn: string;
 }
 /** Field errors keyed by path: `key`, `rollout`, `variants`, `groups.0.rollout`, `groups.0.conditions.1`, `payloads.2`, `scheduleOn`... */
@@ -65,7 +66,7 @@ export function rowToForm(r: FlagRow | FlagSnapshot & { key?: string; environmen
       conditions: g.conditions.map((c) => ({ property: c.property, operator: c.operator, value: valueText(c) })),
       rollout: g.rollout_percent === undefined ? '' : String(g.rollout_percent), variant: g.variant ?? '',
     })),
-    variants: (r.variants ?? []).map((v) => ({ ...v })),
+    variants: (r.variants ?? []).map((v) => ({ ...v, weight: String(v.weight) })),
     payloads: Object.entries(r.payloads ?? {}).map(([key, v]) => ({ key, json: JSON.stringify(v, null, 2) })),
     scheduleOn: toLocalInput(r.scheduleOn), scheduleOff: toLocalInput(r.scheduleOff), dependsOn: r.dependsOn ?? '',
   };
@@ -85,7 +86,7 @@ export function formToWrite(f: FlagForm): { write: FlagWrite; errors: FormErrors
       out.conditions.push({ property: c.property.trim(), operator: c.operator, ...(p.value !== undefined ? { value: p.value } : {}) });
     });
     if (g.rollout.trim() !== '') {
-      const n = Number(g.rollout);
+      const n = parseDecimal(g.rollout);
       if (!(n >= 0 && n <= 100)) errors[`groups.${gi}.rollout`] = 'range';
       else out.rollout_percent = n;
     }
@@ -93,7 +94,7 @@ export function formToWrite(f: FlagForm): { write: FlagWrite; errors: FormErrors
     return out;
   });
 
-  const variants: FlagVariant[] | null = f.variants.length ? f.variants.map((v) => ({ key: v.key.trim(), weight: Number(v.weight) })) : null;
+  const variants: FlagVariant[] | null = f.variants.length ? f.variants.map((v) => ({ key: v.key.trim(), weight: parseDecimal(v.weight) })) : null;
   if (variants) {
     if (variants.some((v) => !v.key) || new Set(variants.map((v) => v.key)).size !== variants.length) errors['variants'] = 'keys';
     // Each weight in 0..100 (NaN fails the test too): 150 and -50 sum to 100, which the server then refuses with a technical message.
@@ -141,11 +142,11 @@ export interface Reach { label: string; percent: number; variants: { key: string
 /** Share of users reached by each group in order: the first matching group decides, so a group only sees what earlier ones leave (unknowable) -> shown per group as upper bound. */
 export function reachPreview(f: Pick<FlagForm, 'rollout' | 'groups' | 'variants'>): Reach[] {
   const split = (pct: number, forced: string) => (f.variants.length
-    ? f.variants.map((v) => ({ key: v.key, percent: round(forced ? (forced === v.key ? pct : 0) : (pct * v.weight) / 100) }))
+    ? f.variants.map((v) => ({ key: v.key, percent: round(forced ? (forced === v.key ? pct : 0) : (pct * (parseDecimal(v.weight) || 0)) / 100) }))
     : []);
   const groups = f.groups.length ? f.groups : [{ conditions: [], rollout: '', variant: '' }];
   return groups.map((g, i) => {
-    const pct = g.rollout.trim() === '' ? f.rollout : Number(g.rollout);
+    const pct = g.rollout.trim() === '' ? f.rollout : parseDecimal(g.rollout) || 0;
     return { label: String(i), percent: round(pct), variants: split(pct, g.variant) };
   });
 }
@@ -155,8 +156,31 @@ const round = (n: number) => Math.round(n * 100) / 100;
 export interface DiffLine { field: string; before: string; after: string }
 const show = (v: unknown): string => (v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v));
 const FIELDS: (keyof FlagSnapshot)[] = ['name', 'description', 'active', 'rolloutPercent', 'filters', 'variants', 'payloads', 'scheduleOn', 'scheduleOff', 'dependsOn', 'serverOnly'];
-export function diffSnapshots(before: FlagSnapshot | null, after: FlagSnapshot | null): DiffLine[] {
-  return FIELDS.filter((k) => show(before?.[k]) !== show(after?.[k])).map((k) => ({ field: k, before: show(before?.[k]), after: show(after?.[k]) }));
+/** `text` writes a value for the reader. The creation (no `before`) lists only the fields that were given a value. */
+export function diffSnapshots(before: FlagSnapshot | null, after: FlagSnapshot | null, text: (field: string, v: unknown) => string = (_, v) => show(v)): DiffLine[] {
+  const line = (k: string, v: unknown) => (v === null || v === undefined || v === '' ? '' : text(k, v));
+  return FIELDS.filter((k) => show(before?.[k]) !== show(after?.[k])).map((k) => ({ field: k, before: line(k, before?.[k]), after: line(k, after?.[k]) }))
+    .filter((d) => before || d.after);
+}
+
+export interface Words { t: (key: string, p?: Record<string, string | number>) => string; date: (iso: string) => string; number: (n: number) => string }
+/** A field of a flag as the editor names it: "actif", "50 %", "Groupe 1 : country est parmi FR, ES". Anything of an unexpected shape stays JSON. */
+export function fieldText(field: string, v: unknown, w: Words, cohorts: { id: string; name: string }[] = []): string {
+  const pct = (n: number) => `${w.number(n)} %`;
+  if (field === 'active') return w.t(v ? 'flags.on' : 'flags.off');
+  if (typeof v === 'boolean') return w.t(v ? 'flags.yes' : 'flags.no');
+  if (field === 'rolloutPercent' && typeof v === 'number') return pct(v);
+  if ((field === 'scheduleOn' || field === 'scheduleOff') && typeof v === 'string') return w.date(v);
+  if (field === 'variants' && Array.isArray(v)) return (v as FlagVariant[]).map((x) => `${x.key} ${pct(x.weight)}`).join(', ');
+  if (field === 'filters' && Array.isArray(v)) return (v as RuleGroup[]).map((g, i) => {
+    const conds = (g.conditions ?? []).map((c) => {
+      const value = c.property === COHORT_PROP ? [c.value].flat().map((id) => cohorts.find((x) => x.id === id)?.name ?? String(id)).join(', ') : valueText(c);
+      return `${c.property === COHORT_PROP ? w.t('flags.cohort') : c.property} ${w.t('flags.op.' + c.operator)} ${value}`.trim();
+    });
+    const rest = [g.rollout_percent === undefined ? '' : `${w.t('flags.rollout')} ${pct(g.rollout_percent)}`, g.variant ? `${w.t('flags.forceVariant')} ${g.variant}` : ''];
+    return `${w.t('flags.group', { n: i + 1 })}${w.t('flags.colon')}${[conds.join(` ${w.t('flags.and')} `) || w.t('flags.everyone'), ...rest].filter(Boolean).join(' · ')}`;
+  }).join('\n');
+  return show(v);
 }
 
 /** FR-FLG-09: dev flags need member, production flags owner/admin. */

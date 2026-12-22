@@ -183,7 +183,7 @@ export class FlagsService {
       rolloutPercent: dto.rolloutPercent ?? cur.rolloutPercent, variants: dto.variants !== undefined ? dto.variants : cur.variants,
       payloads: dto.payloads !== undefined ? dto.payloads : cur.payloads, scheduleOn: dto.scheduleOn !== undefined ? dto.scheduleOn : cur.scheduleOn,
       scheduleOff: dto.scheduleOff !== undefined ? dto.scheduleOff : cur.scheduleOff, dependsOn: dto.dependsOn !== undefined ? dto.dependsOn : cur.dependsOn,
-    }));
+    }), {}, dto.expectedVersion);
   }
 
   toggle(t: TenantStore, projectId: string, flagId: string, active?: boolean) {
@@ -202,10 +202,11 @@ export class FlagsService {
     }, { restoredVersion: version });
   }
 
-  private async mutate(t: TenantStore, projectId: string, flagId: string, action: string, next: (cur: FlagSnapshot) => Omit<FlagSnapshot, 'serverOnly'>, extra: Record<string, unknown> = {}) {
+  private async mutate(t: TenantStore, projectId: string, flagId: string, action: string, next: (cur: FlagSnapshot) => Omit<FlagSnapshot, 'serverOnly'>, extra: Record<string, unknown> = {}, expectedVersion?: number) {
     const { row, changed } = await this.prisma.tenant(async (tx) => {
       const cur = await this.find(projectId, flagId, tx);
       this.assertCanWrite(t.role, cur.environment);
+      if (expectedVersion !== undefined && expectedVersion !== cur.version) throw new ConflictException('The flag was modified concurrently, reload it');
       const before = snapshot(cur);
       const after = withServerOnly(next(before));
       this.validate(after, cur.key);

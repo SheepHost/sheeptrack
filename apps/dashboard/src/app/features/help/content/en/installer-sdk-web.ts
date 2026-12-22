@@ -9,7 +9,7 @@ const guide: Guide = {
   summary: 'Add SheepTrack to a website with a script tag or the npm package, and set the collection options.',
   sections: [
     {
-      id: 'script-tag',
+      id: 'balise-script',
       title: 'With a script tag',
       body: `Paste the tag in the \`<head>\` of every page. Replace the host and key with those from [Settings > Installation](/settings/install), which gives you the snippet already filled in.
 
@@ -32,7 +32,7 @@ ${fence}
 Without \`data-key\`, call \`SheepTrack.init('pk_xxx', { host: 'https://YOUR-HOST' })\` yourself.`,
     },
     {
-      id: 'origins',
+      id: 'origines',
       title: 'Allow your site origins',
       body: `The server only accepts events from a browser when the page origin is in the project list ([Settings > Project](/settings/project), "Allowed origins"). Empty list: every browser is refused (403 "Origin not allowed").
 
@@ -116,7 +116,7 @@ The SDK already strips common parameters such as \`token\`, \`password\`, \`emai
 The complete reference (every method, reserved event, limit, offline behaviour and framework recipe) is in the [web SDK reference](https://github.com/SheepHost/sheeptrack/blob/main/docs/sdk-web.md). To send events from your own code, see the [ingestion protocol](https://github.com/SheepHost/sheeptrack/blob/main/docs/ingestion-protocol.md).`,
     },
     {
-      id: 'check-and-mark',
+      id: 'verifier-et-marquer',
       title: 'Check and mark elements',
       body: `Load a page: [Settings > Installation](/settings/install) shows **First events received**, and the \`$pageview\` event appears in [Live events](/events/live).
 

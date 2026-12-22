@@ -1,4 +1,5 @@
 // Pure helpers for experiments: creation payload, chart scales, duration.
+import { parseDecimal } from '../../core/forms';
 import type { ExperimentAnalysis, FlagVariant, NewExperiment } from '../../core/api-product';
 
 export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string }
@@ -20,7 +21,7 @@ export function buildExperiment(f: ExpForm): { body?: NewExperiment; errors: Rec
   }
   const days = f.durationDays.trim() === '' ? undefined : Number(f.durationDays);
   if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 365)) errors['durationDays'] = 'days';
-  const mde = f.mde.trim() === '' ? undefined : Number(f.mde) / 100;
+  const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
   if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) errors['mde'] = 'mde';
   if (Object.keys(errors).length) return { errors };
   return { errors, body: { name: f.name.trim(), flagId: f.flagId, goal, ...(f.hypothesis.trim() ? { hypothesis: f.hypothesis.trim() } : {}), ...(days ? { durationDays: days } : {}), ...(mde ? { mde } : {}) } };
@@ -48,6 +49,12 @@ export function rateBars(a: ExperimentAnalysis): { variant: string; rate: number
 /** Share (0..1) of the minimum sample reached by the smallest arm. */
 export const sampleProgress = (a: ExperimentAnalysis): number | null =>
   a.minSampleSizePerVariant && a.variants.length ? Math.min(1, Math.min(...a.variants.map((v) => v.exposed)) / a.minSampleSizePerVariant) : null; // no variant yet: Math.min() of nothing is Infinity, which read as 100 %
+
+/** Number of variants that share the threshold because each is compared with the control; 0 when there is only one (nothing to explain). */
+export const sharedComparisons = (a: ExperimentAnalysis): number => (a.alphaPerComparison && a.alphaPerComparison < a.alpha ? Math.round(a.alpha / a.alphaPerComparison) : 0);
+
+/** Exposed variants with too few conversions for the test to be trusted. */
+export const thinVariants = (a: ExperimentAnalysis): string[] => a.variants.filter((v) => v.exposed > 0 && v.frequentist?.reliable === false).map((v) => v.variant);
 
 export const daysLeft = (startedAt: string | null, durationDays: number | undefined, now = Date.now()): number | null =>
   startedAt && durationDays ? Math.max(0, Math.ceil((new Date(startedAt).getTime() + durationDays * 864e5 - now) / 864e5)) : null;

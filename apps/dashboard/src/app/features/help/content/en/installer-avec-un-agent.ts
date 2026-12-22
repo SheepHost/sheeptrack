@@ -9,9 +9,9 @@ const guide: Guide = {
   summary: 'Let Claude Code, Cursor or another coding agent install and verify SheepTrack in your project.',
   sections: [
     {
-      id: 'the-prompt',
+      id: 'le-prompt',
       title: 'Copy the prompt',
-      body: `On [Settings > Installation](/settings/install), step 2, click **Copy the prompt for your agent**, then paste it into your coding agent opened on the site repository.
+      body: `On [Settings > Installation](/settings/install), section **Prompts for AI agents**, click **Copy** on the **Install SheepTrack** card, then paste it into your coding agent opened on the site repository.
 
 The prompt already holds the public key and your instance address. It asks the agent to:
 
@@ -30,7 +30,7 @@ The prompt already holds the public key and your instance address. It asks the a
 The agent needs no account: the public key is enough to install. Allowed origins are set in the dashboard; the agent tells you which ones to add.`,
     },
     {
-      id: 'diagnosis',
+      id: 'diagnostic',
       title: 'The diagnosis',
       body: `To check an installation without a browser, the agent (or you) runs:
 
@@ -48,7 +48,7 @@ The answer lists the checks with, for each failure, the fix to apply:
 The diagnosis reveals nothing beyond what ingestion already answers: neither the origin list nor event times.`,
     },
     {
-      id: 'review',
+      id: 'relire',
       title: 'Review what the agent does',
       body: `Review the diff as you would a colleague's:
 

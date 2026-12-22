@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffSnapshots, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
+import { diffSnapshots, fieldText, emptyForm, formToWrite, fromLocalInput, toLocalInput, parseValue, reachPreview, rowToForm, serverErrorField, inUseDetails } from './flag.model';
 import type { FlagRow } from '../../core/api-product';
 
 const row: FlagRow = {
@@ -28,21 +28,21 @@ describe('flag model', () => {
   });
   it('reports field errors', () => {
     const f = emptyForm();
-    f.key = 'bad key'; f.rollout = 120; f.variants = [{ key: 'a', weight: 60 }, { key: 'b', weight: 30 }];
+    f.key = 'bad key'; f.rollout = 120; f.variants = [{ key: 'a', weight: '60' }, { key: 'b', weight: '30' }];
     f.groups = [{ conditions: [{ property: '', operator: 'eq', value: '' }], rollout: '101', variant: '' }];
     f.payloads = [{ key: 'a', json: '{oops' }];
     expect(Object.keys(formToWrite(f).errors).sort()).toEqual(['groups.0.conditions.0', 'groups.0.rollout', 'key', 'payloads.0', 'rollout', 'variants']);
   });
   it('payload rows: an empty or repeated key is an error, not a silent overwrite', () => {
     const f = emptyForm();
-    f.variants = [{ key: 'a', weight: 100 }];
+    f.variants = [{ key: 'a', weight: '100' }];
     f.payloads = [{ key: 'a', json: '1' }, { key: ' a ', json: '2' }, { key: '', json: '3' }, { key: 'b', json: '{bad' }];
     const { errors, write } = formToWrite(f);
     expect(Object.fromEntries(Object.entries(errors).filter(([k]) => k.startsWith('payloads.')))).toEqual({ 'payloads.1': 'payloadKey', 'payloads.2': 'payloadKey', 'payloads.3': 'json' });
     expect(write.payloads).toEqual({ a: 1 });
   });
   it('refuses a variant weight outside 0..100 even when the sum is 100', () => {
-    const err = (weights: number[]) => { const f = emptyForm(); f.variants = weights.map((w, i) => ({ key: 'v' + i, weight: w })); return formToWrite(f).errors['variants']; };
+    const err = (weights: (number | string)[]) => { const f = emptyForm(); f.variants = weights.map((w, i) => ({ key: 'v' + i, weight: String(w) })); return formToWrite(f).errors['variants']; };
     expect(err([150, -50])).toBe('weight');
     expect(err([101])).toBe('weight');
     expect(err([-1, 101])).toBe('weight');
@@ -50,6 +50,8 @@ describe('flag model', () => {
     expect(err([100])).toBeUndefined(); // at the limit
     expect(err([0, 100])).toBeUndefined();
     expect(err([60, 30])).toBe('sum');
+    expect(err(['', 100])).toBe('weight');
+    expect(err(['33,5', '66.5'])).toBeUndefined(); // decimal comma
   });
   it('maps server messages to fields', () => {
     expect(serverErrorField('filters[1].conditions[0]: unsafe regex (nested quantifiers are not allowed)')).toEqual({ path: 'groups.1.conditions.0', text: 'unsafe regex (nested quantifiers are not allowed)' });
@@ -61,12 +63,27 @@ describe('flag model', () => {
     expect(r).toHaveLength(1);
     expect(r[0].percent).toBe(20);
     expect(r[0].variants).toEqual([{ key: 'a', percent: 0 }, { key: 'b', percent: 20 }]);
-    expect(reachPreview({ rollout: 40, groups: [], variants: [{ key: 'a', weight: 50 }, { key: 'b', weight: 50 }] })[0].variants[0].percent).toBe(20);
+    expect(reachPreview({ rollout: 40, groups: [], variants: [{ key: 'a', weight: '50' }, { key: 'b', weight: '50' }] })[0].variants[0].percent).toBe(20);
   });
   it('diffs snapshots', () => {
     const a = { ...row }, b = { ...row, active: false, rolloutPercent: 10 };
     expect(diffSnapshots(a, b).map((d) => d.field)).toEqual(['active', 'rolloutPercent']);
-    expect(diffSnapshots(null, a).length).toBeGreaterThan(3);
+    // creation: what was given, not a line per empty field
+    expect(diffSnapshots(null, a).map((d) => [d.field, d.before]).slice(0, 3)).toEqual([['name', ''], ['active', ''], ['rolloutPercent', '']]);
+    expect(diffSnapshots(null, a).map((d) => d.field)).not.toContain('scheduleOn');
+  });
+  it('writes a history value for the reader, not as JSON', () => {
+    const w = { t: (k: string, p?: Record<string, string | number>) => (p ? `${k}(${p['n']})` : k), date: (s: string) => `<${s}>`, number: String };
+    const text = (f: string, v: unknown) => fieldText(f, v, w, [{ id: 'c1', name: 'Payants' }]);
+    expect(text('active', false)).toBe('flags.off');
+    expect(text('serverOnly', true)).toBe('flags.yes');
+    expect(text('rolloutPercent', 50)).toBe('50 %');
+    expect(text('scheduleOn', '2026-01-01T00:00:00Z')).toBe('<2026-01-01T00:00:00Z>');
+    expect(text('variants', row.variants)).toBe('a 70 %, b 30 %');
+    expect(text('filters', [...row.filters, { conditions: [{ property: '$cohort', operator: 'in', value: ['c1', 'gone'] }] }, { conditions: [] }])).toBe([
+      'flags.group(1)flags.coloncountry flags.op.in FR, ES flags.and age flags.op.gte 18 flags.and email flags.op.is_set · flags.rollout 20 % · flags.forceVariant b',
+      'flags.group(2)flags.colonflags.cohort flags.op.in Payants, gone', 'flags.group(3)flags.colonflags.everyone'].join('\n'));
+    expect(text('payloads', { b: 1 })).toBe('{"b":1}');
   });
 });
 

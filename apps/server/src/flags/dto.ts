@@ -21,7 +21,10 @@ export class CreateFlagDto {
   @ApiPropertyOptional({ nullable: true, description: 'Key of a flag of the same environment that must be active' }) @IsOptional() @IsString() @Length(1, 100) dependsOn?: string | null;
 }
 
-export class UpdateFlagDto extends PartialType(OmitType(CreateFlagDto, ['key', 'environment'] as const)) {}
+export class UpdateFlagDto extends PartialType(OmitType(CreateFlagDto, ['key', 'environment'] as const)) {
+  @ApiPropertyOptional({ description: 'Version of the flag the change was made on: 409 when the flag has changed since, instead of overwriting that change. Not checked when absent' })
+  @IsOptional() @IsInt() @Min(1) @Max(2_147_483_647) expectedVersion?: number;
+}
 
 export class ToggleFlagDto {
   @ApiPropertyOptional({ description: 'Target state; the current state is inverted when absent. Always send it from an automation: a retried call without it flips the flag back' }) @IsOptional() @IsBoolean() active?: boolean;

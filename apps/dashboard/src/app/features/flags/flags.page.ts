@@ -83,7 +83,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
     .cell { display: inline-flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; transition: opacity var(--dur-fast) var(--ease); }
     .cell.pending { opacity: 0.7; }
     .key { display: grid; }
-    .key strong { white-space: nowrap; }
+    .key strong { overflow-wrap: anywhere; min-width: min(12ch, 30vw); }
   `,
 })
 export class FlagsPage {

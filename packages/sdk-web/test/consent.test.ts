@@ -31,6 +31,17 @@ describe('consent', () => {
     expect(document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector('[role=dialog]')).not.toBeNull();
   });
 
+  it('a colour the browser does not know is ignored (it would leave the banner transparent), valid ones are kept', async () => {
+    vi.stubGlobal('CSS', { supports: (_p: string, v: string) => v !== '#12345' });
+    mockFetch(baseCfg({ consent: consentCfg({ style: { primary: '#12345', background: '#12345', text: '#112233' } }) }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    await shown();
+    const st = document.querySelector('[data-pt-consent]')!.shadowRoot!.querySelector<HTMLElement>('.w')!.style;
+    expect(['--p', '--pf', '--bg', '--fg'].map((k) => st.getPropertyValue(k))).toEqual(['', '', '', '#112233']);
+  });
+
   it('accept all: proof first, then events, persistence on, pending identify applied', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }));
     const sdk = await load();
@@ -431,6 +442,7 @@ describe('withdraw at any time', () => {
     (await shown())[2].click(); // accept all
     await tick(1500);
     const m = manageBtn()!;
+    expect(getComputedStyle(m).pointerEvents).toBe('auto'); // its wrapper lets clicks through to the page: the button must not
     expect(m.getAttribute('aria-label')).toBe('Manage');
     m.click();
     await tick(10);
@@ -572,4 +584,20 @@ describe('consent proof failure', () => {
     expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toContain('after-proof');
     expect(JSON.parse(localStorage.getItem('pt_consent')!).p).toBeUndefined(); // acknowledged
   });
+});
+
+it("clicks on SheepTrack's own banner and cookies button are not captured (they would be a hotspot in every heatmap)", async () => {
+  const be = mockFetch(baseCfg());
+  const sdk = await load();
+  sdk.init('pk', { ...opts, autocapture: true });
+  await tick(10);
+  document.body.innerHTML = '<div data-pt-consent></div><div data-pt-consent-manage></div><a data-pt-consent-open href="#">Cookies</a>';
+  for (const e of document.body.children) {
+    const c = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(c, 'isTrusted', { value: true });
+    e.dispatchEvent(c);
+  }
+  await tick(6000);
+  const clicks = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$autocapture');
+  expect(clicks.map((e: any) => e.props.tag)).toEqual(['a']); // the site's own link still counts
 });

@@ -64,7 +64,11 @@ Lancez l'application, puis vérifiez l'arrivée des événements dans [Événeme
 
 Les événements sont groupés, compressés et gardés sur disque (50 Mo au plus) quand le réseau manque. L'envoi se fait toutes les 10 secondes ou toutes les 20 événements, à la mise en arrière-plan et au retour du réseau.
 
-La désobfuscation des piles Android (fichier \`mapping.txt\` de R8 ou ProGuard) n'est pas encore disponible : les piles d'une version minifiée restent obfusquées.`,
+Pour lire les piles d'une version minifiée, envoyez son fichier \`mapping.txt\` (R8 ou ProGuard) avec la même version que les erreurs (\`versionName+versionCode\`, par exemple \`1.0+1\`) et une clé privée au périmètre \`sourcemaps\` (voir le guide [Erreurs et source maps](/help/erreurs-et-sourcemaps)) :
+
+\`\`\`
+npx @sheeptrack/cli sourcemaps upload --release 1.0+1 --file app/build/outputs/mapping/release/mapping.txt
+\`\`\``,
     },
     {
       id: 'consentement-et-masquage',

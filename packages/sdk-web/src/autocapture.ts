@@ -15,7 +15,7 @@ export function installClicks(capture: Capture, onNav: (cb: () => void) => void,
 
   addEventListener('click', (e) => {
     const t = e.target;
-    if (!e.isTrusted || !(t instanceof Element) || t.closest('[data-pt-block]') || !clickOk()) return;
+    if (!e.isTrusted || !(t instanceof Element) || t.closest('[data-pt-block],[data-pt-consent],[data-pt-consent-manage]') || !clickOk()) return;
     // Document coordinates, except inside an element fixed to the viewport: it does not move with the scroll and sits at its
     // top-of-page place in the heatmap background, so its viewport coordinates are its document ones there.
     const fixed = inFixed(t), sel = selector(t), x = Math.round(e.clientX + (fixed ? 0 : scrollX)), y = Math.round(e.clientY + (fixed ? 0 : scrollY));

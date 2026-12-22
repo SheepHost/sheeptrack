@@ -142,3 +142,18 @@ test('an update that changes nothing (rules sent in another key order than they 
   assert.equal(real.json.version, v + 1);
   assert.equal(await audit(), 1);
 });
+
+test('update with expectedVersion: a flag that changed since is a 409 and keeps that change; without it the last write wins, as before', async () => {
+  const f = await make({ rolloutPercent: 10 });
+  const patch = (body: object) => A.client.req('PATCH', `${base()}/flags/${f.id}`, body);
+  const first = await patch({ rolloutPercent: 20, expectedVersion: f.version });
+  assert.equal(first.status, 200, first.text);
+  assert.equal(first.json.version, f.version + 1);
+  assert.ok(!('expectedVersion' in first.json));
+  const stale = await patch({ rolloutPercent: 10, name: 'mine', expectedVersion: f.version });
+  assert.equal(stale.status, 409, stale.text);
+  assert.deepEqual([(await get(f.id)).rolloutPercent, (await get(f.id)).name], [20, '']);
+  assert.equal((await patch({ rolloutPercent: 20, expectedVersion: f.version })).status, 409, 'also when the stale save would change nothing');
+  assert.equal((await patch({ rolloutPercent: 30, expectedVersion: 0 })).status, 400);
+  assert.equal((await patch({ rolloutPercent: 30 })).status, 200);
+});

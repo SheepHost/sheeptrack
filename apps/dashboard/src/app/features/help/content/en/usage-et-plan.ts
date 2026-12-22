@@ -52,7 +52,7 @@ Without online billing, plans are created and assigned by the **instance operato
 A plan can also switch features on or off. For example, without the SSO feature, organization SSO is refused (see the guide "Organization SSO").`,
     },
     {
-      id: 'subscription',
+      id: 'abonnement',
       title: 'Change plan (subscription)',
       body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with three plans:
 
@@ -64,8 +64,8 @@ Each card shows the price, the quotas, the included modules and one button.
 
 - **This month's usage**: three bars (events, replay sessions, replay storage) against the limits. A bar turns orange from 80% and red at 100%. With no limit, no bar is drawn.
 - **Currency**: pick one of the currencies the instance offers. A plan with no price in the chosen currency is flagged and its button is disabled. Once the subscription has started, the currency no longer changes.
-- **Seats (Enterprise)**: a seat is a member of the organization. You need **at least 3**, and never fewer than the number of members. The monthly total follows the number of seats. When every paid seat is taken (members and pending invitations), a new invitation is refused with "All Enterprise seats are in use": add seats here, then invite again.
-- **Subscribe** opens Stripe's secure payment page; back in the dashboard, the subscription applies within seconds.
+- **Seats** (Enterprise plan): a seat is a member of the organization. You need **at least 3**, and never fewer than the number of members. The monthly total follows the number of seats. When every paid seat is taken (members and pending invitations), a new invitation is refused with "All Enterprise seats are in use": add seats here, then invite again.
+- **Choose Premium** or **Choose Enterprise** opens Stripe's secure payment page; back in the dashboard, the subscription applies within seconds.
 - **Moving to a higher plan** (Premium to Enterprise) or **adding seats**: applied right away, billed pro rata, without going through the payment page again.
 - **Moving to a lower plan** (Enterprise to Premium) or **removing seats**: applied at the end of the period already paid, with no refund. You keep the current plan until then, and the card says so.
 - **Cancelling** is done in the Stripe portal (**Manage subscription and invoices**, which also holds payment methods and invoices). The plan stays active until the end of the paid period, then the organization returns to the free plan. Until that date, **Resume the subscription** takes the cancellation back.

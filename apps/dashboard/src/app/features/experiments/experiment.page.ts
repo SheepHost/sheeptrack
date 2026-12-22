@@ -1,14 +1,14 @@
-import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { Experiment, ExperimentResults, ExperimentsApi } from '../../core/api-product';
+import { Experiment, ExperimentAnalysis, ExperimentResults, ExperimentsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Select, Sheet, Skeleton, Stat, Toasts } from '../../ui';
 import { Gone } from '../analytics-shared/gone';
 import { ExpCharts } from './exp-charts';
-import { daysLeft, sampleProgress } from './exp.model';
+import { daysLeft, sampleProgress, sharedComparisons, thinVariants } from './exp.model';
 import { statusTone } from './experiments.page';
 
 @Component({
@@ -34,12 +34,13 @@ import { statusTone } from './experiments.page';
               @if (e.status === 'running') {
                 <button st-button variant="danger" type="button" [disabled]="!isAdmin()" [title]="isAdmin() ? '' : t('exp.adminOnly')" (click)="stopping.set(true)">{{ t('exp.stop') }}</button>
               }
+              @if (canDelete()) { <button st-button variant="danger" type="button" [loading]="acting()" (click)="del.set(true)">{{ t('exp.delete') }}</button> }
             </div>
             <p dh-meta>
               <st-badge [tone]="tone(e.status)">{{ t('exp.status.' + e.status) }}</st-badge>
               <span class="mono">{{ e.flag?.key ?? t('exp.flagDeleted') }}</span>
               @if (e.startedAt) { <span>{{ i18n.date(e.startedAt) }}</span> }
-              @if (left() !== null && e.status === 'running') { <span>{{ t('exp.daysLeft', { n: left()! }) }}</span> }
+              @if (left() !== null && e.status === 'running') { <span>{{ left() === 1 ? t('exp.daysLeft.one') : t('exp.daysLeft', { n: left()! }) }}</span> }
             </p>
             @if (e.goal.hypothesis) { <p>{{ e.goal.hypothesis }}</p> }
           </st-detail-head>
@@ -47,13 +48,14 @@ import { statusTone } from './experiments.page';
           @if (res(); as r) {
             @if (r.frozen) { <p class="notice small" role="status">{{ t('exp.frozen', { w: r.winner || t('exp.noWinner') }) }}@if (r.shipped) { {{ t('exp.shipped') }} }</p> }
             @if (r.analysis; as a) {
+              @if (a.sampleRatio?.mismatch) { <p class="notice small warn" role="alert">{{ t('exp.mismatch', { split: split(a) }) }}</p> }
               <!-- one row of four tiles at KPI height: the two counts, the verdict, the sample still needed -->
               <div class="tiles">
                 <section class="card tile"><st-stat [label]="t('exp.exposed')" [value]="exposed()" /></section>
                 <section class="card tile"><st-stat [label]="t('exp.converted')" [value]="converted()" /></section>
                 <section class="card tile"><span class="lbl">{{ t('exp.verdict') }}</span>
                   <strong class="verdict">{{ a.leader ? t('exp.leader', { v: a.leader }) : t('exp.undecided') }}</strong>
-                  <span class="hint">{{ t('exp.chi', { p: i18n.number(a.chiSquare.pValue, 4) }) }}</span></section>
+                  <span class="hint">{{ t('exp.chi', { p: (a.chiSquare.pValue < 0.0001 ? '' : '= ') + p(a.chiSquare.pValue) }) }}</span></section>
                 <section class="card tile">
                   <span class="lbl">{{ t('exp.minSample') }}</span>
                   <span class="sample">
@@ -70,7 +72,7 @@ import { statusTone } from './experiments.page';
                   <caption class="sr-only">{{ t('exp.title') }}</caption>
                   <thead><tr>
                     <th scope="col">{{ t('exp.variant') }}</th><th scope="col" class="num">{{ t('exp.exposed') }}</th><th scope="col" class="num">{{ t('exp.converted') }}</th>
-                    <th scope="col" class="num">{{ t('exp.rate') }}</th><th scope="col" class="num">{{ t('exp.lift') }}</th><th scope="col" class="num">{{ t('exp.ci') }}</th>
+                    <th scope="col" class="num">{{ t('exp.rate') }}</th><th scope="col" class="num">{{ t('exp.lift') }}</th><th scope="col" class="num">{{ t('exp.ci', { n: level() }) }}</th>
                     <th scope="col" class="num">p</th><th scope="col">{{ t('exp.significant') }}</th><th scope="col" class="num">{{ t('exp.pbest') }}</th>
                   </tr></thead>
                   <tbody>
@@ -80,7 +82,7 @@ import { statusTone } from './experiments.page';
                         <td class="num">{{ i18n.number(v.exposed) }}</td><td class="num">{{ i18n.number(v.converted) }}</td><td class="num">{{ pct(v.rate) }}</td>
                         @if (v.frequentist; as f) {
                           <td class="num">{{ f.relativeLift === null ? '-' : (f.relativeLift > 0 ? '+' : '') + pct(f.relativeLift) }}</td>
-                          <td class="num">[{{ pct(f.ci[0]) }}; {{ pct(f.ci[1]) }}]</td><td class="num">{{ i18n.number(f.pValue, 4) }}</td>
+                          <td class="num">[{{ pct(f.ci[0]) }}; {{ pct(f.ci[1]) }}]</td><td class="num">{{ p(f.pValue) }}</td>
                           <td><st-badge [tone]="f.significant ? 'success' : 'neutral'">{{ f.significant ? t('exp.yes') : t('exp.no') }}</st-badge></td>
                         } @else { <td class="num muted" colspan="3">-</td><td></td> }
                         <td class="num">{{ pct(v.bayesian.probBest, 1) }}</td>
@@ -99,19 +101,23 @@ import { statusTone } from './experiments.page';
                         <div><dt>{{ t('exp.pbest') }}</dt><dd class="num">{{ pct(v.bayesian.probBest, 1) }}</dd></div>
                         @if (v.frequentist; as f) {
                           <div><dt>{{ t('exp.lift') }}</dt><dd class="num">{{ f.relativeLift === null ? '-' : (f.relativeLift > 0 ? '+' : '') + pct(f.relativeLift) }}</dd></div>
-                          <div><dt>p</dt><dd class="num">{{ i18n.number(f.pValue, 4) }}</dd></div>
-                          <div class="full"><dt>{{ t('exp.ci') }}</dt><dd class="num">[{{ pct(f.ci[0]) }}; {{ pct(f.ci[1]) }}]</dd></div>
+                          <div><dt>p</dt><dd class="num">{{ p(f.pValue) }}</dd></div>
+                          <div class="full"><dt>{{ t('exp.ci', { n: level() }) }}</dt><dd class="num">[{{ pct(f.ci[0]) }}; {{ pct(f.ci[1]) }}]</dd></div>
                         }
                       </dl>
                     </li>
                   }
                 </ul>
+                @if (compared(a); as n) { <p class="small muted">{{ t('exp.perComparison', { n, a: short(100 * a.alpha), p: i18n.number(+a.alphaPerComparison!.toFixed(4)) }) }}</p> }
+                @if (thin(a); as v) { <p class="small muted">{{ t('exp.thin', { v }) }}</p> }
               </section>
-              <section class="card"><st-exp-charts [a]="a" /></section>
+              <section class="card"><st-exp-charts [a]="a" [level]="level()" /></section>
             } @else {
               <st-empty-state [title]="t('exp.noResults')" [description]="e.flag && !e.startedAt ? t('exp.notStarted') : ''" />
             }
-          }
+          } @else if (resFailed()) {
+            <st-empty-state [title]="t('exp.resultsError')"><button st-button type="button" (click)="load(true)">{{ t('exp.retry') }}</button></st-empty-state>
+          } @else { <st-skeleton [loading]="true" [lines]="6" /> }
           </div>
         }
       </st-skeleton>
@@ -128,6 +134,7 @@ import { statusTone } from './experiments.page';
     </st-sheet>
     <st-confirm-sheet [(open)]="confirmStop" [title]="t('exp.stopConfirm')" [message]="t('exp.stopFinal')" [danger]="true" [confirmLabel]="t('exp.stop')"
       [requireText]="exp()?.flag?.environment === 'prod' && winner() ? exp()!.flag!.key : ''" (confirmed)="stop()" />
+    <st-confirm-sheet [(open)]="del" [title]="t('exp.deleteTitle')" [message]="t('exp.deleteMsg', { name: exp()?.name ?? '' })" [danger]="true" [confirmLabel]="t('exp.delete')" (confirmed)="remove()" />
   `,
   styles: `
     .body { gap: var(--sp-5); }
@@ -148,6 +155,7 @@ import { statusTone } from './experiments.page';
     .bar { margin-block: var(--sp-1); }
     .mono { font-family: var(--font-mono); font-size: var(--fs-13); }
     .notice { padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
+    .warn { color: var(--warning-text); }
     /* Scroll hint, as in st-table: a shadow on the edge that hides columns (covers move with the content, shadows stay). */
     .scroll { --cover: var(--surface); overflow-x: auto;
       background:
@@ -167,7 +175,7 @@ import { statusTone } from './experiments.page';
       .vname { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); margin: 0; font-weight: 600; }
       .vcards dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-4); margin: 0; }
       .vcards dl .full { grid-column: 1 / -1; }
-      .vcards dt { font-size: var(--fs-12); line-height: var(--lh-12); color: var(--text-2); } .vcards dd { margin: 0; font-size: var(--fs-15); font-weight: 600; }
+      .vcards dt { font-size: var(--fs-12); line-height: var(--lh-12); color: var(--text-2); } .vcards dd { margin: 0; text-align: left; font-size: var(--fs-15); font-weight: 600; }
     }
     tr:last-child > * { border-bottom: 0; } .num { text-align: right; font-variant-numeric: tabular-nums; }
     .bar { display: block; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
@@ -179,6 +187,7 @@ export class ExperimentPage {
   protected readonly filters = inject(GlobalFilters);
   private readonly ws = inject(Workspace);
   private readonly api = inject(ExperimentsApi);
+  private readonly router = inject(Router);
   private readonly toasts = inject(Toasts);
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
@@ -189,14 +198,21 @@ export class ExperimentPage {
   protected readonly failed = signal(false);
   /** The experiment does not exist (any more). */
   protected readonly missing = signal(false);
+  /** The results alone failed: the experiment stays on screen, and can be stopped. */
+  protected readonly resFailed = signal(false);
   protected readonly refreshing = signal(false);
   protected readonly acting = signal(false);
   protected readonly stopping = signal(false);
   protected readonly confirmStop = signal(false);
+  protected readonly del = signal(false);
   protected readonly winner = signal('');
   /** Stopping needs an admin, starting a member; both need manage_experiments (a custom role can take it away). */
   protected readonly isAdmin = computed(() => this.ws.isAdmin() && this.ws.can('manage_experiments'));
   protected readonly canWrite = computed(() => this.ws.can('manage_experiments'));
+  /** Same rule as the server: a running experiment is stopped first, unless its flag is gone. */
+  protected readonly canDelete = computed(() => { const e = this.exp(); return !!e && this.canWrite() && (e.status !== 'running' || !e.flag); });
+  /** Confidence level of the intervals: 95 %, more when several variants share the threshold. */
+  protected readonly level = computed(() => { const a = this.res()?.analysis; return this.short(100 * (1 - (a?.alphaPerComparison ?? a?.alpha ?? 0.05))); });
   protected readonly exposed = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.exposed, 0) ?? 0);
   protected readonly converted = computed(() => this.res()?.analysis?.variants.reduce((n, v) => n + v.converted, 0) ?? 0);
   protected readonly progress = computed(() => { const a = this.res()?.analysis; return a ? sampleProgress(a) : null; });
@@ -207,12 +223,23 @@ export class ExperimentPage {
     effect(() => {
       this.id();
       // Another experiment: nothing of the previous one (chosen winner, open stop dialog) may carry over to it, a winner would be shipped on the wrong one.
-      untracked(() => { this.winner.set(''); this.stopping.set(false); this.confirmStop.set(false); this.exp.set(null); this.res.set(null); });
+      untracked(() => { this.winner.set(''); this.stopping.set(false); this.confirmStop.set(false); this.del.set(false); this.exp.set(null); this.res.set(null); this.resFailed.set(false); });
       if (this.filters.value().project) untracked(() => void this.load());
     });
   }
 
   protected pct(x: number, d = 2): string { return `${this.i18n.number(x * 100, d)} %`; }
+
+  /** One decimal, and none when it is zero: 95, 97.5. */
+  protected short(x: number): string { return this.i18n.number(+x.toFixed(1)); }
+  protected p(x: number): string { return x < 0.0001 ? `< ${this.i18n.number(0.0001, 4)}` : this.i18n.number(x, 4); }
+  protected readonly compared = sharedComparisons;
+  protected readonly thin = (a: ExperimentAnalysis): string => thinVariants(a).join(', ');
+  /** "control 65 % (50 %)": the share each variant got, and the one its weight asks for. */
+  protected split(a: ExperimentAnalysis): string {
+    const n = this.exposed(), want = a.sampleRatio?.expected ?? {};
+    return a.variants.map((v) => `${v.variant} ${this.short((100 * v.exposed) / n)} % (${this.short(100 * (want[v.variant] ?? 0))} %)`).join(', ');
+  }
 
   /** Bumped on every load: an answer for an experiment that is no longer on screen is dropped. */
   private gen = 0;
@@ -227,17 +254,20 @@ export class ExperimentPage {
       const list = await firstValueFrom(this.api.list(p));
       if (gen !== this.gen) return;
       const exp = list.find((e) => e.id === id) ?? null;
-      const res = await firstValueFrom(this.api.results(p, id));
-      if (gen !== this.gen) return;
-      this.exp.set(exp); this.res.set(res); this.failed.set(false);
-    } catch (e) { if (gen === this.gen) { if (quiet) this.toasts.show(this.t('exp.loadError'), 'error'); else (e instanceof HttpErrorResponse && e.status === 404 ? this.missing : this.failed).set(true); } } finally { if (gen === this.gen) this.loading.set(false); }
+      this.exp.set(exp); this.missing.set(!exp); this.failed.set(false);
+    } catch { if (gen === this.gen) { if (quiet) this.toasts.show(this.t('exp.loadError'), 'error'); else this.failed.set(true); } } finally { if (gen === this.gen) this.loading.set(false); }
+    if (gen !== this.gen || !this.exp()) return;
+    // On their own: results that take long, or fail, must hide neither the experiment nor its Stop button.
+    if (this.resFailed()) { this.res.set(null); this.resFailed.set(false); }
+    try { const res = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) this.res.set(res); }
+    catch { if (gen === this.gen) { this.res.set(null); this.resFailed.set(true); } }
   }
 
   protected async refresh(): Promise<void> {
     const p = this.filters.value().project, id = this.id(), gen = this.gen;
     if (!p) return;
     this.refreshing.set(true);
-    try { const r = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) this.res.set(r); } catch { this.toasts.show(this.t('exp.loadError'), 'error'); } finally { this.refreshing.set(false); }
+    try { const r = await firstValueFrom(this.api.results(p, id)); if (gen === this.gen) { this.res.set(r); this.resFailed.set(false); } } catch { this.toasts.show(this.t('exp.loadError'), 'error'); } finally { this.refreshing.set(false); }
   }
 
   protected async start(): Promise<void> { const p = this.filters.value().project!, id = this.id(); await this.act(() => this.api.start(p, id), 'exp.started'); }
@@ -246,6 +276,16 @@ export class ExperimentPage {
     const ok = await this.act(() => this.api.stop(p, id, winner), 'exp.stopped');
     // Closed once the experiment is stopped; left open on a failure, so the choice of winner can be retried. Not touched if another experiment is on screen.
     if (ok && this.id() === id) { this.stopping.set(false); this.confirmStop.set(false); }
+  }
+
+  protected async remove(): Promise<void> {
+    const p = this.filters.value().project!, id = this.id();
+    this.acting.set(true);
+    try {
+      await firstValueFrom(this.api.remove(p, id));
+      this.toasts.show(this.t('exp.deleted'), 'success');
+      if (this.id() === id) await this.router.navigate(['/experiments'], { queryParams: this.filters.params() });
+    } catch { this.toasts.show(this.t('exp.actionFailed'), 'error'); } finally { this.acting.set(false); }
   }
 
   private async act(call: () => import('rxjs').Observable<Experiment>, done: string): Promise<boolean> {

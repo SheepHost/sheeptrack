@@ -41,7 +41,7 @@ import { patchAt, removeAt } from '../../core/list';
           <button st-button size="sm" type="button" (click)="addCond(gi, true)">{{ t('flags.addCohort') }}</button>
         </div>
         <div class="row">
-          <st-input class="roll" [label]="t('flags.groupRollout')" inputmode="numeric" [placeholder]="t('flags.inherit')" [value]="g.rollout" [error]="err('groups.' + gi + '.rollout')" (valueChange)="patch(gi, { rollout: $event })" />
+          <st-input class="roll" [label]="t('flags.groupRollout')" inputmode="decimal" [placeholder]="t('flags.inherit')" [value]="g.rollout" [error]="err('groups.' + gi + '.rollout')" (valueChange)="patch(gi, { rollout: $event })" />
           @if (variantOptions().length > 1) { <st-select class="roll" [label]="t('flags.forceVariant')" [options]="variantOptions()" [value]="g.variant" (valueChange)="patch(gi, { variant: $event })" /> }
           <button st-button variant="ghost" size="sm" type="button" (click)="removeGroup(gi)"><st-icon [icon]="trash" [size]="16" /> {{ t('flags.removeGroup') }}</button>
         </div>

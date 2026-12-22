@@ -9,14 +9,14 @@ const guide: Guide = {
     {
       id: 'personne',
       title: 'Exporter ou effacer les données d\'une personne',
-      body: `Ces deux actions existent dans l'API, pas dans un écran du dashboard. Elles demandent le rôle **administrateur** ou **propriétaire** et une **session** de dashboard : une clé API privée ne peut pas les appeler.
+      body: `Ouvrez [Paramètres, Données personnelles](/settings/persons) (rôle **administrateur** ou **propriétaire**). Cherchez la personne par une partie de son identifiant ou de son e-mail. L'identifiant est son \`distinct_id\`, celui que vous passez à \`identify\`. Une personne connue seulement par ses événements n'apparaît pas dans la liste : saisissez son identifiant exact, puis **Utiliser l'identifiant exact**.
 
-L'identifiant à utiliser est le \`distinct_id\` de la personne, celui que vous passez à \`identify\`. Remplacez \`PROJECT_ID\` par l'identifiant du projet.
+- **Exporter** (droit d'accès) télécharge en JSON la fiche de la personne, ses liens d'identité, ses sessions, l'index de ses fragments de replay, ses cohortes et ses événements (100 000 au plus ; \`eventsTruncated\` vaut \`true\` si l'export est coupé).
+- **Effacer** (droit à l'effacement) demande de saisir EFFACER, puis supprime définitivement ses événements, ses sessions, ses fragments de replay (fichiers du stockage objet inclus), sa fiche, ses liens d'identité et ses appartenances aux cohortes.
 
-- **Droit d'accès** : \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` renvoie en JSON la fiche de la personne, ses liens d'identité, ses sessions, l'index de ses fragments de replay, ses cohortes et ses événements (100 000 au plus ; \`eventsTruncated\` vaut \`true\` si l'export est coupé).
-- **Droit à l'effacement** : \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\` supprime ses événements, ses sessions, ses fragments de replay (fichiers du stockage objet inclus), sa fiche, ses liens d'identité et ses appartenances aux cohortes.
+Les mêmes actions existent dans l'API, avec une **session** de dashboard (une clé API privée ne peut pas les appeler) : \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` et \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\`.
 
-Les deux actions couvrent aussi les identifiants liés à cette personne : l'identifiant anonyme fusionné lors d'un \`identify\`, et ceux qui ont été fusionnés avec lui. La réponse de l'effacement donne le nombre de lignes supprimées par type. Le journal d'audit de l'[organisation](/organization) note qu'un effacement a eu lieu, sans écrire l'identifiant.
+Les deux actions couvrent aussi les identifiants liés à cette personne : l'identifiant anonyme fusionné lors d'un \`identify\`, et ceux qui ont été fusionnés avec lui. Après un effacement, un message donne le nombre d'événements, de sessions et de fichiers de replay supprimés. Le journal d'audit de l'[organisation](/organization) note qu'un effacement a eu lieu, sans écrire l'identifiant.
 
 Ce que l'effacement ne touche pas : le **journal de consentement**. Il est rattaché à un identifiant de consentement anonyme, pas au \`distinct_id\`, et il sert de preuve. Il est supprimé à l'échéance de sa propre durée (voir plus bas).
 

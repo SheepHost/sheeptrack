@@ -34,7 +34,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('name') { <strong class="nm">{{ row.name }}</strong> }
-              @case ('flag') { <span class="mono small">{{ row.flag?.key ?? '-' }}</span> @if (row.flag) { <st-badge>{{ row.flag.environment }}</st-badge> } }
+              @case ('flag') { <span class="fl"><span class="mono small">{{ row.flag?.key ?? '-' }}</span>@if (row.flag) { <st-badge>{{ row.flag.environment }}</st-badge> }</span> }
               @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('exp.status.' + row.status) }}</st-badge> }
               @case ('goal') { <span class="small">{{ row.goal.kind === 'event' ? row.goal.event : t('exp.goal.funnelN', { n: row.goal.steps?.length ?? 0 }) }}</span> }
               @case ('startedAt') { <span class="small muted">{{ row.startedAt ? i18n.date(row.startedAt) : '-' }}</span> }
@@ -76,8 +76,9 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
   styles: `
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
     .row > * { flex: 1 1 120px; }
-    /* the two fields line up by their boxes, even when one label wraps to two lines */
-    .pair { align-items: end; }
+    /* the two fields line up by their first line: an error message under one of them does not move the other */
+    .pair { align-items: start; }
+    .fl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
     .nm { display: inline-block; min-width: min(16ch, 40vw); }
   `,
 })

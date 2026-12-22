@@ -25,13 +25,13 @@ export class ConsentService {
       draft, published,
       /** What the editor starts from: the draft, else the published version, else the CNIL-aligned defaults. */
       working: { version: draft?.version ?? (rows[0]?.version ?? 0) + 1, ...(base ? content(base) : defaultContent()) },
-      versions: rows.filter((r) => r.publishedAt).map((r) => ({ version: r.version, publishedAt: r.publishedAt })),
+      versions: rows.filter((r) => r.publishedAt).map((r) => ({ version: r.version, publishedAt: r.publishedAt, categories: content(r).categories.map((c) => c.key) })),
     };
   }
 
   async saveDraft(t: TenantStore, projectId: string, dto: UpdateConsentDto) {
     const { working, draft } = await this.get(projectId);
-    const next = normalizeContent({ categories: dto.categories ?? working.categories, texts: dto.texts ?? working.texts, settings: mergeSettings(working.settings, dto.settings) });
+    const next = normalizeContent({ categories: dto.categories ?? working.categories, texts: dto.texts ?? working.texts, settings: mergeSettings(working.settings, dto.settings) }, working.settings.style);
     const data = { categories: next.categories as unknown as Prisma.InputJsonValue, texts: next.texts as unknown as Prisma.InputJsonValue, settings: next.settings as unknown as Prisma.InputJsonValue };
     const row = await this.prisma.tenant(async (tx) => {
       if (draft) {
@@ -56,7 +56,7 @@ export class ConsentService {
     const row = await this.prisma.tenant(async (tx) => {
       const draft = await tx.consentConfig.findFirst({ where: { projectId, publishedAt: null } });
       if (!draft) throw new ConflictException('No draft to publish: save the configuration first');
-      normalizeContent(content(draft)); // a stored draft stays publishable even if the rules tightened
+      normalizeContent(content(draft), content(draft).settings.style); // a stored draft stays publishable even if the rules tightened
       const { count } = await tx.consentConfig.updateMany({ where: { id: draft.id, publishedAt: null }, data: { publishedAt: new Date() } });
       if (!count) throw new ConflictException('Already published');
       return tx.consentConfig.findUniqueOrThrow({ where: { id: draft.id } });

@@ -13,45 +13,45 @@ const guide: Guide = {
 
 C'est distinct du SSO de toute l'instance, que l'exploitant configure avec les variables \`OIDC_*\` et qui fait apparaître le bouton « Se connecter avec le SSO » (voir le guide « Sécurité du compte »).
 
-Le SSO d'organisation se configure **par l'API**, avec une session de dashboard. Il n'y a pas d'écran de réglage dans le dashboard. Toutes les opérations ci-dessous demandent le rôle **propriétaire** (un administrateur peut seulement lire la configuration). Remplacez \`ORG_ID\` par l'identifiant de l'organisation.
+Il se règle dans [Organisation](/organization?tab=sso), onglet **SSO / SCIM**. Toutes les modifications demandent le rôle **propriétaire** (un administrateur peut seulement lire la configuration). Chaque étape existe aussi dans l'API, avec une session de dashboard ; remplacez alors \`ORG_ID\` par l'identifiant de l'organisation.
 
 Le plan de l'organisation doit inclure le SSO. Sinon la configuration est refusée.`,
     },
     {
       id: 'connexion',
       title: '1. Déclarer le fournisseur',
-      body: `Chez le fournisseur, créez une application OpenID Connect avec cette **URL de redirection** :
+      body: `Chez le fournisseur, créez une application OpenID Connect avec l'**adresse de redirection** affichée dans l'onglet, de la forme :
 
 \`\`\`
 https://votre-instance/api/v1/auth/sso/callback
 \`\`\`
 
-Le serveur demande les scopes \`openid email profile\` et utilise PKCE. Puis, côté SheepTrack :
+Le serveur demande les scopes \`openid email profile\` et utilise PKCE. Puis, dans l'onglet **SSO / SCIM**, remplissez **URL de l'émetteur (issuer)**, **Identifiant client** et **Secret client**, cochez **Connexion activée** et cliquez sur **Enregistrer la connexion**. Par l'API :
 
 \`\`\`
 PUT /api/v1/organizations/ORG_ID/sso
 { "issuer": "https://id.exemple.com", "clientId": "...", "clientSecret": "...", "enabled": true }
 \`\`\`
 
-- \`issuer\` doit être une URL en \`https\`, sur un hôte public (les adresses privées et les redirections sont refusées).
-- \`clientSecret\` est obligatoire à la première configuration. Il est chiffré avec \`ENCRYPTION_KEY\` et n'est jamais renvoyé ; ne changez donc pas cette clé après coup.
+- L'émetteur (\`issuer\`) doit être une URL en \`https\`, sur un hôte public (les adresses privées et les redirections sont refusées).
+- Le secret client est obligatoire à la première configuration. Il est chiffré avec \`ENCRYPTION_KEY\` et n'est jamais renvoyé ; ne changez donc pas cette clé après coup.
 - \`GET\` sur la même adresse renvoie la connexion et les domaines.`,
     },
     {
       id: 'domaine',
       title: '2. Prouver un domaine par DNS',
-      body: `\`\`\`
+      body: `Sous **Domaines**, saisissez le domaine et cliquez sur **Ajouter le domaine**. L'écran affiche l'enregistrement à créer : un TXT sur \`_sheeptrack-verify.exemple.com\` dont la valeur est \`sheeptrack-verification=\` suivi d'un jeton. Créez-le chez votre hébergeur DNS, attendez la propagation, puis cliquez sur **Vérifier l'enregistrement DNS**. Tant qu'il n'est pas visible, l'écran le dit : réessayez plus tard.
+
+Par l'API :
+
+\`\`\`
 POST /api/v1/organizations/ORG_ID/sso/domains
 { "domain": "exemple.com" }
-\`\`\`
 
-La réponse donne l'enregistrement à créer : un TXT sur \`_sheeptrack-verify.exemple.com\` dont la valeur est \`sheeptrack-verification=\` suivi d'un jeton. Créez-le chez votre hébergeur DNS, attendez la propagation, puis :
-
-\`\`\`
 POST /api/v1/organizations/ORG_ID/sso/domains/exemple.com/verify
 \`\`\`
 
-Tant que l'enregistrement n'est pas visible, la réponse est « TXT record not found yet » : réessayez plus tard. Un domaine ne peut être vérifié que par **une seule** organisation.`,
+ Un domaine ne peut être vérifié que par **une seule** organisation.`,
     },
     {
       id: 'comportement',
@@ -75,20 +75,24 @@ Chaque connexion SSO est inscrite au journal d'audit de l'organisation.`,
     {
       id: 'imposer',
       title: 'Imposer le SSO, retirer',
-      body: `\`\`\`
-PATCH /api/v1/organizations/ORG_ID/sso/domains/exemple.com
-{ "ssoEnforced": true }
-\`\`\`
-
-L'imposition exige un domaine vérifié et une connexion active. Une fois imposée, **la connexion par mot de passe est refusée** pour toutes les adresses du domaine, y compris celles des propriétaires.
+      body: `Sur la ligne d'un domaine vérifié, cliquez sur **Imposer le SSO**. L'imposition exige un domaine vérifié et une connexion active. Une fois imposée, **la connexion par mot de passe est refusée** pour toutes les adresses du domaine, y compris celles des propriétaires, et leurs sessions ouvertes se terminent (sauf la vôtre).
 
 Avant d'imposer :
 - 1. Connectez-vous une fois par le SSO avec un compte du domaine, pour vérifier que tout fonctionne.
 - 2. Vérifiez que votre propre compte propriétaire passe aussi par le SSO.
 
 Pour retirer :
-- \`DELETE /api/v1/organizations/ORG_ID/sso/domains/exemple.com\` retire un domaine ;
-- \`DELETE /api/v1/organizations/ORG_ID/sso\` supprime la connexion et **désactive l'imposition** sur tous les domaines, pour que personne ne reste sans moyen de se connecter.`,
+- **Ne plus imposer le SSO** rétablit la connexion par mot de passe pour ce domaine ;
+- **Supprimer le domaine** retire un domaine ;
+- **Supprimer le SSO** supprime la connexion et **désactive l'imposition** sur tous les domaines, pour que personne ne reste sans moyen de se connecter.
+
+Par l'API :
+
+\`\`\`
+PATCH  /api/v1/organizations/ORG_ID/sso/domains/exemple.com    # { "ssoEnforced": true }
+DELETE /api/v1/organizations/ORG_ID/sso/domains/exemple.com
+DELETE /api/v1/organizations/ORG_ID/sso
+\`\`\``,
     },
   ],
   related: ['securite-compte', 'equipe-et-roles', 'auto-hebergement'],

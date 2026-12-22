@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExperimentAnalysis } from '../../core/api-product';
-import { buildExperiment, clipLabel, daysLeft, emptyExpForm, forest, rateBars, sampleProgress } from './exp.model';
+import { buildExperiment, clipLabel, daysLeft, emptyExpForm, forest, rateBars, sampleProgress, sharedComparisons, thinVariants } from './exp.model';
 
 const cmp = (diff: number, lo: number, hi: number, significant: boolean) => ({ rateControl: 0.1, rateTest: 0.1 + diff, diff, relativeLift: diff * 10, z: 0, pValue: 0.5, ci: [lo, hi] as [number, number], relativeCi: null, significant });
 const a: ExperimentAnalysis = {
@@ -16,6 +16,7 @@ describe('experiments model', () => {
     expect(buildExperiment(emptyExpForm()).errors).toMatchObject({ name: 'required', flagId: 'required', event: 'required' });
     const ok = buildExperiment({ ...emptyExpForm(), name: ' X ', flagId: 'f', kind: 'funnel', steps: 'view\n\ncart\npay', mde: '5' });
     expect(ok.body).toEqual({ name: 'X', flagId: 'f', goal: { kind: 'funnel', steps: [{ event: 'view' }, { event: 'cart' }, { event: 'pay' }] }, durationDays: 14, mde: 0.05 });
+    expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', event: 'buy', mde: '2,5' }).body?.mde).toBe(0.025); // decimal comma
     expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'funnel', steps: 'one' }).errors['steps']).toBe('steps');
   });
   it('scales the forest plot around zero', () => {
@@ -28,6 +29,13 @@ describe('experiments model', () => {
     expect(sampleProgress(a)).toBe(0.4);
     expect(sampleProgress({ ...a, variants: [] })).toBeNull(); // Math.min() of nothing is Infinity: it used to read as 100 %
     expect(rateBars({ ...a, variants: [] })).toEqual([]);
+  });
+  it('says when variants share the threshold, and which ones have too few conversions', () => {
+    expect(sharedComparisons(a)).toBe(0); // older frozen results do not have it
+    expect(sharedComparisons({ ...a, alphaPerComparison: 0.05 })).toBe(0);
+    expect(sharedComparisons({ ...a, alphaPerComparison: 0.05 / 3 })).toBe(3);
+    const arm = (variant: string, exposed: number, reliable?: boolean) => ({ ...a.variants[1], variant, exposed, frequentist: { ...cmp(0, 0, 0, false), reliable } });
+    expect(thinVariants({ ...a, variants: [a.variants[0], arm('thin', 20, false), arm('ok', 500, true), arm('old', 500), arm('never shown', 0, false)] })).toEqual(['thin']);
   });
   it('counts days left', () => {
     const now = Date.parse('2026-01-10T00:00:00Z');

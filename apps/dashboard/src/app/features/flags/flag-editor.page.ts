@@ -1,9 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, Injector, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
 import { Plus, Trash2 } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 import { CohortLite, FlagResult, FlagRow, FlagsApi } from '../../core/api-product';
+import { focusFirstError } from '../../core/forms';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
@@ -40,16 +41,19 @@ import { patchAt, removeAt } from '../../core/list';
         @if (failed()) {
           <st-empty-state [title]="t('flags.loadError')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
         } @else if (tab() === 'history' && row()) {
-          <st-flag-history [projectId]="project()!" [flag]="row()!" [canWrite]="canWrite()" (rolledBack)="applyRow($event)" />
+          <st-flag-history [projectId]="project()!" [flag]="row()!" [cohorts]="cohorts()" [canWrite]="canWrite()" (rolledBack)="applyRow($event)" />
         } @else {
           <!-- st-skeleton is display:block, so the page gap does not reach these blocks: this wrapper spaces them -->
           <div class="stack body">
           @if (!canWrite()) { <p class="notice small" role="status">{{ readOnlyText() }}</p> }
           @if (errors()['']; as g) { <p class="err" role="alert">{{ g }}</p> }
           <form class="stack" (submit)="$event.preventDefault(); save()" novalidate>
+            <!-- read-only for this role: every field, not only Save -->
+            <fieldset class="stack bare" [disabled]="!canWrite()">
             <section class="card stack"><h2>{{ t('flags.section.general') }}</h2>
               <div class="grid-cards">
-                <st-input [label]="t('flags.key')" [value]="form().key" [error]="err('key')" (valueChange)="set({ key: $event })" [required]="true" autocomplete="off" />
+                <!-- the key is what the SDKs ask for: it cannot change once the flag exists -->
+                <fieldset class="bare" [disabled]="!isNew()"><st-input [label]="t('flags.key')" [value]="form().key" [error]="err('key')" (valueChange)="set({ key: $event })" [required]="true" autocomplete="off" /></fieldset>
                 <st-input [label]="t('flags.name')" [value]="form().name" (valueChange)="set({ name: $event })" />
                 @if (isNew()) { <st-select [label]="t('flags.env')" [options]="envOptions" [value]="form().environment" (valueChange)="set({ environment: $any($event) })" /> }
               </div>
@@ -75,7 +79,7 @@ import { patchAt, removeAt } from '../../core/list';
               @for (v of form().variants; track $index; let i = $index) {
                 <div class="vrow">
                   <st-input [label]="t('flags.variantKey')" [value]="v.key" (valueChange)="setVariant(i, { key: $event })" />
-                  <st-input [label]="t('flags.weight')" inputmode="numeric" [value]="'' + v.weight" (valueChange)="setVariant(i, { weight: +$event || 0 })" />
+                  <st-input [label]="t('flags.weight')" inputmode="decimal" [value]="v.weight" (valueChange)="setVariant(i, { weight: $event })" />
                   <button st-button variant="ghost" size="sm" type="button" [attr.aria-label]="t('flags.removeVariant')" (click)="removeVariant(i)"><st-icon [icon]="trash" [size]="16" /></button>
                 </div>
               }
@@ -107,6 +111,7 @@ import { patchAt, removeAt } from '../../core/list';
               </div>
               @if (err('scheduleOff') || err('dependsOn'); as e) { <p class="err small" role="alert">{{ e }}</p> }
             </section>
+            </fieldset>
 
             <div class="actions row">
               <button st-button variant="primary" type="submit" [loading]="saving()" [disabled]="!canWrite() || (!dirty() && !isNew())">{{ t('flags.save') }}</button>
@@ -154,6 +159,8 @@ import { patchAt, removeAt } from '../../core/list';
     .range input { flex: 1; accent-color: var(--primary); min-height: var(--hit); } .range .row { flex-wrap: nowrap; } output { min-width: 5ch; text-align: right; }
     .actions { justify-content: flex-start; }
     .body { gap: var(--sp-5); }
+    .bare { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .bare:disabled { --control-bg: transparent; --border-strong: var(--border); } /* fields that cannot be edited lose their box, the text keeps its contrast */
     /* key, weight and remove stay on one line, even on a phone (a weight is at most 3 digits) */
     .vrow, .prow { display: grid; grid-template-columns: minmax(0, 24rem) 6.5rem auto; gap: var(--sp-2); align-items: end; justify-content: start; }
     .prow { grid-template-columns: minmax(0, 24rem) auto; }
@@ -176,6 +183,8 @@ export class FlagEditorPage {
   protected readonly ws = inject(Workspace);
   private readonly api = inject(FlagsApi);
   private readonly router = inject(Router);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
   private readonly toasts = inject(Toasts);
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
@@ -242,8 +251,8 @@ export class FlagEditorPage {
   protected applyRow(r: FlagRow): void { this.reset(rowToForm(r), r); this.tab.set('edit'); this.errors.set({}); }
 
   protected set(p: Partial<FlagForm>): void { this.form.update((f) => ({ ...f, ...p })); }
-  protected setVariant(i: number, p: Partial<{ key: string; weight: number }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
-  protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: 0 }] })); }
+  protected setVariant(i: number, p: Partial<{ key: string; weight: string }>) { this.form.update((f) => ({ ...f, variants: patchAt(f.variants, i, p) })); }
+  protected addVariant() { this.form.update((f) => ({ ...f, variants: [...f.variants, { key: f.variants.length ? '' : 'control', weight: '0' }] })); }
   protected removeVariant(i: number) {
     // Groups forced onto the removed variant (and its payload) would be refused by the server with an error the form cannot show: clean them here.
     this.form.update((f) => {
@@ -256,7 +265,7 @@ export class FlagEditorPage {
   protected equalize() {
     this.form.update((f) => {
       const n = f.variants.length, base = Math.floor((100 / n) * 100) / 100;
-      return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base })) };
+      return { ...f, variants: f.variants.map((v, i) => ({ ...v, weight: String(i === n - 1 ? Math.round((100 - base * (n - 1)) * 100) / 100 : base) })) };
     });
   }
   protected setPayload(i: number, p: Partial<{ key: string; json: string }>) { this.form.update((f) => ({ ...f, payloads: patchAt(f.payloads, i, p) })); }
@@ -274,7 +283,7 @@ export class FlagEditorPage {
   protected save(): void {
     const { errors } = formToWrite(this.form());
     this.errors.set(errors);
-    if (Object.keys(errors).length) { this.toasts.show(this.t('flags.invalid'), 'error'); return; }
+    if (Object.keys(errors).length) { this.toasts.show(this.t('flags.invalid'), 'error'); this.showError(); return; }
     if (this.form().environment === 'prod') this.confirmSave.set(true); else void this.submit();
   }
 
@@ -292,12 +301,15 @@ export class FlagEditorPage {
         this.baseline = JSON.stringify(f);
         await this.router.navigate(['/flags', r.id], { queryParams: this.filters.params(), replaceUrl: true });
       } else {
-        const r = await firstValueFrom(this.api.update(p, id, write));
+        const r = await firstValueFrom(this.api.update(p, id, { ...write, expectedVersion: this.row()?.version }));
         this.toasts.show(this.t('flags.saved'), 'success');
         if (gen === this.gen) this.reset(rowToForm(r), r);
       }
     } catch (e) { if (gen === this.gen) this.failure(e); } finally { this.saving.set(false); }
   }
+
+  /** The form is several screens long: the first field in error (or the message at the top) is brought into view. */
+  private showError(): void { afterNextRender(() => focusFirstError(this.host), { injector: this.injector }); }
 
   private failure(e: unknown): void {
     if (e instanceof HttpErrorResponse && e.status === 400) {
@@ -306,8 +318,8 @@ export class FlagEditorPage {
       for (const m of msgs) { const { path, text } = serverErrorField(m); out[path] = text; }
       // Whatever field the message maps to, the user must see that the save was refused (some paths have no input to show it).
       out[''] ||= msgs.join(' · ');
-      this.errors.set(out);
-    } else if (e instanceof HttpErrorResponse && e.status === 409) { this.errors.set({ '': this.t('flags.conflict') }); }
+      this.errors.set(out); this.showError();
+    } else if (e instanceof HttpErrorResponse && e.status === 409) { this.errors.set({ '': this.t('flags.conflict') }); this.showError(); }
     else this.toasts.show(this.t(e instanceof HttpErrorResponse && e.status === 403 ? 'flags.forbidden' : 'flags.saveFailed'), 'error');
   }
 
@@ -340,13 +352,14 @@ export class FlagEditorPage {
     try { properties = JSON.parse(this.props().trim() || '{}'); } catch { properties = null; }
     // The server wants an object: a number, a list or null would come back as a 400 about something the user did not type.
     if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) { this.result.set(null); this.evalError.set(this.t('flags.err.json')); return; }
+    if (!this.distinctId() || this.distinctId().length > 200) { this.result.set(null); this.evalError.set(this.t('flags.err.distinctId')); return; }
     this.evalError.set(''); this.result.set(null); this.evaluating.set(true);
     try { this.result.set(await firstValueFrom(this.api.evaluate(p, this.id(), this.distinctId(), properties as Record<string, unknown>))); }
     catch (e) {
-      // A refused request says why (a 400, or a 429: the preview is throttled per user id, the message says when to retry); any other failure
+      // The preview is throttled per user id: say when to retry (the server's own text is in English). Any other failure
       // must not look like a result ("excluded"): nothing is shown but the error.
-      const msg = e instanceof HttpErrorResponse && (e.status === 400 || e.status === 429) ? [e.error?.message].flat().filter((m): m is string => typeof m === 'string').join(' ') : '';
-      this.evalError.set(msg || this.t('flags.evalFailed'));
+      const wait = e instanceof HttpErrorResponse && e.status === 429 ? Number(e.error?.retryAfter) : 0;
+      this.evalError.set(wait > 0 ? this.t('flags.evalThrottled', { n: Math.ceil(wait) }) : this.t('flags.evalFailed'));
     } finally { this.evaluating.set(false); }
   }
 }

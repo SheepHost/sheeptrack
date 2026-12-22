@@ -15,7 +15,7 @@ const guide: Guide = {
 - **Environnement** : \`prod\` ou \`dev\`. Le même nom de clé peut exister dans les deux, avec des réglages séparés.
 - Un nouveau flag est **inactif**, avec un déploiement de 100 %. Tant qu'il est inactif, il vaut « faux » pour tout le monde.
 
-Le SDK lit l'environnement avec lequel il a été initialisé : option \`environment\`, ou \`data-env="dev"\` sur la balise script. Sans rien, c'est \`prod\`.
+Le SDK lit l'environnement avec lequel il a été initialisé : option \`environment\`, ou \`data-env="dev"\` sur la balise script. Sans rien, c'est l'**Environnement par défaut** du projet ([Paramètres, Projet](/settings/project)), \`prod\` sauf si vous l'avez changé.
 
 Dans le code (balise script) :
 
