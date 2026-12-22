@@ -73,7 +73,7 @@ describe('flag model', () => {
     expect(diffSnapshots(null, a).map((d) => d.field)).not.toContain('scheduleOn');
   });
   it('writes a history value for the reader, not as JSON', () => {
-    const w = { t: (k: string, p?: Record<string, string | number>) => (p ? `${k}(${p['n']})` : k), date: (s: string) => `<${s}>`, number: String };
+    const w = { t: (k: string, p?: Record<string, string | number>) => (p ? `${k}(${p['n']})` : k), date: (s: string) => `<${s}>`, number: String, pctSign: () => ' %' };
     const text = (f: string, v: unknown) => fieldText(f, v, w, [{ id: 'c1', name: 'Payants' }]);
     expect(text('active', false)).toBe('flags.off');
     expect(text('serverOnly', true)).toBe('flags.yes');

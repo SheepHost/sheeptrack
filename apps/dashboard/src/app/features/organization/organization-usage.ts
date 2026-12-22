@@ -88,7 +88,7 @@ export class OrganizationUsage {
   protected readonly dailyKey = signal<string>('events');
   protected readonly dailyOptions = computed(() => DAILY.map((m) => ({ value: m.key, label: this.t('org.usage.' + m.key) })));
   protected readonly daily = computed(() => (this.data() ? dailySeries(this.data()!, this.dailyKey() as DailyKey, this.i18n.lang()) : { labels: [], values: [] }));
-  protected readonly pct = (v: number) => `${v} %`;
+  protected readonly pct = (v: number) => `${v}${this.i18n.pctSign()}`;
   private readonly percents = computed(() => (this.data() ? usagePercents(this.data()!) : []));
   protected readonly chartLabels = computed(() => this.percents().map((p) => this.t('org.usage.' + p.key)));
   protected readonly chartSeries = computed(() => (this.percents().length ? [{ name: this.t('org.usage.chartSeries'), values: this.percents().map((p) => p.pct) }] : []));

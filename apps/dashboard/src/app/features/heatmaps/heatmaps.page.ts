@@ -50,7 +50,7 @@ const HEAT_TABS = ['clicks', 'scroll', 'frustration'] as const;
           <st-analysis-state [loading]="scroll.loading()" [error]="scroll.error()" [hasData]="!!scroll.data() || !pattern().trim()" [empty]="!pattern().trim() || scroll.data()?.total === 0" [emptyTitle]="emptyTitle()" [emptyText]="pattern().trim() ? t('heatmaps.emptyText') : t('heatmaps.pickText')" (retry)="scroll.reload()">
             <div class="stats">
               <st-stat [label]="t('heatmaps.views')" [value]="scroll.data()?.total ?? 0" />
-              @for (k of [25, 50, 75, 100]; track k) { <st-stat [label]="t('heatmaps.reached', { n: k })" [value]="round(reach(k) * 100)" suffix="%" /> }
+              @for (k of [25, 50, 75, 100]; track k) { <st-stat [label]="t('heatmaps.reached', { n: k })" [value]="round(reach(k) * 100)" [suffix]="i18n.pctSign()" /> }
             </div>
             <section class="card"><header class="card-head"><h2>{{ t('heatmaps.scrollDepth') }}</h2></header>
               <st-series-chart [label]="t('heatmaps.scrollDepth')" [labels]="depthLabels()" [series]="depthSeries()" kind="area"[loading]="scroll.loading()" [formatter]="pctFmt" /></section>
@@ -131,7 +131,7 @@ export class HeatmapsPage {
   /** Recorded document size reported by the player ('page' view), for the snapshot `key`. */
   protected readonly pageSize = signal<{ key: string; width: number; height: number } | null>(null);
   protected readonly failedKey = signal('');
-  protected readonly pctFmt = (v: number) => `${Math.round(v)}%`;
+  protected readonly pctFmt = (v: number) => `${Math.round(v)}${this.i18n.pctSign()}`;
   protected readonly round = (n: number) => Math.round(n * 10) / 10;
   protected readonly tabs = computed(() => HEAT_TABS.map((v) => ({ value: v, label: this.t('heatmaps.tab.' + v) })));
   /** Without a page behind it, a phone's heatmap is drawn on a phone-wide sheet rather than stretched to the stage. */
@@ -178,7 +178,7 @@ export class HeatmapsPage {
   protected readonly received = everReceived(() => this.pages.data()?.length === 0);
   /** Bins of the device on screen only: the previous device's stay in `clicks` until the next answer, on another grid. */
   protected readonly heatBlobs = computed(() => { const c = this.clicks.data(); return c && c.device === this.dev() ? blobs(c.points, c.grid) : []; });
-  protected readonly depthLabels = computed(() => (this.scroll.data()?.depth ?? []).map((d) => `${d.pct}%`));
+  protected readonly depthLabels = computed(() => (this.scroll.data()?.depth ?? []).map((d) => `${d.pct}${this.i18n.pctSign()}`));
   protected readonly depthSeries = computed(() => [{ name: this.t('heatmaps.reachedShare'), values: (this.scroll.data()?.depth ?? []).map((d) => d.share * 100) }]);
   protected reach = (k: number) => reachedAt(this.scroll.data()?.depth ?? [], k);
 
@@ -191,7 +191,7 @@ export class HeatmapsPage {
     { key: 'sessions', label: this.t('ana.sessions'), num: true, narrow: 'hide' as const }, { key: 'top', label: this.t('heatmaps.topElements'), narrow: 'hide' as const },
   ]);
   protected readonly frusRows = computed(() => (this.frus.data() ?? []).map((f) => ({ ...f, top: f.selectors.slice(0, 3).map((s) => `${s.selector} (${s.rageClicks + s.deadClicks + s.errorClicks})`).join(', ') })));
-  protected readonly pct = inject(I18n).pct;
+  protected readonly pct = this.i18n.pct;
 
   constructor() {
     effect(() => { if (this.pattern()) this.showSnapshot.set(true); });

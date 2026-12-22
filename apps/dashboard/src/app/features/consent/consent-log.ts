@@ -108,7 +108,7 @@ export class ConsentLog {
 
   protected readonly countryError = signal(false);
   protected sourceLabel(s: string): string { const k = 'consent.log.src.' + s, v = this.t(k); return v === k ? s : v; }
-  protected pct(x: number): string { return `${this.i18n.number(x * 100, 0)} %`; }
+  protected pct(x: number): string { return `${this.i18n.number(x * 100, 0)}${this.i18n.pctSign()}`; }
 
   private query(): ConsentLogQuery {
     const v = Number(this.version());

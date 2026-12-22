@@ -110,7 +110,7 @@ test('a stopped experiment can be deleted after a confirmation, a running one ca
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto('/experiments/A');
-  await expect(page.getByRole('alert')).toContainText('control 50 % (70 %), variant_b 50 % (30 %)');
+  await expect(page.getByRole('alert')).toContainText('control 50% (70%), variant_b 50% (30%)');
   await expect(page.getByRole('button', { name: 'Stop', exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
   status = 'stopped';

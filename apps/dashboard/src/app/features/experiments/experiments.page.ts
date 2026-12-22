@@ -50,7 +50,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
         <st-select [label]="t('exp.flag')" [options]="flagOptions()" [value]="form().flagId" (valueChange)="set({ flagId: $event })" />
         @if (err('flagId'); as e) { <p class="err small" role="alert">{{ e }}</p> }
         @if (selected(); as f) {
-          <p class="small muted">{{ t('exp.split') }} @for (v of f.variants; track v.key) { <span class="mono">{{ v.key }} {{ v.weight }}%</span>&nbsp; }</p>
+          <p class="small muted">{{ t('exp.split') }} @for (v of f.variants; track v.key) { <span class="mono">{{ v.key }} {{ v.weight }}{{ i18n.pctSign() }}</span>&nbsp; }</p>
         } @else if (!multi().length) { <p class="small muted">{{ t('exp.noMultivariate') }}</p> }
         <st-segmented [label]="t('exp.goal')" [options]="goals()" [value]="form().kind" (valueChange)="set({ kind: $any($event) })" />
         @if (form().kind === 'event') {

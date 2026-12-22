@@ -163,10 +163,10 @@ export function diffSnapshots(before: FlagSnapshot | null, after: FlagSnapshot |
     .filter((d) => before || d.after);
 }
 
-export interface Words { t: (key: string, p?: Record<string, string | number>) => string; date: (iso: string) => string; number: (n: number) => string }
+export interface Words { t: (key: string, p?: Record<string, string | number>) => string; date: (iso: string) => string; number: (n: number) => string; pctSign: () => string }
 /** A field of a flag as the editor names it: "actif", "50 %", "Groupe 1 : country est parmi FR, ES". Anything of an unexpected shape stays JSON. */
 export function fieldText(field: string, v: unknown, w: Words, cohorts: { id: string; name: string }[] = []): string {
-  const pct = (n: number) => `${w.number(n)} %`;
+  const pct = (n: number) => `${w.number(n)}${w.pctSign()}`;
   if (field === 'active') return w.t(v ? 'flags.on' : 'flags.off');
   if (typeof v === 'boolean') return w.t(v ? 'flags.yes' : 'flags.no');
   if (field === 'rolloutPercent' && typeof v === 'number') return pct(v);

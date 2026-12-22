@@ -228,7 +228,7 @@ export class ExperimentPage {
     });
   }
 
-  protected pct(x: number, d = 2): string { return `${this.i18n.number(x * 100, d)} %`; }
+  protected pct(x: number, d = 2): string { return `${this.i18n.number(x * 100, d)}${this.i18n.pctSign()}`; }
 
   /** One decimal, and none when it is zero: 95, 97.5. */
   protected short(x: number): string { return this.i18n.number(+x.toFixed(1)); }
@@ -238,7 +238,7 @@ export class ExperimentPage {
   /** "control 65 % (50 %)": the share each variant got, and the one its weight asks for. */
   protected split(a: ExperimentAnalysis): string {
     const n = this.exposed(), want = a.sampleRatio?.expected ?? {};
-    return a.variants.map((v) => `${v.variant} ${this.short((100 * v.exposed) / n)} % (${this.short(100 * (want[v.variant] ?? 0))} %)`).join(', ');
+    return a.variants.map((v) => `${v.variant} ${this.short((100 * v.exposed) / n)}${this.i18n.pctSign()} (${this.short(100 * (want[v.variant] ?? 0))}${this.i18n.pctSign()})`).join(', ');
   }
 
   /** Bumped on every load: an answer for an experiment that is no longer on screen is dropped. */

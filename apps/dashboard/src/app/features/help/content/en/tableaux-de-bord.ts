@@ -34,14 +34,11 @@ The "Open →" link reopens the analysis in its own screen with its settings, so
     },
     {
       id: 'period',
-      title: 'The period is saved with the widget',
-      body: `A widget keeps the analysis settings **as they were when added**, top bar filters included: period, environment, app version.
+      title: 'The period is the one at the top of the page',
+      body: `Every widget of a dashboard is computed with the filters of the top bar: period, environment, app version. Change the period, and every widget changes.
 
-- Relative periods (24 hours, last 7, 30 or 90 days) stay relative: the widget always shows the latest days up to now.
-- "Last hour" and "Custom range" are saved with fixed dates. The widget then always shows the same range.
-- Changing the period at the top of a dashboard page does not change the widgets.
-
-To change a widget's period, open it ("Open →"), adjust the analysis, add it again, then delete the old widget.`,
+- The rest of the analysis (events, steps, property filters) comes from the settings saved with the widget.
+- The period chosen when the widget was added is therefore not the one shown on the dashboard.`,
     },
     {
       id: 'annotations',
@@ -52,7 +49,7 @@ To change a widget's period, open it ("Open →"), adjust the analysis, add it a
 2. Pick the **Date**, type the note (500 characters at most), save.
 3. A marker appears at that date on trend charts, in dashboards and on the Trends page; its note shows on hover.
 
-Annotations belong to the project, not to a dashboard. They are dated to the day (midnight UTC) and can be deleted with ×.`,
+Annotations belong to the project, not to a dashboard. They are dated to the day (midnight in the project's time zone) and can be deleted with ×.`,
     },
     {
       id: 'limits',

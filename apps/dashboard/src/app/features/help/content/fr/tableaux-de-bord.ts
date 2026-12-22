@@ -34,14 +34,11 @@ Le lien « Ouvrir → » rouvre l'analyse dans son écran avec ses réglages, po
     },
     {
       id: 'period',
-      title: 'La période est enregistrée avec le widget',
-      body: `Un widget garde les réglages de l'analyse **au moment de l'ajout**, filtres de la barre du haut compris : période, environnement, version de l'application.
+      title: 'La période est celle du haut de la page',
+      body: `Tous les widgets d'un tableau de bord sont calculés avec les filtres de la barre du haut : période, environnement, version de l'application. Changez la période, et tous les widgets changent.
 
-- Les périodes relatives (24 heures, 7, 30 ou 90 derniers jours) restent relatives : le widget montre toujours les derniers jours depuis maintenant.
-- « Dernière heure » et « Période personnalisée » sont enregistrées avec des dates fixes. Le widget montre alors toujours la même plage.
-- Changer la période en haut de la page d'un tableau de bord ne modifie pas les widgets.
-
-Pour changer la période d'un widget, ouvrez-le (« Ouvrir → »), réglez l'analyse, ajoutez-la de nouveau puis supprimez l'ancien widget.`,
+- Le reste de l'analyse (événements, étapes, filtres sur les propriétés) vient des réglages enregistrés avec le widget.
+- La période choisie au moment de l'ajout n'est donc pas celle affichée sur le tableau de bord.`,
     },
     {
       id: 'annotations',
@@ -52,7 +49,7 @@ Pour changer la période d'un widget, ouvrez-le (« Ouvrir → »), réglez l'an
 2. Choisissez la **Date**, saisissez la note (500 caractères au plus), enregistrez.
 3. Un repère apparaît à cette date sur les graphiques de tendances, dans le tableau de bord et dans la page Tendances ; sa note s'affiche au survol.
 
-Les annotations appartiennent au projet, pas à un tableau de bord. Elles sont datées au jour près (minuit UTC) et supprimables avec ×.`,
+Les annotations appartiennent au projet, pas à un tableau de bord. Elles sont datées au jour près (minuit dans le fuseau du projet) et supprimables avec ×.`,
     },
     {
       id: 'limits',

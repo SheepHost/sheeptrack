@@ -64,7 +64,7 @@ import { patchAt, removeAt } from '../../core/list';
             <section class="card stack"><h2>{{ t('flags.section.rollout') }}</h2>
               <label class="range"><span class="small">{{ t('flags.rollout') }}</span>
                 <span class="row"><input type="range" min="0" max="100" step="1" [value]="form().rollout" (input)="set({ rollout: +$any($event.target).value })" [attr.aria-label]="t('flags.rollout')" />
-                  <output class="num mono">{{ form().rollout }} %</output></span></label>
+                  <output class="num mono">{{ form().rollout }}{{ i18n.pctSign() }}</output></span></label>
               @if (err('rollout'); as e) { <p class="err small" role="alert">{{ e }}</p> }
               <p class="small muted">{{ t('flags.rolloutHint') }}</p>
             </section>
@@ -140,7 +140,7 @@ import { patchAt, removeAt } from '../../core/list';
                 @for (r of reach(); track $index) {
                   <li><span class="small">{{ t('flags.reach', { n: $index + 1, p: r.percent }) }}</span>
                     <span class="bar" aria-hidden="true"><i [style.transform]="'scaleX(' + r.percent / 100 + ')'"></i></span>
-                    @if (r.variants.length) { <span class="small muted mono">@for (v of r.variants; track v.key) { {{ v.key }} {{ v.percent }}% · }</span> }</li>
+                    @if (r.variants.length) { <span class="small muted mono">@for (v of r.variants; track v.key) { {{ v.key }} {{ v.percent }}{{ i18n.pctSign() }} · }</span> }</li>
                 }
               </ul>
             </section>
@@ -186,7 +186,7 @@ export class FlagEditorPage {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
   private readonly toasts = inject(Toasts);
-  private readonly i18n = inject(I18n);
+  protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly plus = Plus;
   protected readonly trash = Trash2;

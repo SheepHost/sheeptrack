@@ -89,5 +89,5 @@ export class ExpCharts {
   }
   protected readonly clip = clipLabel;
   protected h(n: number): number { return n * ROW; }
-  protected pct(x: number, digits = 2): string { return `${this.i18n.number(x * 100, digits)} %`; }
+  protected pct(x: number, digits = 2): string { return `${this.i18n.number(x * 100, digits)}${this.i18n.pctSign()}`; }
 }
