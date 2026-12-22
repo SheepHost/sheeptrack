@@ -51,3 +51,5 @@ Everything the community reads is written in English: pull request titles and de
 Commit messages and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `chore:`, and `feat!:` or a `BREAKING CHANGE:` footer for a breaking change.
 
 Releases of the npm packages (`@sheeptrack/web`, `@sheeptrack/cli`) are automatic. [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`) reads the commits merged into `main` and keeps a "release" pull request up to date with the version bump and the changelog. Merging that pull request creates the tag and the GitHub release, and the workflow then publishes the package to npm. It needs an `NPM_TOKEN` repository secret (an npm automation token).
+
+The Android SDK (`sdks/android`) is released the same way: merging its release pull request creates the `android-v*` tag, and [JitPack](https://jitpack.io) builds the library from that tag the first time someone asks for it.

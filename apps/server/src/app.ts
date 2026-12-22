@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { LIMITS } from '@sheeptrack/protocol';
 import { AppModule } from './app.module.js';
 import { config, secureCookies } from './config.js';
+import { jsonBody } from './cohorts/member-list-body.js';
 import { TenantContext } from './core/tenant-context.js';
 import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 import { frontOffice } from './front-office.js';
@@ -112,7 +113,7 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   app.use('/api/v1/billing/webhook', express.raw({ type: () => true, limit: '1mb' })); // signature covers the exact bytes
   app.use('/api/v1/github/webhook', express.raw({ type: () => true, limit: '1mb' })); // same: HMAC over the raw body, JSON or form-encoded
   app.use('/scim', scimJson);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(jsonBody('1mb'));
   app.use(cookieParser());
   // After the body parsers, which can lose the async context.
   app.use((_req: Request, _res: Response, next: NextFunction) => TenantContext.run(next));

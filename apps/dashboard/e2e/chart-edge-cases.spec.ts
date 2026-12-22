@@ -23,6 +23,7 @@ async function mockApi(page: Page, extra: Handler, timezone = 'UTC'): Promise<vo
     if (path === '/api/v1/me') out = me;
     else if (path === '/api/v1/organizations') out = me.organizations;
     else if (path === '/api/v1/projects') out = [{ ...project, timezone }];
+    else if (path === `${P}/events`) out = [{ id: 'e1' }]; // a project that did receive something: its empty charts are not the "install the SDK" state
     else if (path === '/api/v1/organizations/org-1') out = { id: 'org-1', name: 'Test organization', plan: null };
     else { const x = extra(path, body, route); if (x !== undefined) out = x; }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(out) });
@@ -146,6 +147,6 @@ test.describe('annotations', () => {
     await page.getByRole('button', { name: 'Save' }).click();
     await expect.poll(() => posted.length).toBe(1);
     expect(posted[0]['ts']).toBe('2026-11-24T05:00:00.000Z'); // midnight in New York, not 19:00 the evening before
-    await expect(page.locator('.notes li').first()).toContainText('2026-11-24');
+    await expect(page.locator('.notes li').first()).toContainText('Nov 24, 2026');
   });
 });

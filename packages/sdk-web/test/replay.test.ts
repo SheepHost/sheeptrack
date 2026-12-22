@@ -56,6 +56,16 @@ it('cleans the page href of Meta events', async () => {
   expect(chunks.join('')).toContain('/p?a=1');
 });
 
+it('an SVG <use> keeps the id it points to; any other fragment is dropped, whatever holds it', () => {
+  const node = (tagName: string, href: string) => ({ tagName, attributes: { href } as Record<string, string>, childNodes: [] });
+  const use = node('use', '#icon-cart'), route = node('a', '#/reset?token=SECRET'), callback = node('a', '#access_token=SECRET'), jwt = node('a', '#eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP'), page = node('a', '/p#frag');
+  scrubEvent({ type: 2, data: { node: { childNodes: [use, route, callback, jwt, page] } } }, []);
+  expect(use.attributes.href).toBe('#icon-cart');
+  const href = (u: string) => new URL(u, location.href).href;
+  for (const n of [route, callback, jwt]) expect(n.attributes.href).toBe(href('').replace(/#.*$/, ''));
+  expect(page.attributes.href).toBe(href('/p'));
+});
+
 it('stop() (consent withdrawn) sends nothing, pause() flushes', async () => {
   document.body.innerHTML = '<p>hi</p>';
   const chunks: string[] = [], beacons: string[] = [];
@@ -245,6 +255,70 @@ it('#79: a stylesheet over 1000 characters is not scanned (bounded, like other a
   const ev = { type: 3, data: { source: 0, adds: [], removes: [], texts: [], attributes: [{ id: 7, attributes: { _cssText: css } }] } };
   scrubEvent(ev, []);
   expect(ev.data.attributes[0].attributes._cssText).toBe(css);
+});
+
+it('an <input> button keeps its label (snapshot, mutation, change of value); typed values and an address in a label do not', async () => {
+  document.body.innerHTML = `<form><input type="submit" value="Pay now"><input type="BUTTON" value="Go back"><input type="reset" value="Start over">
+    <input type="submit" value="Continue as jane.doe@example.com"><input type="text" value="typed secret"><input value="no type"></form>`;
+  const chunks: string[] = [];
+  const h = start(ctxFor(chunks));
+  document.body.insertAdjacentHTML('beforeend', '<input type="submit" value="Added later"><input type="text" value="late secret">');
+  document.querySelector('input')!.setAttribute('value', 'Paying');
+  document.querySelector('[type=text]')!.setAttribute('value', 'changed secret');
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  for (const s of ['Pay now', 'Go back', 'Start over', 'Added later', 'Paying']) expect(all, s).toContain(s);
+  for (const s of ['jane.doe', 'typed secret', 'no type', 'late secret', 'changed secret']) expect(all, s).not.toContain(s);
+});
+
+it('the label of an <input> button is masked where the page masks its text: data-pt-mask, the project\'s selector, a shadow root in it, changes and added nodes', async () => {
+  document.body.innerHTML = `<form><input type="submit" value="PLAIN one"></form>
+    <div data-pt-mask><input type="submit" id="m" value="HIDE snapshot"><div id="host"></div></div>
+    <div class="private"><p><input type="button" id="s" value="HIDE selector"></p></div><input type="reset" data-pt-mask value="HIDE itself"><p class="rr-mask"><input type="submit" value="HIDE rr"></p>
+    <input type="submit" id="p" value="PLAIN two">`;
+  document.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML = '<input type="submit" value="HIDE shadow">';
+  const chunks: string[] = [];
+  const base = ctxFor(chunks);
+  const h = start({ ...base, cfg: { ...base.cfg, mask: { ...base.cfg.mask, text_selector: '.private' } } });
+  document.querySelector('[data-pt-mask]')!.insertAdjacentHTML('beforeend', '<input type="submit" value="HIDE added">');
+  document.querySelector('.private')!.insertAdjacentHTML('beforeend', '<b><input type="reset" value="HIDE nested"></b>');
+  document.body.insertAdjacentHTML('beforeend', '<input type="submit" value="PLAIN added">');
+  document.getElementById('m')!.setAttribute('value', 'HIDE attribute');
+  document.getElementById('s')!.setAttribute('value', 'HIDE attribute too');
+  document.getElementById('p')!.setAttribute('value', 'PLAIN attribute');
+  await vi.advanceTimersByTimeAsync(10);
+  (document.getElementById('m') as HTMLInputElement).value = 'HIDE property';
+  (document.getElementById('p') as HTMLInputElement).value = 'PLAIN property';
+  await vi.advanceTimersByTimeAsync(5000);
+  h.pause();
+  await vi.advanceTimersByTimeAsync(10);
+  const all = chunks.join('');
+  for (const s of ['PLAIN one', 'PLAIN two', 'PLAIN added', 'PLAIN attribute', 'PLAIN property']) expect(all, s).toContain(s);
+  expect(all).not.toContain('HIDE');
+});
+
+it('a button whose node is not known is masked', () => {
+  const button = () => ({ tagName: 'input', id: 987654, attributes: { type: 'submit', value: 'Pay now' }, childNodes: [] });
+  const ev = { type: 3, data: { source: 0, adds: [{ node: button() }], attributes: [{ id: 987654, attributes: { value: 'Pay now' } }] } };
+  scrubEvent(ev, []);
+  expect(JSON.stringify(ev)).not.toContain('Pay now');
+  const input = (id: number) => scrubEvent({ type: 3, data: { source: 5, id, text: 'some text' } }, []).data.text;
+  expect(input(-1)).toBe('********');
+  expect(input(987654)).toBe('some text'); // from a cross-origin iframe, which has scrubbed it already
+});
+
+it('an inline style keeps its rules and asset names; addresses and JWTs in it are replaced in place, in a snapshot and in changes', () => {
+  const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVP';
+  const css = `width:40px;background:url(/logo@2x.png);--u:"jane.doe@example.com";mask:url(/a?t=${jwt});cursor:url(/u/jane.doe@example.com.png)`;
+  const clean = 'width:40px;background:url(/logo@2x.png);--u:"[email]";mask:url(/a?t=[jwt]);cursor:url(/u/[email])';
+  const el = { tagName: 'div', attributes: { style: css }, childNodes: [] };
+  scrubEvent({ type: 2, data: { node: { childNodes: [el] } } }, []);
+  expect(el.attributes.style).toBe(clean);
+  const ev = { type: 3, data: { source: 0, adds: [], attributes: [{ id: 1, attributes: { style: css } }, { id: 2, attributes: { style: { color: 'red', gap: false, background: 'url(/u/jane.doe@example.com)', mask: [`url(/a?t=${jwt})`, 'important'] } } }] } };
+  scrubEvent(ev, []);
+  expect(ev.data.attributes.map((a) => a.attributes.style)).toEqual([clean, { color: 'red', gap: false, background: 'url(/u/[email])', mask: ['url(/a?t=[jwt])', 'important'] }]);
 });
 
 it('a very long attribute (base64, inline style) is not scanned: recording stays fast', async () => {

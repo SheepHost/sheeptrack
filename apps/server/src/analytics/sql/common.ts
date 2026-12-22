@@ -1,4 +1,5 @@
 import { hasUnstorableText } from '../../core/text.js';
+import { localDay, shiftDays, startOfDay } from '../../core/timezone.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
 export const { sql, join, empty, raw } = Prisma;
@@ -128,9 +129,17 @@ export function whereSql(s: Scope, f: Filters, extra: Sql[] = [], facts = false)
   return and([...c, ...extra]);
 }
 
-/** Same period shifted back by its own length (comparison with the previous period). */
-export function previousPeriod(f: Filters): Filters {
+/**
+ * The period to compare with. A period of days (a day or more, from a midnight of the project's zone) moves back by the calendar days it
+ * touches, so both start at midnight, and one still running is compared up to the same time of day. Any other moves back by its own length.
+ * Same rule as `previousBounds` in the dashboard.
+ */
+export function previousPeriod(f: Filters, tz: string): Filters {
   const len = f.to.getTime() - f.from.getTime();
+  if (len >= 23 * 3600_000 && startOfDay(f.from, tz).getTime() === f.from.getTime()) { // 23 h: the day the clocks go forward
+    const days = (Date.parse(localDay(new Date(f.to.getTime() - 1), tz)) - Date.parse(localDay(f.from, tz))) / 86400_000 + 1;
+    return { ...f, from: shiftDays(f.from, -days, tz), to: shiftDays(f.to, -days, tz) };
+  }
   return { ...f, from: new Date(f.from.getTime() - len), to: new Date(f.from.getTime()) };
 }
 
@@ -152,5 +161,12 @@ export const hostSql = (u: Sql): Sql => sql`st_url_host(${u})`;
  * Sorts the statement really needs (window functions, ORDER BY) still happen: this only makes the alternatives look expensive.
  */
 export const preferHash = (run: Run) => run(sql`SELECT set_config('enable_sort', 'off', true), set_config('enable_mergejoin', 'off', true)`);
+
+/**
+ * For statements that join per-user CTEs (funnel stages, exposures and conversions). The planner guesses that such a CTE returns one row
+ * and picks a nested loop, which reads, or computes again, the other side for each user: the time grows with the square of the users.
+ * Every join of these statements has an equality to hash on.
+ */
+export const avoidNestedLoops = (run: Run) => run(sql`SELECT set_config('enable_nestloop', 'off', true)`);
 
 export const num = (v: unknown): number => (v === null || v === undefined ? 0 : Number(v));

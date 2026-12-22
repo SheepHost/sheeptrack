@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
-import { GlobalFilters } from '../../core/filters';
+import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
@@ -49,7 +49,7 @@ const RECENT = 5;
       </div>
 
       @if (data.error()) {
-        <st-load-error (retry)="data.reload()" />
+        <st-load-error (retry)="refresh()" />
       } @else if (empty() && received()) {
         <st-empty-state [title]="t('observe.filtered')" [description]="t('observe.filteredHint')">
           <button st-button variant="primary" type="button" (click)="filters.set(wide)">{{ t('observe.widen') }}</button>
@@ -224,6 +224,8 @@ const RECENT = 5;
     .val { display: inline-block; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     /* share of the busiest page, in the accent at reduced opacity (decorative: the number beside it is the data) */
     .bar { display: inline-block; height: 4px; margin-right: 10px; border-radius: 2px; background: var(--primary-text); opacity: .55; vertical-align: middle; }
+    /* phones: the bar would push the visitors out of the card */
+    @container (max-width: 400px) { .bar { display: none; } }
     @media (forced-colors: active) { .bar { background: CanvasText; } }
 
     /* Latest sessions: same row rhythm as the tables, a status marker, then a round play button */
@@ -231,8 +233,8 @@ const RECENT = 5;
     .sess { list-style: none; margin: 0 calc(var(--sp-3) * -1); padding: 0; display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
     /* both kinds of card (latest sessions, tops) adapt to their own width */
     .card { container-type: inline-size; }
-    /* very narrow cards (a 320px phone): the marker keeps its dot, its words stay for screen readers */
-    @container (max-width: 340px) {
+    /* very narrow cards (a phone under 360px): the marker keeps its dot, its words stay for screen readers */
+    @container (max-width: 270px) {
       .mk-t { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
       .mk.none { display: none; }
     }
@@ -273,34 +275,26 @@ export class OverviewPage {
   protected readonly utmOptions = computed(() => (['campaigns', 'mediums', 'terms', 'contents'] as const).map((v) => ({ value: v, label: this.t('overview.utm.' + v) })));
   protected readonly deviceOptions = computed(() => ['browsers', 'systems', 'platforms'].map((v) => ({ value: v, label: this.t('overview.' + v) })));
 
-  /**
-   * A text whose key may not be in the dictionaries yet: the fallback (built from existing keys) shows until it is.
-   * `t` answers with the key itself when a key is missing.
-   */
-  private tOr(key: string, fallback: string, params?: Record<string, string | number>): string {
-    const s = this.t(key, params);
-    return s === key ? fallback : s;
-  }
-
   private readonly scope = () => {
     const f = this.filters.value();
-    return f.project ? { project: f.project, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
+    const p = this.ws.project(); // awaited: the period is made of days of its time zone
+    return f.project && p ? { project: f.project, tz: p.timezone, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
   };
 
   protected readonly data = resource({
     // The bounds are not a param: they are taken from the clock when the loader runs, so Refresh / Retry start from the current time.
     params: this.scope,
-    loader: async ({ params: { project, range, from, to, env, version } }) => {
-      const bounds = rangeBounds({ range, from, to });
+    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+      const bounds = rangeBounds({ range, from, to }, new Date(), tz);
       const unit = bucketUnit(bounds);
-      const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds), env, version);
+      const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds, tz), env, version);
       const [web, before, trends] = await Promise.all([
         this.api.web(project, cur, unit), this.api.web(project, prev, unit),
         this.api.trends(project, cur, unit, [
           { id: 'A', event: '$pageview', math: 'unique' }, { id: 'B', event: '$pageview', math: 'total' }, { id: 'C', event: '$error', math: 'total' },
         ]),
       ]);
-      return { web, before, trends, unit, bounds };
+      return { web, before, trends, unit, bounds, tz };
     },
   });
 
@@ -308,8 +302,8 @@ export class OverviewPage {
   protected readonly recent = resource({
     // Sessions are replays: a custom role without view_replays does not get the card, nor the request.
     params: () => (this.ws.can('view_replays') ? this.scope() : undefined),
-    loader: async ({ params: { project, range, from, to, env, version } }) => {
-      const b = rangeBounds({ range, from, to });
+    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+      const b = rangeBounds({ range, from, to }, new Date(), tz);
       const page = await this.api.sessions(project, {
         from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, sort: 'startedAt', order: 'desc', limit: RECENT,
       });
@@ -329,15 +323,15 @@ export class OverviewPage {
   /** "project · Thursday 10 – Wednesday 16 December": the period as loaded (hours shown for the hourly ranges). */
   protected readonly subtitle = computed(() => {
     const d = valueOf(this.data), name = this.ws.project()?.name ?? '';
-    return [name, d ? this.period(d.bounds, d.unit) : ''].filter(Boolean).join(' · ');
+    return [name, d ? this.period(d.bounds, d.unit, d.tz) : ''].filter(Boolean).join(' · ');
   });
-  private period(b: Bounds, unit: 'hour' | 'day'): string {
+  private period(b: Bounds, unit: 'hour' | 'day', timeZone?: string): string {
     const end = new Date(b.to.getTime() - 1); // `to` is exclusive (a custom range ends at the next midnight)
-    const thisYear = new Date().getFullYear(), years = b.from.getFullYear() !== thisYear || end.getFullYear() !== thisYear;
+    const year = (d: Date) => localDay(d, timeZone).slice(0, 4), thisYear = year(new Date()), years = year(b.from) !== thisYear || year(end) !== thisYear;
     const o: Intl.DateTimeFormatOptions = unit === 'hour'
       ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }
       : { weekday: 'long', day: 'numeric', month: 'long', ...(years ? { year: 'numeric' } : {}) };
-    try { return new Intl.DateTimeFormat(this.i18n.lang(), o).formatRange(b.from, end); } catch { return ''; }
+    try { return new Intl.DateTimeFormat(this.i18n.lang(), { ...o, timeZone }).formatRange(b.from, end); } catch { return ''; }
   }
 
   /**
@@ -351,9 +345,9 @@ export class OverviewPage {
     if (!(now > before) || (pct !== null && pct <= 0)) return null;
     const rise = this.i18n.number(now - before), prev = this.i18n.number(before);
     return {
-      title: this.tOr('overview.alert.title', `${this.t('overview.errors')} +${rise}`, { n: rise }),
-      cause: this.tOr('overview.alert.previous', `${this.t('overview.previousPeriod')} · ${prev}`, { n: prev }),
-      see: this.tOr('overview.alert.see', this.t('nav.errors')),
+      title: this.t('overview.alert.title', { n: rise }),
+      cause: this.t('overview.alert.previous', { n: prev }),
+      see: this.t('overview.alert.see'),
     };
   });
 
@@ -374,16 +368,13 @@ export class OverviewPage {
     const w = valueOf(this.data)?.web;
     if (!w) return '';
     return [
-      w.bounceRate === null ? '' : `${this.t('overview.bounce')} ${this.i18n.number(Math.round(w.bounceRate * 100))} %`,
-      w.avgSessionSeconds === null ? '' : `${this.t('overview.avg')} ${this.i18n.number(Math.round(w.avgSessionSeconds))} s`,
+      w.bounceRate === null ? '' : `${this.t('overview.bounce')} ${this.i18n.pct(w.bounceRate, 0)}`,
+      w.avgSessionSeconds === null ? '' : `${this.t('overview.avg')} ${fmtDuration(w.avgSessionSeconds * 1000)}`,
     ].filter(Boolean).join(' · ');
   });
 
-  /** "Visitors per day" / "per hour" once the keys exist; the metric's name until then. */
-  protected readonly chartTitle = computed(() => {
-    const name = this.t('overview.' + this.metric()), unit = valueOf(this.data)?.unit ?? 'day';
-    return this.tOr('overview.chart.' + unit, name, { metric: name });
-  });
+  /** "Visitors per day" / "per hour". */
+  protected readonly chartTitle = computed(() => this.t('overview.chart.' + (valueOf(this.data)?.unit ?? 'day'), { metric: this.t('overview.' + this.metric()) }));
   protected readonly labels = computed(() => { const d = valueOf(this.data); return d ? d.trends.buckets.map((b) => bucketLabel(b, d.unit, this.i18n.lang())) : []; });
   protected readonly series = computed(() => {
     const d = valueOf(this.data);
@@ -396,8 +387,8 @@ export class OverviewPage {
     ];
   });
 
-  protected readonly recentTitle = computed(() => this.tOr('overview.recentSessions', this.t('nav.sessions')));
-  protected readonly allSessions = computed(() => this.tOr('overview.allSessions', this.t('nav.sessions')));
+  protected readonly recentTitle = computed(() => this.t('overview.recentSessions'));
+  protected readonly allSessions = computed(() => this.t('overview.allSessions'));
   /** A row per session: where (country, else system), how long and when, the entry page, and what went wrong if anything did. */
   protected readonly sessions = computed(() => {
     const lang = this.i18n.lang();
@@ -409,9 +400,7 @@ export class OverviewPage {
         meta: `${fmtDuration(s.durationMs)} · ${this.i18n.recent(s.startedAt)}`,
         exact: this.i18n.date(s.startedAt),
         page: s.entryUrl ? shortUrl(s.entryUrl) : '',
-        markText: mark === 'error' ? this.tOr('overview.session.error', this.t('sessions.tri.hasError.true'))
-          : mark === 'rage' ? this.tOr('overview.session.rage', this.t('sessions.tri.rageClick.true'))
-          : this.tOr('overview.session.calm', ''),
+        markText: mark === 'error' ? this.t('sessions.tri.hasError.true') : mark === 'rage' ? this.t('sessions.tri.rageClick.true') : this.t('overview.session.calm'),
       };
     });
   });
@@ -428,7 +417,7 @@ export class OverviewPage {
   protected readonly tops = computed(() => {
     const w = valueOf(this.data)?.web, lang = this.i18n.lang();
     return [
-      { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, actions: true }], rows: this.rows(w?.pages) },
+      { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, nowrap: true }], rows: this.rows(w?.pages) },
       { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
       { key: 'utm', title: this.t('overview.utm'), columns: this.cols(this.t('overview.utm.' + this.utm())), rows: this.rows(w?.[this.utm()]) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },

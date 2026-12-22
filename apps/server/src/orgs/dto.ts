@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEmail, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, Length, Max, MaxLength, Min } from 'class-validator';
 import { Type } from 'class-transformer';
+import { LANGUAGES } from '../auth/dto.js';
 
 export const ROLES = ['owner', 'admin', 'member', 'viewer'] as const;
 export type RoleName = (typeof ROLES)[number];
@@ -27,6 +28,7 @@ export class AcceptInvitationDto {
   @ApiProperty() @IsString() @Length(20, 200) token: string;
   @ApiPropertyOptional({ description: 'Required when no account exists for the invited e-mail' }) @IsOptional() @IsString() @Length(10, 256) password?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) name?: string;
+  @ApiPropertyOptional({ enum: LANGUAGES, description: 'Language of the page, kept for the e-mails of the new account' }) @IsOptional() @IsIn(LANGUAGES) language?: 'fr' | 'en';
 }
 
 export class AuditQueryDto {

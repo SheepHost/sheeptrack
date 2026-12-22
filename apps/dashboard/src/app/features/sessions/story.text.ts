@@ -11,13 +11,13 @@ export function pageName(t: T, v: Pick<Visit, 'path'>): string {
   return !v.path || v.path === '/' || v.path === '/#/' ? t('sessions.journey.home') : v.path;
 }
 
-/** "the button « Pay »", "a link"... `label` (read by the player in the recorded page) wins over the one guessed from the selector. */
+/** 'the button "Pay"', 'a link'... `label` (read by the player in the recorded page) wins over the one guessed from the selector. */
 export function targetText(t: T, target: Target, label?: string | null): string {
   const text = label || target.label;
   return text ? t(`sessions.target.${target.kind}`, { label: text }) : t(`sessions.target.${target.kind}None`);
 }
 
-/** "Click on the button « Pay »", "Click in the field « promo »". */
+/** 'Click on the button "Pay"', 'Click in the field "promo"'. */
 export function clickText(t: T, target: Target, label?: string | null): string {
   return t(target.kind === 'field' ? 'sessions.story.clickIn' : 'sessions.story.clickOn', { target: targetText(t, target, label) });
 }

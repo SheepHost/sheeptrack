@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, input } from '@angular/core';
 import type { ConsentContent } from '../../core/api-product';
-import { isHex6, onPrimary } from './consent.model';
+import { isColor, onPrimary } from './consent.model';
 
 /**
  * Faithful live render of packages/sdk-web/src/consent.ts: the SDK module mounts itself on document.body with a fixed overlay,
@@ -38,11 +38,11 @@ import { isHex6, onPrimary } from './consent.model';
     :host{display:block;position:relative;height:440px;overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--surface-2)}
     .page{padding:20px;display:grid;gap:12px;opacity:.5} .page i{display:block;height:14px;border-radius:6px;background:var(--border-strong)} .page i:nth-child(2){width:70%} .page i:nth-child(3){width:45%}
     *{box-sizing:border-box}
-    .w{position:absolute;z-index:1;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:12px;pointer-events:none;
+    .w{position:absolute;z-index:1;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:12px;pointer-events:none;
      --bg:#FFFFFF;--fg:#000000;--p:#007C80;--pf:#FFFFFF;--bd:#D2D2D7;font-family:var(--f,system-ui,-apple-system,"Segoe UI",sans-serif)}
     .w.d{--bg:#1C1C1E;--fg:#FFFFFF;--p:#3ED6D0;--pf:#000000;--bd:#38383A}
     .w.bl{justify-content:flex-start}
-    .w.c{inset:0;align-items:center;background:rgb(0 0 0/.45)}
+    .w.c{align-items:center;background:rgb(0 0 0/.45)}
     .b{pointer-events:auto;width:100%;max-width:720px;max-height:100%;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:12px;padding:20px;box-shadow:0 8px 32px rgb(0 0 0/.2);font-size:15px;line-height:1.5}
     .bl .b{max-width:380px}
     h2{margin:0 0 8px;font-size:17px;font-weight:600}
@@ -64,10 +64,11 @@ export class ConsentPreview {
   readonly lang = input('en');
   readonly dark = input(false);
   readonly expanded = input(false);
-  protected readonly style = computed(() => this.content().settings.style);
+  /** As the SDK: a colour the browser does not know counts as not set. */
+  protected readonly style = computed(() => { const s = this.content().settings.style, ok = (c?: string) => (c && isColor(c) ? c : undefined); return { ...s, primary: ok(s.primary), background: ok(s.background), text: ok(s.text) }; });
   protected readonly pos = computed(() => this.style().position ?? 'bottom');
   protected readonly t = computed(() => this.content().texts[this.lang()] ?? this.content().texts['en']);
-  protected readonly pf = computed(() => (isHex6(this.style().primary) ? onPrimary(this.style().primary!) : '#fff'));
+  protected readonly pf = computed(() => onPrimary(this.style().primary ?? ''));
   // Same guard as the SDK: https URLs or absolute paths only.
   protected readonly logo = computed(() => { const u = this.style().logo_url; return u && /^(https:|\/)/.test(u) ? u : ''; });
 }

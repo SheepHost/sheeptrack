@@ -13,18 +13,21 @@ const entry = (i: number, over: Record<string, unknown> = {}) => ({
 interface Fake {
   module: boolean; modulesStatus: number; searchStatus: number; searchDelay: number; retentionDays: number;
   searches: URLSearchParams[]; exports: string[];
+  /** Capabilities a custom role takes away from the user (an admin then, not the owner). */
+  removed: string[];
 }
-const fresh = (): Fake => ({ module: true, modulesStatus: 200, searchStatus: 200, searchDelay: 0, retentionDays: 1825, searches: [], exports: [] });
+const fresh = (): Fake => ({ module: true, modulesStatus: 200, searchStatus: 200, searchDelay: 0, retentionDays: 1825, searches: [], exports: [], removed: [] });
 
 async function mockApi(page: Page, s: Fake) {
   const errs: string[] = [];
+  const orgs = s.removed.length ? [{ ...me.organizations[0], role: 'admin', restriction: { name: 'Limited admin', removed: s.removed } }] : me.organizations;
   page.on('pageerror', (e) => errs.push(e.message));
   await page.route('**/api/v1/**', async (route: Route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     const reply = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    if (path === '/api/v1/me') return reply(200, me);
-    if (path === '/api/v1/organizations') return reply(200, me.organizations);
+    if (path === '/api/v1/me') return reply(200, { ...me, organizations: orgs });
+    if (path === '/api/v1/organizations') return reply(200, orgs);
     if (path === '/api/v1/projects') return reply(200, []);
     if (path === '/api/v1/organizations/org-1') return reply(200, { id: 'org-1', name: 'Test organization', plan: null });
     if (path === '/api/v1/organizations/org-1/members') return reply(200, [{ userId: 'user-1', email: 'owner@sheeptrack.local', name: 'Owner', role: 'owner', createdAt: '2026-01-01T00:00:00Z' }]);
@@ -165,4 +168,16 @@ test('without the module: the base log is shown with an upgrade card, no filters
   await openAudit(page2);
   await expect(page2.getByRole('cell', { name: 'target-1' })).toBeVisible();
   await expect(page2.locator('[data-test="audit-filters"]')).toHaveCount(0);
+});
+
+test('a custom role without the right to export: no export links, and the S3 tab says why instead of failing', async ({ page }) => {
+  const s = fresh(); s.removed = ['export_data'];
+  await mockApi(page, s);
+  await openAudit(page);
+  await expect(page.getByRole('cell', { name: 'target-1' })).toBeVisible();
+  await expect(page.locator('[data-test="export-csv"]')).toHaveCount(0);
+  await expect(page.locator('[data-test="export-ndjson"]')).toHaveCount(0);
+  await page.getByRole('radio', { name: 'S3 export' }).click();
+  await expect(page.getByText(/Limited admin.*export data/)).toBeVisible();
+  await expect(page.locator('st-organization-s3-export')).toHaveCount(0);
 });

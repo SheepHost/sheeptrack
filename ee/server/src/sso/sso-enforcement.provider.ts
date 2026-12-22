@@ -21,4 +21,11 @@ export class SsoEnforcementProvider implements SsoEnforcement {
     });
     return !!row;
   }
+
+  async offered(): Promise<boolean> {
+    const row = await this.prisma.orgDomain.findFirst({
+      where: { verifiedAt: { not: null }, organization: { ssoConnections: { some: { enabled: true } } } }, select: { organizationId: true },
+    });
+    return !!row;
+  }
 }

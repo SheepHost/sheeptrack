@@ -41,6 +41,21 @@ describe('$replay on page views', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
+  it('banner published for the EU only, visitor elsewhere: out_of_region (not "no banner published"); in the EU, the visitor is asked', async () => {
+    const real = Intl.DateTimeFormat;
+    for (const [tz, want] of [['Asia/Tokyo', 'out_of_region'], ['Europe/Paris', 'no_consent']]) {
+      vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(((...a: any[]) => Object.assign(new real(...a), { resolvedOptions: () => ({ timeZone: tz }) })) as any);
+      try {
+        const be = mockFetch(baseCfg({ consent: consentCfg({ regions: 'eu', exempt_analytics: true }) }));
+        const sdk = await load();
+        sdk.init('pk', opts);
+        await flushAll();
+        expect(states(be), tz).toEqual([want]);
+      } finally { vi.mocked(Intl.DateTimeFormat).mockRestore(); }
+    }
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it('banner published, analytics accepted but replay refused: no_consent', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }));
     const sdk = await load();

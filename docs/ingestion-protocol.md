@@ -209,7 +209,7 @@ The official SDKs retry network errors, 429 and 5xx with a delay that starts at 
 | `POST /i/v1/flags` | 3 per second per IP (burst 30), 100 per second per key (burst 200), 1 per second per `distinct_id` (burst 10). |
 | `GET /i/v1/doctor` | 3 per second per IP (burst 6). |
 | Monthly quotas | Events, replay storage and replay sessions of the plan, plus the optional per-project replay session quota: 429 with `Retry-After: 3600`. |
-| Caches | Project data, consent configuration: 30 s; flag definitions: 10 s. A change in the dashboard reaches the clients within that time. |
+| Caches | Project data, consent configuration: 30 s; flag definitions: 10 s. A change in the dashboard reaches the clients within that time; project settings (allowed origins, sampling, replay) apply at once on the replica that saved them. |
 
 ## Minimal clients
 

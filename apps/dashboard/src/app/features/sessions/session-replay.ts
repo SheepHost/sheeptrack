@@ -28,6 +28,7 @@ export interface ReplaySource {
 const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
 const LEAD_MS = 2000; // context shown before an event when jumping to it
+const PAGE_SHOWN_MS = 500; // a page view is recorded a few ms before the page is drawn
 interface RowView { row: StoryRow; i: number; text: string; detail: string; tone: '' | 'bad' | 'idle'; page: string }
 
 /**
@@ -42,7 +43,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (data.error()) {
-      <st-load-error (retry)="data.reload()" />
+      <st-load-error [error]="data.error()" (retry)="data.reload()" />
     } @else {
       <st-skeleton [loading]="!data.hasValue()" [lines]="8">
         @if (valueOf(data); as d) {
@@ -60,7 +61,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
               <ol>
                 @for (p of problemViews(); track p.row.id) {
                   <li>
-                    <button type="button" class="issue" (click)="go(p.row.t, true, true)" [attr.aria-label]="p.text + ', ' + clock(p.row.t)">
+                    <button type="button" class="issue" (click)="play(p.row.t)" [attr.aria-label]="p.text + ', ' + clock(p.row.t)">
                       <span class="dot" [class.warn]="p.tone === 'warning'" aria-hidden="true"></span>
                       <span class="what"><b>{{ p.text }}</b>@if (p.detail) { <span class="why">{{ p.detail }}</span> }</span>
                       <span class="t num">{{ clock(p.row.t) }}@if (d.chunks.length) { <span aria-hidden="true"> &#9654;</span> }</span>
@@ -76,7 +77,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
               <ol>
                 @for (v of visits(); track v.i) {
                   <li>
-                    <button type="button" class="step" [class.now]="v.i === visitNow()" [attr.aria-current]="v.i === visitNow() ? 'step' : null" (click)="go(v.t, false, true)">
+                    <button type="button" class="step" [class.now]="v.i === visitNow()" [attr.aria-current]="v.i === visitNow() ? 'step' : null" (click)="showPage(v)">
                       <span class="path" [title]="pageName(v)">{{ pageName(v) }}</span>
                       <span class="meta num">{{ t('sessions.journey.when', { t: clock(v.t), d: duration(v.end - v.t) }) }}</span>
                       @if (v.scroll !== null) {
@@ -106,6 +107,9 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                     @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                     @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                   }
+                }
+                @if (noDomain()) {
+                  <p class="notice small" role="note">{{ t('sessions.playerDomain') }}@if (!shared()) { {{ ' ' }}<a routerLink="/help/auto-hebergement">{{ t('sessions.playerDomainHelp') }}</a> }</p>
                 }
                 @if (playerConfigFailed()) {
                   <st-load-error (retry)="retryPlayerConfig()" />
@@ -244,6 +248,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
     .main { display: grid; gap: var(--sp-3); }
     .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
+    .player:fullscreen { border: 0; border-radius: 0; }
     .missing { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-5); display: grid; gap: var(--sp-3); align-content: start; min-height: 300px; }
     .missing p { margin: 0; }
     /* shared link: three lines, no list of reasons: no tall empty block under them */
@@ -313,6 +318,8 @@ export class SessionReplay {
   protected readonly tab = signal<string>('story');
   protected readonly techOpen = signal(false);
   protected readonly chunkError = signal(false);
+  /** Without PLAYER_ORIGIN the player runs on an opaque origin, where a recorded page cannot be drawn (Android images can): say so instead of a blank frame. */
+  protected readonly noDomain = computed(() => this.embed()?.external === false && valueOf(this.data)?.chunks[0]?.kind === 'dom');
   /** The player iframe never said `ready` (unreachable PLAYER_ORIGIN, missing /player/index.html): error + retry instead of a blank frame. */
   protected readonly playerStalled = signal(false);
   private readonly frameKey = signal(0);
@@ -326,6 +333,7 @@ export class SessionReplay {
   private ready = false;
   /** Seek asked before the player was ready, sent once it is. */
   private pendingSeek: number | null = null;
+  private pendingPlay = false;
   private alive = true;
   /** Chunks by position (the player counts 0..N-1; stored seqs can have gaps), downloaded in parallel as the player asks for them. */
   private readonly loader = new ChunkLoader(
@@ -424,7 +432,7 @@ export class SessionReplay {
     ...(this.shared() || !this.aiTab() ? [] : [{ value: 'ai', label: this.t('sessions.tab.ai') }]),
   ]);
 
-  /** "15 Dec 2026, 11:11 · 1 min 13 s over 5 pages. Came from the « hiver » campaign. macOS, version 2.4.1." */
+  /** "15 Dec 2026, 11:11 · 1 min 13 s over 5 pages. Came from the "hiver" campaign. macOS, version 2.4.1." */
   protected readonly summary = computed(() => {
     const d = valueOf(this.data);
     if (!d) return '';
@@ -481,6 +489,7 @@ export class SessionReplay {
     // Problem sentences change with the labels the player finds (and the language): the bar's tooltips follow.
     effect(() => { this.problemViews(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers() }); }); });
     effect(() => { this.segments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'segments', items: this.segments() }); }); });
+    effect(() => { const lang = this.i18n.lang(); untracked(() => this.post({ type: 'lang', value: lang })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
     // A shared view never shows the notes: fall back to the story.
     effect(() => { if ((this.shared() && (this.tab() === 'notes' || this.tab() === 'ai')) || (!this.aiTab() && this.tab() === 'ai')) untracked(() => this.tab.set('story')); });
@@ -509,10 +518,10 @@ export class SessionReplay {
     return [...this.problemViews().map((p) => ({ t: p.row.t, kind: kind(p.row), label: p.text.slice(0, 200) })), ...commentMarkers(c)];
   }
   /** Pages of the visit on the progress bar. */
-  protected readonly segments = computed(() => this.visits().map((v) => ({ start: v.t, end: v.end, label: pageName(this.t, v).slice(0, 80) })));
+  protected readonly segments = computed(() => this.visits().map((v) => ({ start: v.t, end: v.end, label: pageName(this.t, v).slice(0, 80), ...(v.url ? { url: v.url } : {}) })));
 
   private reset(): void {
-    this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
+    this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.pendingPlay = false; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
     this.time.set(0); this.labels.set([]); this.techOpen.set(false);
   }
 
@@ -526,6 +535,7 @@ export class SessionReplay {
     const d = valueOf(this.data);
     if (!d || !d.chunks.length) return;
     this.ready = true;
+    this.post({ type: 'lang', value: this.i18n.lang() });
     this.post({ type: 'theme', value: this.theme() });
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
     this.post({ type: 'skipInactive', value: skipInactivePref((k) => store.get(k)) });
@@ -539,7 +549,8 @@ export class SessionReplay {
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
     if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }
-    if (this.autoplay()) this.post({ type: 'play' });
+    if (this.autoplay() || this.pendingPlay) this.post({ type: 'play' });
+    this.pendingPlay = false;
   }
 
   /** The frame finished loading: the player's countdown starts (again) from here. */
@@ -557,7 +568,7 @@ export class SessionReplay {
   seekTo(ms: number): void { this.seek(Math.max(0, ms - LEAD_MS)); }
   protected jump(i: { t: number }): void { this.seekTo(i.t); } // waits for the player when it is not ready yet (it was dropped silently)
   /**
-   * A row, a problem or a page was chosen: play from there (a little before, except for a page), or just highlight it without a replay.
+   * A row, a problem or a page was chosen: move the replay there (a little before, except for a page), or just highlight it without a replay.
    * `reveal` (problems card, journey: above the player): scrolls the player into view, it can be below the fold. Without a replay,
    * the story list instead, where the chosen row is highlighted (on a narrow screen it sits below the "no recording" panel).
    */
@@ -566,6 +577,14 @@ export class SessionReplay {
     if (reveal) (hasReplay ? this.mainArea() : this.sideArea())?.nativeElement.scrollIntoView?.({ block: 'nearest', behavior: this.settings.reducedMotion() ? 'auto' : 'smooth' });
     if (!valueOf(this.data)?.chunks.length) { this.time.set(ms); return; }
     if (lead) this.seekTo(ms); else this.seek(ms);
+  }
+
+  /** A page of the journey: once it is drawn. The page view is sent first, and the recording still shows the previous page then. */
+  protected showPage(v: { t: number; end: number }): void { this.go(Math.min(v.t + PAGE_SHOWN_MS, Math.max(v.t, v.end)), false, true); }
+  /** The play arrow of a problem: plays from a little before it. */
+  protected play(ms: number): void {
+    this.go(ms, true, true);
+    if (this.ready) this.post({ type: 'play' }); else this.pendingPlay = true; // like the seek: once the player is ready
   }
 
   protected pageName(v: { path: string }): string { return pageName(this.t, v); }

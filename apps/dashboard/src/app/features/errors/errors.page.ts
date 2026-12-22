@@ -3,11 +3,13 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { map } from 'rxjs';
 import { Bounds, Issue, ObserveApi, rangeBounds } from '../../core/api-observe';
+import { Workspace } from '../../core/workspace';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Table } from '../../ui';
 import { LoadError } from '../observe/load-error';
 import { ISSUE_SORTS, STATUS_FILTERS, StatusFilter, parseIssueParams, toIssuesQuery } from './errors.logic';
+import { everReceived } from '../observe/ever-received';
 import { ProjectGate } from '../observe/project-gate';
 import { HelpLink } from '../help/help-link';
 
@@ -27,13 +29,15 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
         <form class="search" (submit)="search($event)"><st-input type="search" [label]="t('errors.search')" [(value)]="draft" /></form>
       </div>
       @if (error()) { <st-load-error (retry)="retry()" /> }
+      @if (!error() || rows().length) {
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.errors')" [stack]="true"
-        [emptyTitle]="status() === 'active' && !q() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="status() === 'active' && !q() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
+        [emptyTitle]="received() === false ? t('events.empty') : plain() ? t('errors.empty') : t('errors.noMatch')" [emptyHelp]="'erreurs-et-sourcemaps'" [emptyText]="received() === false ? t('events.emptyText') : plain() ? t('errors.emptyText') : ''" (rowClick)="open($event)">
+        @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
             @case ('title') { <strong class="title" [title]="row.title">{{ row.title }}</strong> }
             @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('errors.s.' + row.status) }}</st-badge> }
-            @case ('versions') { <span class="vers">@for (v of row.versionList; track v) { <st-badge>{{ v }}</st-badge> }</span> }
+            @case ('versions') { @if (row.versionList.length) { <span class="vers">@for (v of row.versionList; track v) { <st-badge>{{ v }}</st-badge> }</span> } }
             @case ('firstSeen') { <span class="nw">{{ row.firstSeen }}</span> }
             @case ('lastSeen') { <span class="nw">{{ row.lastSeen }}</span> }
             @case ('replay') {
@@ -47,6 +51,7 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
           }
         </ng-template>
       </st-table>
+      }
       @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
     </div></st-project-gate>
   `,
@@ -54,6 +59,8 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
     .page { grid-template-columns: minmax(0, 1fr); }
     .filters { align-items: end; } .search { flex: 1 1 240px; min-width: min(100%, 240px); }
     .title { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    /* without the first sighting and the versions (see columns), the title takes what the other columns leave */
+    @container st-table (max-width: 1000px) { .title { max-width: max(34ch, 100cqw - 540px); } }
     /* stacked rows (phones): the title may take the whole line */
     @container st-table (max-width: 560px) { .title { display: block; max-width: 100%; } }
     .play { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text); vertical-align: middle; transition: transform var(--dur-fast) var(--ease); }
@@ -69,7 +76,8 @@ export class ErrorsPage {
   private readonly api = inject(ObserveApi);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
-  private readonly global = inject(GlobalFilters);
+  protected readonly global = inject(GlobalFilters);
+  private readonly ws = inject(Workspace);
   protected readonly tone = statusTone;
 
   private readonly params = toSignal(this.route.queryParams.pipe(map(parseIssueParams)), { initialValue: parseIssueParams({}) });
@@ -85,22 +93,34 @@ export class ErrorsPage {
   protected readonly loading = signal(true);
   protected readonly error = signal(false);
   private gen = 0;
+  /** Time zone the days of the period are cut in. */
+  private readonly tz = computed(() => this.ws.project()?.timezone);
+  private readonly ready = computed(() => !!this.ws.project());
   /** Window of the first page, reused by the next ones (see EventsPage). */
   private bounds: Bounds | null = null;
   /** The last failed call: "Retry" repeats it, so the pages already loaded stay. */
   private failedReset = true;
 
+  /** The default list: active errors, no search. */
+  protected readonly plain = computed(() => this.status() === 'active' && !this.q());
+  /** "No active error" is only good news once the project sends something. */
+  protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rows().length && this.plain());
+
   constructor() {
-    effect(() => { const p = this.params(); this.global.value(); untracked(() => { this.draft.set(p.q ?? ''); void this.load(true); }); });
+    effect(() => {
+      const p = this.params(); this.global.value(); this.tz();
+      if (!this.ready()) return; // the period needs the time zone of the project
+      untracked(() => { this.draft.set(p.q ?? ''); void this.load(true); });
+    });
   }
 
   protected async load(reset: boolean): Promise<void> {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.data.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
+    if (reset) { this.data.set([]); this.next.set(null); this.bounds = rangeBounds(g, new Date(), this.tz()); }
     try {
-      const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.issues(g.project, toIssuesQuery(this.params(), g, this.bounds ??= rangeBounds(g, new Date(), this.tz()), reset ? null : this.next()));
       if (gen !== this.gen) return;
       // De-duplicated by id: the list is ordered by last occurrence, so an issue that fired between two pages can come back on the next one.
       this.data.update((d) => { const seen = new Set(d.map((x) => x.id)); return [...d, ...r.items.filter((x) => !seen.has(x.id))]; }); this.next.set(r.nextCursor);

@@ -92,7 +92,7 @@ test.describe('modules and audit log', () => {
     await page.goto('/organization');
     await page.getByRole('radio', { name: 'Audit log' }).click();
     await expect(page.getByRole('cell', { name: 'member.role' })).toBeVisible();
-    await expect(page.locator('st-premium-gate')).toHaveCount(0);
+    await expect(page.locator('[data-test="audit-locked"]')).toContainText('Advanced audit log'); // offered above the log, not in its place
   });
 });
 

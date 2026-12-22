@@ -159,3 +159,14 @@ test('deleting a session cascades to its comments, views and playlist items', as
     assert.equal(n, 0, t);
   }
 });
+
+test('deleting a session revokes its share links, not the links of other sessions or of the project', async () => {
+  const sid = `ses_shared_${randomUUID()}`;
+  await ingest(sid, ['$pageview']);
+  const share = async (body: object) => (await A.client.req('POST', `${base()}/share-links`, { expiresInDays: 1, ...body })).json as { id: string; token: string };
+  const mine = await share({ targetKind: 'replay', targetId: sid }), other = await share({ targetKind: 'replay', targetId: calm }), whole = await share({ targetKind: 'project' });
+  assert.equal((await A.client.req('DELETE', `${base()}/sessions/${sid}`)).status, 204);
+  const list = (await A.client.req('GET', `${base()}/share-links`)).json as { id: string; status: string }[];
+  assert.deepEqual([mine, other, whole].map((l) => list.find((x) => x.id === l.id)?.status), ['revoked', 'active', 'active']);
+  assert.equal((await new Client(h.base).req('GET', `/api/v1/share/${mine.token}`)).status, 404);
+});

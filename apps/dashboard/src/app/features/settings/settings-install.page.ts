@@ -125,7 +125,8 @@ const POLL_MS = 3000, GIVE_UP_MS = 15 * 60_000;
     .chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
     .chips code { padding: 2px var(--sp-2); border-radius: var(--r-control); background: var(--surface-2); }
     .warn { color: var(--warning); font-weight: 560; }
-    .add { align-items: end; } .add .grow { flex: 1 1 16rem; }
+    /* the button lines up with the field, under the label, whether or not an error shows below */
+    .add { align-items: start; flex-wrap: nowrap; } .add .grow { flex: 1 1 16rem; min-width: 0; } .add button { flex: none; margin-top: calc(var(--fs-14) * var(--lh-14) + var(--sp-2)); }
     .agent { border-top: 1px solid var(--border); padding-top: var(--sp-4); }
     .prompts { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .prompts > li { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-control); min-width: 0; }
@@ -187,7 +188,7 @@ export class SettingsInstallPage {
       const p = this.project();
       this.attempt();
       if (!p) return;
-      const id = ++run, started = Date.now();
+      const id = ++run, started = Date.now(), personal = this.ws.can('view_personal_data');
       untracked(() => {
         this.probe.set('waiting'); this.host.set(''); this.docsHost.set(''); this.first.set(null);
         this.loadSnippet(p.id, () => id === run);
@@ -195,8 +196,8 @@ export class SettingsInstallPage {
           if (id !== run) return;
           if (!document.hidden) {
             try {
-              const body = await firstValueFrom(this.api.events(p.id));
-              if (hasEvents(body)) { if (id === run) { this.first.set(firstEvent(body)); this.probe.set('received'); } return; }
+              const body = await firstValueFrom(personal ? this.api.events(p.id) : this.api.eventNames(p.id));
+              if (hasEvents(body)) { if (id === run) { this.first.set(personal ? firstEvent(body) : null); this.probe.set('received'); } return; }
             } catch (e) { if ((e as { status?: number }).status === 404) { if (id === run) this.probe.set('unavailable'); return; } }
           }
           if (Date.now() - started < GIVE_UP_MS) timer = setTimeout(tick, POLL_MS);

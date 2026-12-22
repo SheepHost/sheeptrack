@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, ParamMap, Router } from '@angular/router';
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { filter, firstValueFrom, Observable } from 'rxjs';
 import { AuthApi } from '../../core/api';
@@ -13,7 +14,9 @@ import { Select } from '../../ui/select';
 import { CustomRolesInfo, Invitation, Limits, Member, OrgDetail, OrganizationApi } from './organization.api';
 import { OrganizationRoles } from './organization-roles';
 import { isBuiltIn, roleErrorKey } from './custom-roles.logic';
+import { formatBytes } from '../admin/admin.logic';
 import { deniedText } from '../observe/denied';
+import { OrganizationData } from './organization-data';
 import { OrganizationAudit } from './organization-audit';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
@@ -24,20 +27,27 @@ import { OrganizationScim } from './organization-scim';
 import { PremiumGate } from './premium-gate';
 import { HelpLink } from '../help/help-link';
 import { ProjectMember, SettingsApi } from '../settings/settings.api';
+import { nameProblem } from '../settings/settings.logic';
 
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage, else members. */
+/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage / data, else members. */
 export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
   if (q.has('billing')) return 'plan';
   const tab = q.get('tab');
-  return tab === 'plan' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
+  return tab === 'plan' || tab === 'data' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
 }
+
+/** Message key of a refused invitation: the reasons the server names, or a generic one. */
+export const inviteErrorKey = (err: unknown): string => {
+  const code = err instanceof HttpErrorResponse ? err.error?.error : null;
+  return code === 'seats_exhausted' ? 'org.seatsExhausted' : code === 'already_member' ? 'org.alreadyMember' : 'org.inviteFailed';
+};
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, NgTemplateOutlet, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationData, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -45,13 +55,20 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
         <h1>{{ t('nav.organization') }}</h1><st-help-link view="organization" />
         <div class="row">
           @if (ws.orgs().length > 1) { <st-select [label]="t('filters.org')" [hideLabel]="true" [options]="orgOptions()" [value]="ws.org()?.id ?? ''" (valueChange)="ws.selectOrg($event)" /> }
-          @if (auth.tenancy() === 'multi') { <button st-button type="button" (click)="openNewOrg()">{{ t('org.new') }}</button> }
+          @if (auth.tenancy() === 'multi' && !ws.noOrg()) { <button st-button type="button" (click)="openNewOrg()">{{ t('org.new') }}</button> }
         </div>
       </div>
 
       @if (!ws.org()) {
-        <st-empty-state [title]="t('org.none')" />
+        @if (ws.noOrg() && auth.tenancy() === 'multi') {
+          <section class="card stack first" aria-labelledby="first-org" data-test="first-org">
+            <h2 id="first-org">{{ t('org.none') }}</h2>
+            <p class="muted">{{ t('org.none.create') }}</p>
+            <ng-container [ngTemplateOutlet]="orgForm" />
+          </section>
+        } @else { <st-empty-state [title]="t('org.none')" [description]="ws.noOrg() ? t('org.none.ask') : ''" /> }
       } @else {
+        @if (detail()?.deletionScheduledAt; as at) { <p class="card" role="status" data-test="deletion-notice">{{ t('org.data.deletePending', { date: i18n.date(at) }) }}</p> }
         <div class="scroll"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
 
         @switch (tab()) {
@@ -135,8 +152,8 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
             @else { <st-organization-roles [orgId]="ws.org()!.id" [info]="rolesInfo()" [loading]="rolesLoading()" [failed]="rolesFailed()" [missing]="rolesMissing()" [canManage]="manageMembers()" (changed)="load()" (reload)="load()" /> }
           }
           @case ('usage') { <st-organization-usage [orgId]="ws.org()!.id" /> }
-          @case ('s3') { @if (manageOrg()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
-          @case ('audit') { @if (manageOrg()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
+          @case ('s3') { @if (manageOrg() && canExport()) { <st-organization-s3-export [orgId]="ws.org()!.id" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied(manageOrg() ? 'export_data' : 'manage_organization') : ''" /> } }
+          @case ('audit') { @if (manageOrg()) { <st-organization-audit [orgId]="ws.org()!.id" [members]="members()" [canExport]="canExport()" /> } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> } }
           @case ('sso') {
             @if (manageOrg()) {
               <st-organization-sso [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
@@ -157,6 +174,10 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
             }
             <st-organization-billing [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
           }
+          @case ('data') {
+            @if (myRole() === 'owner') { <st-organization-data [orgId]="ws.org()!.id" [orgName]="ws.org()!.name" (changed)="load()" /> }
+            @else { <st-empty-state [title]="t('org.data.ownerOnly')" /> }
+          }
         }
       }
     </div>
@@ -170,12 +191,21 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
       </form>
     </st-sheet>
 
-    <st-sheet [(open)]="newOrg" [title]="t('org.new')">
+    <st-sheet [open]="!!link()" (openChange)="$event || link.set(null)" [title]="t('org.link.title')">
+      @if (link(); as l) {
+        <p class="small">{{ t('org.link.hint', { email: l.email }) }}</p>
+        <pre class="code" tabindex="0" data-testid="invitation-link">{{ l.url }}</pre>
+      }
+      <ng-container sheet-actions><button st-button variant="primary" type="button" (click)="toasts.copy(link()?.url ?? '', 'org.link.copied')">{{ t('org.link.copy') }}</button></ng-container>
+    </st-sheet>
+
+    <ng-template #orgForm>
       <form class="stack" (submit)="createOrg($event)" novalidate>
         <st-input [label]="t('projects.name')" [required]="true" [(value)]="orgName" [error]="nameError()" />
         <div class="row"><button st-button variant="primary" type="submit" [loading]="busy()">{{ t('org.create') }}</button></div>
       </form>
-    </st-sheet>
+    </ng-template>
+    <st-sheet [(open)]="newOrg" [title]="t('org.new')"><ng-container [ngTemplateOutlet]="orgForm" /></st-sheet>
 
     <st-confirm-sheet [open]="!!removing()" (openChange)="$event || removing.set(null)" [title]="t('org.remove')" [message]="t('org.removeConfirm', { email: removing()?.email ?? '' })"
       [danger]="true" [confirmLabel]="t('org.remove')" (confirmed)="remove()" />
@@ -185,6 +215,8 @@ export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
       [danger]="true" [confirmLabel]="t('org.revoke')" (confirmed)="revoke()" />
   `,
   styles: `
+    .first { max-width: 40rem; justify-self: center; width: 100%; }
+    .code { margin: var(--sp-3) 0 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
     .scroll { overflow-x: auto; } .card { min-width: 0; }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
@@ -201,8 +233,8 @@ export class OrganizationPage {
   protected readonly ent = inject(Entitlements);
   private readonly authApi = inject(AuthApi);
   private readonly settingsApi = inject(SettingsApi);
-  private readonly toasts = inject(Toasts);
-  private readonly i18n = inject(I18n);
+  protected readonly toasts = inject(Toasts);
+  protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly roles = ROLES;
   protected readonly projectRoles: ProjectMember['role'][] = ['admin', 'member', 'viewer'];
@@ -228,6 +260,8 @@ export class OrganizationPage {
   protected readonly error = signal('');
   protected readonly busy = signal(false);
   protected readonly inviting = signal(false);
+  /** Invitation link to pass on by hand (instance without a mail server). */
+  protected readonly link = signal<{ email: string; url: string } | null>(null);
   protected readonly newOrg = signal(false);
   protected readonly removing = signal<Member | null>(null);
   protected readonly leaving = signal(false);
@@ -245,6 +279,8 @@ export class OrganizationPage {
   /** Owner, or admin without a custom role (no custom role keeps member management). */
   protected readonly manageMembers = computed(() => this.isAdmin() && this.ws.orgCan('manage_members'));
   protected readonly manageOrg = computed(() => this.isAdmin() && this.ws.orgCan('manage_organization'));
+  /** Sending data out (the S3 export, the audit log files) needs its own capability, which a custom role can take away. */
+  protected readonly canExport = computed(() => this.ws.orgCan('export_data'));
   protected readonly blockedTitle = computed(() => this.t(this.isAdmin() ? 'capability.title' : 'org.adminOnly'));
   protected orgDenied(cap: Capability): string { return deniedText(this.t, this.ws.org()?.restriction ?? null, cap); }
   /** Custom roles of the organization (module custom_roles), for the role selects and the Roles tab. */
@@ -259,7 +295,7 @@ export class OrganizationPage {
   protected customOverride(m: Member): boolean { const v = this.overrides()[m.userId]; return !!v && !isBuiltIn(v); }
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
-  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan', 'data'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
     ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },
@@ -271,7 +307,7 @@ export class OrganizationPage {
   protected readonly limitRows = computed(() => {
     const l = this.effectiveLimits() ?? this.detail()?.plan?.limits ?? {};
     const keys = ['projects', 'events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month', 'ingest_rps'] as const;
-    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : this.i18n.number(l[key]!) }));
+    return keys.map((key) => ({ key, value: l[key] === undefined ? this.t('org.usage.noLimit') : key === 'replay_bytes_per_month' ? formatBytes(this.i18n.lang(), l[key]!) : this.i18n.number(l[key]!) }));
   });
 
   constructor() {
@@ -368,16 +404,20 @@ export class OrganizationPage {
     if (!EMAIL.test(this.email().trim())) { this.emailError.set(this.t('org.emailInvalid')); return; }
     this.busy.set(true);
     try {
-      await firstValueFrom(this.api.invite(o.id, this.email().trim(), this.inviteRole() as Role));
-      this.inviting.set(false); this.toasts.show(this.t('org.invited'), 'success'); await this.load();
+      const out = await firstValueFrom(this.api.invite(o.id, this.email().trim(), this.inviteRole() as Role));
+      this.inviting.set(false); this.sent(this.email().trim(), out.link, 'org.invited'); await this.load();
     } catch (err) { this.emailError.set(this.inviteError(err)); } finally { this.busy.set(false); }
   }
 
   protected async resend(i: Invitation): Promise<void> {
     const o = this.ws.org();
     if (!o) return;
-    try { await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.toasts.show(this.t('org.resent'), 'success'); await this.load(); }
+    try { const out = await firstValueFrom(this.api.resendInvitation(o.id, i.id)); this.sent(i.email, out?.link, 'org.resent'); await this.load(); }
     catch (err) { this.toasts.show(this.inviteError(err), 'error'); }
+  }
+
+  private sent(email: string, url: string | undefined, okKey: string): void {
+    if (url) this.link.set({ email, url }); else this.toasts.show(this.t(okKey), 'success');
   }
 
   /** Why a member change was refused: the last owner cannot leave (409), only an owner touches ownership (403), anything else is generic. */
@@ -390,9 +430,7 @@ export class OrganizationPage {
   }
 
   /** No seat left on the Enterprise plan (402 seats_exhausted): say so, the generic failure would hide why. */
-  private inviteError(err: unknown): string {
-    return err instanceof HttpErrorResponse && err.status === 402 && err.error?.error === 'seats_exhausted' ? this.t('org.seatsExhausted') : this.t('org.inviteFailed');
-  }
+  private inviteError(err: unknown): string { return this.t(inviteErrorKey(err)); }
 
   protected async revoke(): Promise<void> {
     const o = this.ws.org(), i = this.revoking();
@@ -475,7 +513,7 @@ export class OrganizationPage {
       this.toasts.show(this.t('org.leave.done'), 'success');
       // The server moved the session to another organization; reload the list and the session, then the selection effect follows.
       this.auth.setMe(await firstValueFrom(this.authApi.me()));
-      await this.ws.refresh();
+      await this.ws.left(o.id, this.auth.sessionOrg());
     } catch (err) {
       this.leaving.set(false);
       this.leaveError.set(this.t(err instanceof HttpErrorResponse && err.status === 409 ? 'org.leave.lastOwner' : 'org.leave.failed'));
@@ -485,7 +523,7 @@ export class OrganizationPage {
   protected async createOrg(e: Event): Promise<void> {
     e.preventDefault();
     if (this.busy()) return;
-    if (!this.orgName().trim()) { this.nameError.set(this.t('auth.required')); return; }
+    if (nameProblem(this.t, this.orgName())) { this.nameError.set(nameProblem(this.t, this.orgName())); return; }
     this.busy.set(true);
     try {
       const org = await firstValueFrom(this.api.create(this.orgName().trim()));

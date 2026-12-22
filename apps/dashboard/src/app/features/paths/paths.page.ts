@@ -13,12 +13,14 @@ import { ActivityView } from './activity.view';
 import { DEFAULT_PATHS, PATHS_TABS, PathsDraft, buildPathsQuery } from './paths.logic';
 import { Sankey } from './sankey';
 import { HelpLink } from '../help/help-link';
+import { everReceived } from '../observe/ever-received';
+import { NotInstalled } from '../observe/not-installed';
 import { ProjectGate } from '../observe/project-gate';
 
 /** User paths (Sankey) plus the acquisition/engagement sub-views: lifecycle, stickiness, correlation, attribution. */
 @Component({
   selector: 'st-paths-page',
-  imports: [ProjectGate, HelpLink, AnalysisState, Sankey, SegmentedControl, Select, Table, ActivityView, CorrelationView, AttributionView],
+  imports: [NotInstalled, ProjectGate, HelpLink, AnalysisState, Sankey, SegmentedControl, Select, Table, ActivityView, CorrelationView, AttributionView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -44,6 +46,7 @@ import { ProjectGate } from '../observe/project-gate';
             <label class="field"><span>{{ t('paths.patterns') }}</span>
               <textarea class="f" rows="2" [value]="draft().patterns" [placeholder]="t('paths.patternsHint')" (input)="patch({ patterns: $any($event.target).value })"></textarea></label>
           </section>
+          @if (received() === false) { <st-not-installed /> } @else {
           <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="(res()?.nodes?.length ?? 0) === 0" (retry)="a.reload()">
             <section class="card">
               <p class="small muted">{{ t('paths.sessions', { n: i18n.number(res()?.sessions ?? 0) }) }}</p>
@@ -54,6 +57,7 @@ import { ProjectGate } from '../observe/project-gate';
               <section class="card stack"><h2>{{ t('paths.exits') }}</h2><st-table [columns]="cols()" [rows]="res()?.exits ?? []" [caption]="t('paths.exits')" csvName="paths-exits" /></section>
             </div>
           </st-analysis-state>
+          }
         }
       }
     </div></st-project-gate>
@@ -72,6 +76,7 @@ export class PathsPage {
 
   protected readonly a = runAnalysis<PathsResult>('paths', (f) => (this.tab() === 'paths' ? buildPathsQuery(this.draft(), f) : null));
   protected readonly res = this.a.data;
+  protected readonly received = everReceived(() => !!this.res() && !this.res()!.nodes?.length);
   constructor() {
     // A palette command (or link) to another tab while this page is open only changes ?tab=: follow it.
     const fromUrl = toSignal(inject(ActivatedRoute).queryParamMap.pipe(map((q) => q.get('tab'))));

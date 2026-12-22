@@ -9,14 +9,14 @@ const guide: Guide = {
     {
       id: 'personne',
       title: 'Export or erase a person\'s data',
-      body: `These two actions exist in the API, not on a dashboard screen. They need the **admin** or **owner** role and a dashboard **session**: a private API key cannot call them.
+      body: `Open [Settings, Personal data](/settings/persons) (**admin** or **owner** role). Search for the person by part of their id or email. The id is their \`distinct_id\`, the one you pass to \`identify\`. A person known only from their events is not in the list: enter their exact id, then **Use exact ID**.
 
-The identifier to use is the person's \`distinct_id\`, the one you pass to \`identify\`. Replace \`PROJECT_ID\` with the project id.
+- **Export** (right of access) downloads, as JSON, the person's record, identity links, sessions, the index of their replay chunks, their cohorts and their events (100,000 at most; \`eventsTruncated\` is \`true\` when the export is cut).
+- **Erase** (right to erasure) asks you to type ERASE, then permanently deletes their events, sessions, replay chunks (object storage files included), record, identity links and cohort memberships.
 
-- **Right of access**: \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` returns, as JSON, the person's record, identity links, sessions, the index of their replay chunks, their cohorts and their events (100,000 at most; \`eventsTruncated\` is \`true\` when the export is cut).
-- **Right to erasure**: \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\` deletes their events, sessions, replay chunks (object storage files included), record, identity links and cohort memberships.
+The same actions exist in the API, with a dashboard **session** (a private API key cannot call them): \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` and \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\`.
 
-Both actions also cover the identifiers linked to that person: the anonymous id merged during an \`identify\`, and those merged with it. The erasure response gives the number of rows deleted by type. The audit log of the [organization](/organization) records that an erasure happened, without writing the identifier.
+Both actions also cover the identifiers linked to that person: the anonymous id merged during an \`identify\`, and those merged with it. After an erasure, a message gives the number of events, sessions and replay files deleted. The audit log of the [organization](/organization) records that an erasure happened, without writing the identifier.
 
 What erasure does not touch: the **consent journal**. It is attached to an anonymous consent id, not to the \`distinct_id\`, and it serves as proof. It is deleted when its own retention period ends (see below).
 
@@ -31,7 +31,7 @@ A visitor who withdraws consent erases nothing on the server: the SDK deletes th
 
 - **Events retention (days)**: 395 by default.
 - **Replay retention (days)**: 30 by default.
-- Values from 1 to 3650 days. Older data is deleted automatically.
+- Values from 1 to 3650 days. Older data is deleted automatically. Shortening a duration asks for confirmation: what is older than the new one is lost.
 
 The setting is specific to each project. The consent journal has a separate period that applies to the whole instance: 395 days by default, set by the operator (variable \`CONSENT_LOG_RETENTION_DAYS\`).
 
@@ -60,12 +60,16 @@ The IP address is never stored: only the country is derived from it.`,
       title: 'Delete a project or an organization, and backups',
       body: `**Project.** [Settings, Project](/settings/project), danger zone: "Delete project". The project's events, related rows and replay files are deleted, irreversibly. If the object storage cleanup fails, the 03:00 reconciliation finishes it.
 
-**Organization.** Only an owner can request it, through the API: \`POST /api/v1/organizations/ORG_ID/deletion\`.
+**Organization.** [Organization](/organization?tab=data), **Data** tab (owner): **Delete the organization**, then type its name to confirm.
 
-- A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`), 0 to 90 days in the request.
-- During that period, \`DELETE /api/v1/organizations/ORG_ID/deletion\` cancels the deletion.
-- After it, the 02:30 task deletes the files, the events and everything else in the organization.
-- Before that, \`POST /api/v1/organizations/ORG_ID/export\` creates a full archive, downloadable with \`GET /api/v1/organizations/ORG_ID/exports/EXPORT_ID\`. Exports are deleted with the organization.
+- A grace period applies: 14 days by default (variable \`ORG_DELETION_GRACE_DAYS\`). Until it ends, every member sees the deletion date at the top of the Organization page, and an owner can cancel it in the same tab.
+- A subscription that is still active blocks the deletion: cancel it first from the **Plan** tab.
+- The operator of the instance can also schedule or cancel a deletion in Administration, Organizations. On a single-organization instance, the tab does not offer the deletion.
+- After it, the 02:30 task deletes the files, the events and everything else in the organization, export archives included.
+
+**Export the whole organization.** In the same tab, **Create an export** prepares a compressed JSON archive: members, projects, sessions, events (1 million at most) and the rest of the data. Replay files are not in it, the archive lists them. A large organization takes several minutes; the archive then appears in the list, ready to download. Do it before deleting the organization. An archive is a copy: erasing a person later does not change it.
+
+The API routes (\`/api/v1/organizations/ORG_ID/deletion\` and \`/export\`) only accept the session of a signed-in owner. An API key is refused (403).
 
 **Backups.** The database is backed up every day at 04:15 into object storage (\`backups/\`) and kept for 14 days. Erased or expired data therefore stays in backups for up to 14 days, and comes back if you restore a backup older than the erasure. Replay files are not in the database backup: they live in object storage. See the guide "Self-hosting".`,
     },

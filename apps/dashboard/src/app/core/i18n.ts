@@ -74,13 +74,15 @@ export class I18n {
     arm();
     document.addEventListener('visibilitychange', () => { if (!document.hidden) bump(); }); // timers sleep with the tab
   }
-  /** 0.123 -> "12.3%"; null -> "-". */
-  readonly pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${this.number(v * 100, digits)}%`);
-  /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d"; null -> "-". */
+  /** What follows a percentage: French puts a (non-breaking) space before the sign. */
+  readonly pctSign = computed(() => (this.lang() === 'fr' ? '\u00a0%' : '%'));
+  /** 0.123 -> "12.3%" ("12,3 %" in French); null -> "-". */
+  readonly pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${this.number(v * 100, digits)}${this.pctSign()}`);
+  /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d" ("4,6 j" in French); null -> "-". */
   readonly duration = (s: number | null | undefined): string => {
     if (s == null) return '-';
     if (Math.round(s) < 60) return `${Math.round(s)} s`;
-    return s < 3600 ? `${this.number(s / 60, 1)} min` : s < 86400 ? `${this.number(s / 3600, 1)} h` : `${this.number(s / 86400, 1)} d`;
+    return s < 3600 ? `${this.number(s / 60, 1)} min` : s < 86400 ? `${this.number(s / 3600, 1)} h` : `${this.number(s / 86400, 1)} ${this.lang() === 'fr' ? 'j' : 'd'}`;
   };
 
   private activate(lang: Lang): Promise<void> {

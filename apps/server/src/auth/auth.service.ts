@@ -17,6 +17,8 @@ import { RateLimiter } from '../core/rate-limiter.js';
 import type { Principal } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { SSO_ENFORCEMENT, type SsoEnforcement } from './sso-enforcement.js';
+import { mailLocale } from '../billing/mail-text.js';
+import { existingAccountMail, passwordResetMail, verificationMail, type Mail } from './account-mail.js';
 import { renewing } from '../billing/billing.service.js';
 import { dropMembership, lockOwners } from '../orgs/membership.js';
 
@@ -50,6 +52,9 @@ const DRAIN_TIMEOUT_MS = 8000;
 export type TokenType = 'session' | 'oidc-state' | 'oidc-totp';
 
 export const normalizeEmail = (e: string) => e.trim().toLowerCase();
+
+/** Name of the first organization when none was typed: the person's name, else the part of the address before the @. No sentence, so no language. */
+export const defaultOrgName = (name: string | undefined, email: string) => (name?.trim() || email.slice(0, email.lastIndexOf('@'))).slice(0, 100);
 
 /** Backup codes: 10 characters from an alphabet without look-alikes, shown as `xxxxx-xxxxx`. */
 const BACKUP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -98,8 +103,17 @@ export class AuthService implements BeforeApplicationShutdown {
     if (isDisposable(email)) throw new HttpException('Disposable e-mail addresses are not accepted', HttpStatus.BAD_REQUEST);
   }
 
+  /** Without a mail transport the dashboard hands links over itself, or says that nothing can be sent. */
+  get mailConfigured(): boolean {
+    return this.mailer.configured;
+  }
+
+  private sendMail(to: string, mail: Mail) {
+    return this.mailer.send(to, mail.subject, mail.text);
+  }
+
   /** null when the address already has an account: its owner gets an e-mail, the caller answers as for a fresh sign-up (no account oracle). */
-  async signup(input: { email: string; password?: string; name?: string; organizationName?: string; oidc?: { issuer: string; subject: string } }) {
+  async signup(input: { email: string; password?: string; name?: string; organizationName?: string; language?: 'fr' | 'en'; oidc?: { issuer: string; subject: string } }) {
     const email = normalizeEmail(input.email);
     if (!input.oidc) await this.assertNoSsoEnforced(email); // a password account under an enforced-SSO domain would sidestep the organization's IdP (the OIDC paths check it earlier)
     const passwordHash = input.password ? await this.hashPassword(input.password) : null;
@@ -111,32 +125,31 @@ export class AuthService implements BeforeApplicationShutdown {
       if (await tx.user.findUnique({ where: { email } })) return null;
       // Verified at once for OIDC (IdP vouches) and single mode (closed instance); open sign-up proves the address by e-mail.
       const emailVerifiedAt = input.oidc || config.tenancyMode === 'single' ? new Date() : null;
-      const user = await tx.user.create({ data: { email, name: input.name, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
-      const org = await tx.organization.create({ data: { name: input.organizationName ?? `${input.name ?? email}'s organization`, planId: await defaultPlanId(tx) } });
+      const user = await tx.user.create({ data: { email, name: input.name, language: input.language, passwordHash, emailVerifiedAt, oidcIssuer: input.oidc?.issuer, oidcSubject: input.oidc?.subject } });
+      const org = await tx.organization.create({ data: { name: input.organizationName ?? defaultOrgName(input.name, email), planId: await defaultPlanId(tx) } });
       await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'owner' } });
       return { user, org };
     });
     if (!created) {
       if (this.signups.take(`dup:${email}`, 3 / 3600, 3)) return null; // no mail bombing of an address, silently
-      await this.mailer.send(email, 'You already have a SheepTrack account',
-        `Someone tried to create a SheepTrack account with this address, which already has one. Log in instead: ${config.publicUrl}/login\nIf it was not you, you can ignore this e-mail.\n`);
+      const owner = await this.prisma.user.findUnique({ where: { email }, select: { language: true } }); // their language, not that of the page someone else may have typed the address on
+      await this.sendMail(email, existingAccountMail(mailLocale(owner?.language), `${config.publicUrl}/login`));
       return null;
     }
     const { user, org } = created;
     await this.audit.log(org.id, `user:${user.id}`, 'organization.create', org.id, { via: 'signup' });
-    if (!user.emailVerifiedAt && config.requireEmailVerification) await this.sendVerification(user.id, email);
+    if (!user.emailVerifiedAt && config.requireEmailVerification) await this.sendVerification(user);
     return { user, orgId: org.id };
   }
 
   /** Single-use token, stored hashed; older pending tokens of the user are invalidated. */
-  async sendVerification(userId: string, email: string) {
+  async sendVerification({ id: userId, email, language }: { id: string; email: string; language: string | null }) {
     const token = randomToken();
     await this.prisma.$transaction([
       this.prisma.emailVerification.deleteMany({ where: { userId, usedAt: null } }),
       this.prisma.emailVerification.create({ data: { userId, tokenHash: sha256(token), expiresAt: new Date(Date.now() + VERIFY_HOURS * 3_600_000) } }),
     ]);
-    await this.mailer.send(email, 'Confirm your SheepTrack e-mail address',
-      `Confirm your address within ${VERIFY_HOURS} hours: ${config.publicUrl}/verify-email?token=${token}\n`);
+    await this.sendMail(email, verificationMail(mailLocale(language), `${config.publicUrl}/verify-email?token=${token}`, VERIFY_HOURS));
   }
 
   /**
@@ -177,7 +190,7 @@ export class AuthService implements BeforeApplicationShutdown {
       const user = await this.prisma.user.findUnique({ where: { email } });
       if (!user) { this.mailCapReached('resend', email); return; }
       if (!this.isKnownDevice(user, cookies?.[this.deviceCookieName(user.id)]) && this.mailCapReached('resend', email)) return; // a known browser of the owner is not held by the ceiling
-      if (!user.emailVerifiedAt) await this.sendVerification(user.id, user.email);
+      if (!user.emailVerifiedAt) await this.sendVerification(user);
     });
   }
 
@@ -228,14 +241,12 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /** The work behind {@link requestPasswordReset}, run after the answer. */
-  private async sendPasswordReset(email: string, user: { id: string }) {
+  private async sendPasswordReset(email: string, user: { id: string; language: string | null }) {
     if (await this.ssoEnforcedFor(email)) return;
     const token = randomToken();
     const row = await this.prisma.passwordReset.create({ data: { userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + RESET_MINUTES * 60_000) } });
     try {
-      await this.mailer.send(email, 'Reset your SheepTrack password',
-        `Someone asked to reset the password of your SheepTrack account. Choose a new one within ${RESET_MINUTES} minutes: ${config.publicUrl}/login/reset-password?token=${token}\n`
-        + `If it was not you, ignore this e-mail: your password stays the same.\n`);
+      await this.sendMail(email, passwordResetMail(mailLocale(user.language), `${config.publicUrl}/login/reset-password?token=${token}`, RESET_MINUTES));
     } catch (e) {
       // An older link stays valid (the answer was already sent: a mail outage must not show up as a difference between accounts).
       await this.prisma.passwordReset.delete({ where: { id: row.id } }).catch(() => undefined);
@@ -277,6 +288,32 @@ export class AuthService implements BeforeApplicationShutdown {
   }
 
   /**
+   * Change by the signed-in owner, who types the current password again. Every other session, device cookie and pending reset link ends;
+   * the caller re-issues its own session. An account without a password (SSO only) gets its first one through the reset link, which proves the address.
+   */
+  async changePassword(userId: string, current: string, password: string) {
+    this.throttle(`change-password:${userId}`, 5 / 300, 5);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await this.assertNoSsoEnforced(user.email);
+    if (!user.passwordHash) throw new HttpException({ statusCode: 409, message: 'This account has no password', code: 'no_password' }, HttpStatus.CONFLICT);
+    if (!(await argon2.verify(user.passwordHash, current).catch(() => false))) throw new UnauthorizedException('Invalid credentials');
+    if (current === password) throw new HttpException({ statusCode: 400, message: 'The new password must differ from the current one', code: 'same_password' }, HttpStatus.BAD_REQUEST);
+    const passwordHash = await this.hashPassword(password);
+    const changed = await this.prisma.$transaction(async (tx) => {
+      // Only over the password that was checked: a reset or another change that landed meanwhile wins.
+      const { count } = await tx.user.updateMany({ where: { id: userId, passwordHash: user.passwordHash }, data: { passwordHash, sessionVersion: { increment: 1 } } });
+      if (!count) throw new UnauthorizedException('Invalid credentials');
+      await tx.passwordReset.deleteMany({ where: { userId, usedAt: null } });
+      return tx.user.findUniqueOrThrow({ where: { id: userId }, include: { memberships: { select: { organizationId: true } } } });
+    });
+    // The change is committed: a failed audit write is logged, never reported as a failed change.
+    for (const m of changed.memberships) {
+      await this.audit.log(m.organizationId, `user:${userId}`, 'user.password_change', userId).catch((e: Error) => this.log.error(`audit user.password_change for ${userId}: ${e.message}`));
+    }
+    return changed;
+  }
+
+  /**
    * Login with throttling per client (IP) and per client and e-mail (SEC-09); constant work for unknown e-mails. Wrong guesses also
    * fill a per-account bucket (all clients): once full it refuses (429) only clients without a valid device cookie of that account,
    * so guesses spread over many addresses stay limited while the owner, who logged in before, is never locked out.
@@ -286,6 +323,8 @@ export class AuthService implements BeforeApplicationShutdown {
     const client = ipBucket(ip);
     const wait = Math.max(this.attempts.take(`ip:${client}`, 30 / LOGIN_WINDOW_S, 30), this.attempts.take(`login:${client}|${email}`, 10 / LOGIN_WINDOW_S, 10));
     if (wait) throw new TooManyRequestsException(wait, 'Too many login attempts');
+    // Before the password: accounts opened through SSO have none, and "wrong password" would hide the way in. It depends on the domain only, so it tells nothing about the account.
+    await this.assertNoSsoEnforced(email);
     const user = await this.prisma.user.findUnique({ where: { email } });
     const raw = user ? cookies?.[this.deviceCookieName(user.id)] : undefined;
     const devKey = `devfails:${sha256(String(raw)).slice(0, 16)}`;
@@ -305,7 +344,6 @@ export class AuthService implements BeforeApplicationShutdown {
     const ok = await argon2.verify(user?.passwordHash ?? (await this.dummyHash), password).catch(() => false);
     if (!user || !user.passwordHash || !ok) { countFailure(); throw new UnauthorizedException('Invalid credentials'); }
     if (config.requireEmailVerification && !user.emailVerifiedAt) throw new ForbiddenException({ statusCode: 403, message: 'E-mail not verified', emailNotVerified: true });
-    await this.assertNoSsoEnforced(user.email);
     if (user.totpEnabled) {
       if (!totpCode) throw new UnauthorizedException({ statusCode: 401, message: 'TOTP code required', totpRequired: true });
       this.throttleTotp(user.id); // own per-account bucket, shared with the other TOTP checks and never cleared by a reset
@@ -363,6 +401,11 @@ export class AuthService implements BeforeApplicationShutdown {
    */
   async ssoEnforcedFor(email: string): Promise<boolean> {
     return (await this.ssoEnforcement?.enforcedFor(email)) ?? false;
+  }
+
+  /** Whether some organization of the instance has its own SSO, enforced or not (it names none): the login page shows the way in without a refused password first. */
+  async orgSsoOffered(): Promise<boolean> {
+    return (await this.ssoEnforcement?.offered?.()) ?? false;
   }
 
   /** 403 `ssoRequired` for an address under enforced SSO: only the organization's SSO callback may open its session. */
@@ -462,7 +505,7 @@ export class AuthService implements BeforeApplicationShutdown {
     if (!user) throw new NotFoundException();
     const organizations = user.memberships.map((m) => ({ id: m.organizationId, name: m.organization.name, role: m.role }));
     return {
-      user: { id: user.id, email: user.email, name: user.name, language: user.language, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash, ...(user.totpEnabled ? { backupCodesRemaining: user.totpBackupHashes.length } : {}) },
+      user: { id: user.id, email: user.email, name: user.name, language: user.language, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash, oidcLinked: !!user.oidcSubject, ...(user.totpEnabled ? { backupCodesRemaining: user.totpBackupHashes.length } : {}) },
       organizations,
       currentOrganizationId: organizations.some((o) => o.id === currentOrgId) ? currentOrgId : organizations[0]?.id ?? null,
       tenancyMode: config.tenancyMode,

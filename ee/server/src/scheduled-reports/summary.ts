@@ -43,7 +43,7 @@ export function summarize(type: string, title: string, result: unknown, previous
   const r = obj(result), p = previous === undefined ? undefined : obj(previous);
   const s = base(title, type);
   switch (type) {
-    case 'trends': return trends(s, r, p);
+    case 'trends': return trends(s, r, p, t);
     case 'funnel': return funnel(s, r, p, t);
     case 'web': return web(s, r, p, t);
     case 'retention': return retention(s, r, t);
@@ -78,7 +78,9 @@ function paths(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSu
 function lifecycle(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
   const n = sum(r.new), ret = sum(r.returning), res = sum(r.resurrecting), dor = sum(r.dormant);
   s.headline = { label: t('lc.new'), value: n, fmt: 'number' };
-  s.rows = [{ label: t('lc.returning'), value: ret, fmt: 'number' }, { label: t('lc.resurrecting'), value: res, fmt: 'number' }, { label: t('lc.dormant'), value: dor, fmt: 'number' }];
+  // A new user is new once; the other states are counted again in every bucket, so their total is not a number of people.
+  const tag = t(r.interval === 'week' ? 'lc.sum.week' : 'lc.sum.day');
+  s.rows = [{ label: t('lc.returning'), value: ret, fmt: 'number', tag }, { label: t('lc.resurrecting'), value: res, fmt: 'number', tag }, { label: t('lc.dormant'), value: dor, fmt: 'number', tag }];
   return n + ret + res + dor === 0 ? empty(s) : s;
 }
 
@@ -94,8 +96,7 @@ function stickiness(s: WidgetSummary, r: Record<string, any>, t: Translate): Wid
 function correlation(s: WidgetSummary, r: Record<string, any>, t: Translate): WidgetSummary {
   s.rows = arr<{ kind: string; key: string; value?: string; oddsRatio: number; correlation: string }>(r.items).slice(0, 5).map((x) => {
     const label = x.kind === 'property' ? `${clip(x.key, 40)} = ${clip(x.value, 40)}` : clip(x.key);
-    const odds = t('corr.odds', { x: (num(x.oddsRatio) ?? 0).toFixed(1) });
-    return { label, value: num(x.oddsRatio), fmt: 'decimal' as const, tag: `${t(x.correlation === 'success' ? 'corr.success' : 'corr.failure')} (${odds})` };
+    return { label, value: num(x.oddsRatio), fmt: 'decimal' as const, tag: `${t(x.correlation === 'success' ? 'corr.success' : 'corr.failure')} (${t('corr.odds')})` };
   });
   return s.rows.length ? s : empty(s);
 }
@@ -108,9 +109,13 @@ function attribution(s: WidgetSummary, r: Record<string, any>, t: Translate): Wi
   return conversions === 0 && !s.rows.length ? empty(s) : s;
 }
 
+/** "$pageview" (or "$pageview (unique)") reads as the dashboard writes it; an event of the project keeps its own name. */
+const eventName = (name: unknown, t: Translate, as: 'pageview' | 'pageviews'): string => String(name ?? '').replace(/^\$pageview(?= \(|$)/, t(as));
+const groupName = (value: unknown, t: Translate): string => (value === '(none)' ? t('none') : String(value));
+
 const seriesOf = (r: Record<string, any>): Record<string, any>[] => (r.formula ? [r.formula] : arr<Record<string, any>>(r.series));
 
-function trends(s: WidgetSummary, r: Record<string, any>, p: Record<string, any> | undefined): WidgetSummary {
+function trends(s: WidgetSummary, r: Record<string, any>, p: Record<string, any> | undefined, t: Translate): WidgetSummary {
   const series = seriesOf(r);
   if (!series.length) return { ...s, state: 'empty' };
   const prevSeries = p ? seriesOf(p) : [];
@@ -122,7 +127,7 @@ function trends(s: WidgetSummary, r: Record<string, any>, p: Record<string, any>
     return prevSeries.length === 1 && series.length === 1 ? num(prevSeries[0].total) : null;
   };
   const metrics: Metric[] = series.map((x) => ({
-    label: clip(x.breakdown ?? x.label ?? x.id), value: num(x.total), fmt: 'number',
+    label: clip(x.breakdown === undefined ? eventName(x.label ?? x.id, t, 'pageviews') : groupName(x.breakdown, t)), value: num(x.total), fmt: 'number',
     ...(p ? { previous: previousOf(x) } : {}),
   }));
   const split = series.some((x) => x.breakdown !== undefined);
@@ -132,13 +137,21 @@ function trends(s: WidgetSummary, r: Record<string, any>, p: Record<string, any>
 }
 
 function funnel(s: WidgetSummary, r: Record<string, any>, p: Record<string, any> | undefined, t: Translate): WidgetSummary {
-  const g = arr<Record<string, any>>(r.groups)[0];
+  const groups = arr<Record<string, any>>(r.groups), prevGroups = arr<Record<string, any>>(p?.groups);
+  const g = groups[0];
   if (!g) return { ...s, state: 'empty' };
-  const pg = p ? arr<Record<string, any>>(p.groups)[0] : undefined;
+  const count = (steps: unknown, i: number) => num(arr<Record<string, any>>(steps).at(i)?.count);
+  if (g.breakdown !== undefined) { // one line per group, compared with the same group one period earlier (whatever its rank was)
+    s.rows = groups.slice(0, TOP_ROWS).map((x) => ({
+      label: clip(groupName(x.breakdown, t)), value: num(x.conversionRate), fmt: 'percent' as const, tag: t('converted', { n: count(x.steps, -1) ?? 0, total: count(x.steps, 0) ?? 0 }),
+      ...(p ? { previous: num(prevGroups.find((y) => y.breakdown === x.breakdown)?.conversionRate) } : {}),
+    }));
+    s.bars = true;
+    return s;
+  }
+  const pg = prevGroups[0];
   s.headline = { label: t('conversion'), value: num(g.conversionRate), fmt: 'percent', ...(p ? { previous: num(pg?.conversionRate) } : {}) };
-  const steps = arr<Record<string, any>>(g.steps);
-  const prevSteps = arr<Record<string, any>>(pg?.steps);
-  s.rows = steps.slice(0, TOP_ROWS).map((x, i) => ({ label: `${x.index ?? i + 1}. ${clip(x.event)}`, value: num(x.count), fmt: 'number' as const, ...(p ? { previous: num(prevSteps[i]?.count) } : {}) }));
+  s.rows = arr<Record<string, any>>(g.steps).slice(0, TOP_ROWS).map((x, i) => ({ label: `${x.index ?? i + 1}. ${clip(eventName(x.event, t, 'pageview'))}`, value: num(x.count), fmt: 'number' as const, ...(p ? { previous: count(pg?.steps, i) } : {}) }));
   s.bars = true;
   return s;
 }
@@ -147,7 +160,7 @@ function web(s: WidgetSummary, r: Record<string, any>, p: Record<string, any> | 
   const at = (k: string, fmt: Fmt, label: string): Metric => ({ label, value: num(r[k]), fmt, ...(p ? { previous: num(p[k]) } : {}) });
   s.headline = at('pageviews', 'number', t('pageviews'));
   s.rows = [at('visitors', 'number', t('visitors')), at('sessions', 'number', t('sessions')), at('bounceRate', 'percent', t('bounce')), at('avgSessionSeconds', 'duration', t('avgSession'))];
-  const top = (k: string) => arr<{ value: string; pageviews: number }>(r[k]).slice(0, 5).map((x) => ({ label: clip(x.value || '(none)', 60), value: num(x.pageviews), fmt: 'number' as const }));
+  const top = (k: string) => arr<{ value: string; pageviews: number }>(r[k]).slice(0, 5).map((x) => ({ label: clip(groupName(x.value || '(none)', t), 60), value: num(x.pageviews), fmt: 'number' as const }));
   const pages = top('pages'), sources = top('sources');
   s.lists = [...(pages.length ? [{ title: t('topPages'), rows: pages }] : []), ...(sources.length ? [{ title: t('topSources'), rows: sources }] : [])];
   return (s.headline.value ?? 0) === 0 && !pages.length ? { ...s, state: 'empty' } : s;

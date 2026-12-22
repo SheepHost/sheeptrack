@@ -1,8 +1,9 @@
-import { BadGatewayException, BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { config } from '../config.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { defaultPlanId, UsageService, usagePeriod } from '../core/usage.service.js';
+import { RefusedException } from '../core/refused.exception.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
   asPlanKey, entitlementsOf, exceedsPaid, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, LEGACY_PREMIUM_MODULES,
@@ -208,20 +209,20 @@ export class BillingService {
       seats = input.seats ?? Math.max(MIN_SEATS, members);
       if (!Number.isInteger(seats) || seats < MIN_SEATS) throw new BadRequestException(`The Enterprise plan needs at least ${MIN_SEATS} seats`);
       if (seats > MAX_SEATS) throw new BadRequestException(`At most ${MAX_SEATS} seats per order`);
-      if (seats < members) throw new ConflictException(`This organization has ${members} members: it needs at least ${members} seats (remove members first to go lower)`);
+      if (seats < members) throw new RefusedException(409, 'seats_below_members', `This organization has ${members} members: it needs at least ${members} seats (remove members first to go lower)`, { members });
     }
     return { plan, currency, seats, price: row?.stripePriceId ?? null };
   }
 
   /** Refuses a new Checkout while the organization already has, or is about to have, a subscription (or is being deleted). */
   private assertCanSubscribe(org: { stripeSubscriptionId: string | null; billingStatus: string; deletionRequestedAt: Date | null }, hint: string) {
-    if (org.deletionRequestedAt) throw new ConflictException('This organization is scheduled for deletion: cancel the deletion before subscribing');
+    if (org.deletionRequestedAt) throw new RefusedException(409, 'deletion_scheduled', 'This organization is scheduled for deletion: cancel the deletion before subscribing');
     // A second Checkout would create a second, parallel subscription: changes go through the billing page.
-    if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new ConflictException(`A subscription is already active: change it from ${hint}`);
+    if (org.stripeSubscriptionId && PAID.has(org.billingStatus)) throw new RefusedException(409, 'subscription_active', `A subscription is already active: change it from ${hint}`);
     // `incomplete` = a Checkout still being paid (3-D Secure): a second session would end with two subscriptions billing the same customer.
     // Someone who abandoned the 3-D Secure step cannot start over until Stripe expires it (`incomplete_expired`, within 24 hours): say so.
     if (org.stripeSubscriptionId && org.billingStatus === 'incomplete') {
-      throw new ConflictException('A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
+      throw new RefusedException(409, 'payment_pending', 'A subscription payment is still pending (an unfinished card confirmation, for example): complete or cancel it from the billing portal. If you abandoned it, it expires on its own within 24 hours and you can then subscribe again');
     }
   }
 
@@ -328,11 +329,11 @@ export class BillingService {
     const done = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey(orgId)}))`;
       const org1 = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
-      if (org1.stripeSubscriptionId !== subId || !PAID.has(org1.billingStatus)) throw new ConflictException('The subscription changed meanwhile: reload and try again');
+      if (org1.stripeSubscriptionId !== subId || !PAID.has(org1.billingStatus)) throw new RefusedException(409, 'subscription_changed', 'The subscription changed meanwhile: reload and try again');
       // Mirror the live subscription first (a portal change, a late webhook): the decision compares the order with what is paid.
       const synced = await this.apply(tx, cfg, orgId, subId).catch(rethrowStripe);
       const org = await tx.organization.findUniqueOrThrow({ where: { id: orgId } });
-      if (!synced || org.stripeSubscriptionId !== subId || !PAID.has(org.billingStatus)) throw new ConflictException('The subscription changed meanwhile: reload and try again');
+      if (!synced || org.stripeSubscriptionId !== subId || !PAID.has(org.billingStatus)) throw new RefusedException(409, 'subscription_changed', 'The subscription changed meanwhile: reload and try again');
       const sub = synced.sub;
       const known = new Map((await tx.billingPrice.findMany()).map((p) => [p.stripePriceId, p.productKey]));
       let base: StripeItem | undefined; // the plan line to change in place
@@ -382,7 +383,7 @@ export class BillingService {
           await stripeRequest(cfg, 'POST', path, { items: [{ id: base!.id, price: base!.price.id, quantity: haveSeats }], proration_behavior: 'none' })
             .catch((err: unknown) => this.log.error(`subscription ${subId}: the scheduled decrease could not be put back after a failed upgrade: ${(err as Error).message}`));
           if (e instanceof StripeError && e.status === 402) {
-            throw new HttpException(`Payment failed or needs a card confirmation: ${e.message}. Seats already paid until the end of the period can be taken back without payment (choose ${paid.seats} seats), then add seats`, 402);
+            throw new RefusedException(402, 'payment_failed_seats', `Payment failed or needs a card confirmation: ${e.message}. Seats already paid until the end of the period can be taken back without payment (choose ${paid.seats} seats), then add seats`, { seats: paid.seats ?? 0 });
           }
         }
         return rethrowStripe(e);
@@ -397,7 +398,7 @@ export class BillingService {
     if (done.synced.changed) await this.audit.log(orgId, 'system:stripe', 'billing.subscription.sync', done.synced.subId, done.synced.meta);
     if ('pending' in done) {
       await this.audit.log(orgId, `user:${userId}`, 'billing.subscription.payment_pending', subId, { plan: o.plan, currency: o.currency, seats: o.seats });
-      if (!done.pending) throw new HttpException('The payment of this change needs a confirmation: complete it from the billing portal (open invoices)', 402);
+      if (!done.pending) throw new RefusedException(402, 'payment_confirmation', 'The payment of this change needs a confirmation: complete it from the billing portal (open invoices)');
       return { url: done.pending };
     }
     if (done.applied?.changed) await this.audit.log(orgId, 'system:stripe', 'billing.subscription.sync', done.applied.subId, done.applied.meta);
@@ -598,7 +599,7 @@ function checkoutFailed(e: unknown): never {
 function rethrowStripe(e: unknown): never {
   if (e instanceof StripeError) {
     if (e.status === 404) throw new NotFoundException('Subscription not found at Stripe');
-    if (e.status === 402) throw new HttpException(`Payment failed: ${e.message}`, 402);
+    if (e.status === 402) throw new RefusedException(402, 'payment_failed', `Payment failed: ${e.message}`);
     throw new BadGatewayException(`Stripe refused the change: ${e.message}`);
   }
   throw e;

@@ -16,6 +16,8 @@ export interface Visit {
   end: number;
   /** Path without host or query, with a `#/route` hash kept ('/' for the home page), or the screen name on mobile. */
   path: string;
+  /** Address of the page (http/https only: not a screen of an app). */
+  url?: string;
   /** How far down the page the visitor scrolled, 0-100, null when the SDK did not say. */
   scroll: number | null;
   /** Custom events fired on this page, in order, without duplicates. */
@@ -188,7 +190,7 @@ export function buildStory(events: TimelineEvent[], origin: number, endMs: numbe
     if (isPage(e.name)) {
       close(); lastError = null;
       const url = str(p['url'], 2000) || str(p['screen'], 500) || str(p['name'], 500);
-      visits.push({ i: visits.length, t, end: endMs, path: e.name === '$screen' ? url : pathOf(url), scroll: null, tags: [], problems: 0 });
+      visits.push({ i: visits.length, t, end: endMs, path: e.name === '$screen' ? url : pathOf(url), ...(e.name !== '$screen' && /^https?:\/\//i.test(url) ? { url } : {}), scroll: null, tags: [], problems: 0 });
       visitUrls.push(url);
       visit = visits.length - 1;
       rows.push({ type: 'page', id: e.id, t, visit, seq });
@@ -295,14 +297,17 @@ export function indexAt(items: readonly { t: number }[], now: number): number {
 
 /** Click labels read by the player in the recorded page, matched to clicks by time (the two clocks differ by a few ms). */
 export const LABEL_MATCH_MS = 300;
-/** The label closest in time to the first click that has one within LABEL_MATCH_MS (two clicks close together each get their own). */
+/**
+ * The label closest in time to the first click that has one within LABEL_MATCH_MS (two clicks close together each get their own).
+ * A closest label without text means a click on something without one: the neighbour's is not used for it.
+ */
 export function labelAt(labels: readonly { t: number; text: string }[], times: readonly number[]): string | null {
   for (const t of times) {
     let best: { t: number; text: string } | null = null;
     for (let k = indexAt(labels, t + LABEL_MATCH_MS); k >= 0 && labels[k].t >= t - LABEL_MATCH_MS; k--) {
-      if (labels[k].text && (!best || Math.abs(labels[k].t - t) < Math.abs(best.t - t))) best = labels[k];
+      if (!best || Math.abs(labels[k].t - t) < Math.abs(best.t - t)) best = labels[k];
     }
-    if (best) return best.text;
+    if (best?.text) return best.text;
   }
   return null;
 }

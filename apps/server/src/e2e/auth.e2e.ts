@@ -77,10 +77,18 @@ test('invitation resend: new token and expiry, old link dead, roles and throttle
     const newToken = tokenOf(sent[1]);
     assert.notEqual(newToken, oldToken);
     const guest = { password: 'another long password' };
+    // The page of the link: organization, address and state, without a session; a replaced link answers like an unknown one.
+    const page = await new Client(h.base).req('GET', `/api/v1/invitations/${newToken}`);
+    assert.deepEqual([page.status, page.json], [200, { organization: (await owner.client.req('GET', '/api/v1/organizations')).json[0].name, email: inv.email, state: 'open' }]);
+    assert.equal((await new Client(h.base).req('GET', `/api/v1/invitations/${oldToken}`)).status, 404);
+    // No mail server here: the link comes back to the person who invites (see MailerService.configured).
+    assert.ok(r.json.link.endsWith(`/invitation/${newToken}`));
     assert.equal((await new Client(h.base).req('POST', '/api/v1/invitations/accept', { token: oldToken, ...guest })).status, 404, 'old link is dead');
     assert.equal((await new Client(h.base).req('POST', '/api/v1/invitations/accept', { token: newToken, ...guest })).status, 200);
+    assert.equal((await new Client(h.base).req('GET', `/api/v1/invitations/${newToken}`)).json.state, 'accepted');
     const audit = await owner.client.req('GET', `/api/v1/organizations/${owner.orgId}/audit`);
     assert.ok(audit.json.some((a: { action: string }) => a.action === 'invitation.resend'));
+    assert.ok(!JSON.stringify(audit.json).includes('/invitation/'), 'no link in the audit log');
     assert.equal((await owner.client.req('POST', `${base}/${inv.id}/resend`)).status, 404, 'accepted: nothing to resend');
 
     // a stranger cannot resend; throttled per invitation
@@ -164,6 +172,15 @@ test('login attempts are throttled per e-mail (429 + Retry-After)', async () => 
   for (let i = 0; i < 12; i++) last = await c.req('POST', '/api/v1/auth/login', { email: 'nobody-throttle@e2e.test', password: 'wrong password!' });
   assert.equal(last!.status, 429);
   assert.ok(Number(last!.headers.get('retry-after')) > 0);
+});
+
+test('inviting someone who is already a member is refused, whatever the case of the address', async () => {
+  const o = await signup(h.base, 'member-again');
+  const { email } = (await h.owner.query('SELECT u.email FROM users u JOIN memberships m ON m.user_id = u.id WHERE m.organization_id = $1', [o.orgId])).rows[0];
+  const r = await o.client.req('POST', `/api/v1/organizations/${o.orgId}/invitations`, { email: email.toUpperCase(), role: 'viewer' });
+  assert.equal(r.status, 409, r.text);
+  assert.equal(r.json.error, 'already_member');
+  assert.equal((await h.owner.query('SELECT 1 FROM invitations WHERE organization_id = $1', [o.orgId])).rowCount, 0);
 });
 
 test('invitation: single use, joins the organization with the invited role', async () => {

@@ -2,13 +2,14 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { PrismaService } from '../core/prisma.service.js';
-import { isTimeZone } from '../core/timezone.js';
+import { isTimeZone, shiftDays, startOfDay, zoneOffset } from '../core/timezone.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
 import { PERSONAL_DATA_DETAIL, cohortNamesPeople, personalDataHidden, personalDataRefusal } from '../auth/personal-data.js';
 import { personalDataUse } from './personal-data.js';
 import * as D from './dto.js';
 import { EventStore } from './event-store.js';
 import { QueryError, type Filters, type PropFilter, type Scope } from './sql/common.js';
+import { lagSince } from './sql/funnel.js';
 
 /** Analysis types a dashboard widget can reference, with the DTO validating their parameters. */
 export const QUERY_TYPES = {
@@ -18,13 +19,20 @@ export const QUERY_TYPES = {
 } as const;
 export type QueryType = keyof typeof QUERY_TYPES;
 
-/** Turns the request filters into absolute bounds. */
-export function resolveFilters(d: D.FiltersDto | undefined, now = new Date()): Filters {
+/**
+ * Turns the request filters into absolute bounds. `lastDays` counts calendar days of the project's zone, the current one included: it starts
+ * at midnight, so the first day of a chart is a whole one. `lastDays: 1` is the exception, the last 24 hours.
+ */
+export function resolveFilters(d: D.FiltersDto | undefined, tz: string, now = new Date()): Filters {
   const to = d?.dateTo ? new Date(d.dateTo) : now;
-  const span = d?.lastDays !== undefined ? d.lastDays * 86400_000 : d?.lastHours !== undefined ? d.lastHours * 3600_000 : 30 * 86400_000;
-  const from = d?.dateFrom ? new Date(d.dateFrom) : new Date(to.getTime() - span);
+  if (Number.isNaN(to.getTime())) throw new BadRequestException('dateTo is not a date');
+  const days = d?.lastDays ?? (d?.lastHours === undefined ? 30 : undefined);
+  const from = d?.dateFrom ? new Date(d.dateFrom)
+    : days === undefined || days === 1 ? new Date(to.getTime() - (days ? 24 : d!.lastHours!) * 3600_000)
+    : shiftDays(startOfDay(new Date(to.getTime() - 1), tz), 1 - days, tz);
   if (!(from < to)) throw new BadRequestException('dateFrom must be before dateTo');
-  if (to.getTime() - from.getTime() > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
+  // Measured on the clock of the project: 400 whole days last one hour more when the clocks go back in between.
+  if (to.getTime() + zoneOffset(to, tz) - from.getTime() - zoneOffset(from, tz) > 400 * 86400_000) throw new BadRequestException('Period is limited to 400 days');
   return { from, to, environment: d?.environment, appVersion: d?.appVersion, properties: d?.properties as PropFilter[] | undefined, cohortIds: d?.cohortIds, excludeCohortIds: d?.excludeCohortIds };
 }
 
@@ -58,7 +66,8 @@ export class AnalyticsService {
    * Runs one analysis by type (dashboard widgets, the typed endpoints and the MCP tools share it). Under a custom role without
    * view_personal_data, a breakdown or a property filter is refused (403 capability_required) and correlation leaves out its property
    * items. `internal`: the caller added the property filter itself (MCP small-group suppression), the member chose none. `tenant`:
-   * the caller's resolved tenant when it has it at hand (MCP), else the request's.
+   * the caller's resolved tenant when it has it at hand (MCP), else the request's. `comparedTo`: this run is the previous period of one that
+   * ended then, a funnel gives its users the same time to convert (`compare` does it by itself).
    */
   /** A cohort filter is personal data when the cohort singles people out (cohortNamesPeople): refused to a role without view_personal_data. */
   private async refuseNamingCohorts(projectId: string, orgId: string, filters: { cohortIds?: string[]; excludeCohortIds?: string[] } | undefined, tenant: TenantStore) {
@@ -68,18 +77,18 @@ export class AnalyticsService {
     if (cohorts.some((c) => cohortNamesPeople(c.kind, c.definition))) throw personalDataRefusal(PERSONAL_DATA_DETAIL.cohort, tenant);
   }
 
-  async run(projectId: string, type: QueryType, q: any, orgId?: string, opts: { internal?: boolean; tenant?: TenantStore } = {}): Promise<unknown> {
+  async run(projectId: string, type: QueryType, q: any, orgId?: string, opts: { internal?: boolean; tenant?: TenantStore; comparedTo?: Date } = {}): Promise<unknown> {
     const tenant = opts.tenant ?? TenantContext.get();
     const hidden = personalDataHidden(tenant);
     const use = hidden && !opts.internal ? personalDataUse(q) : null;
     if (use) throw personalDataRefusal(use, tenant);
     const s = await this.scope(projectId, orgId);
     if (hidden && !opts.internal) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
-    const f = resolveFilters(q.filters);
+    const f = resolveFilters(q.filters, s.tz);
     try {
       switch (type) {
         case 'trends': return await this.store.trends(s, { ...q, filters: f });
-        case 'funnel': return await this.store.funnel(s, { ...q, filters: f });
+        case 'funnel': return await this.store.funnel(s, { ...q, filters: f, ...(opts.comparedTo ? { maxLagMs: lagSince(opts.comparedTo) } : {}) });
         case 'retention': return await this.store.retention(s, { ...q, filters: f, periods: q.periods ?? 8 });
         case 'paths': return await this.store.paths(s, { ...q, filters: f });
         case 'lifecycle': return await this.store.lifecycle(s, { ...q, filters: f });

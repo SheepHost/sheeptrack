@@ -50,7 +50,7 @@ import { removeAt } from '../../core/list';
           @if (props().length) {
             <ul class="chips">
               @for (p of props(); track $index) {
-                <li><button type="button" class="chip" (click)="removeProp($index)" [attr.aria-label]="t('events.removeProp')">{{ p.key }} {{ p.op }} {{ p.value ?? '' }} &times;</button></li>
+                <li><button type="button" class="chip" (click)="removeProp($index)" [attr.aria-label]="t('events.removeProp')">{{ p.key }} {{ t('events.op.' + p.op) }} {{ p.value ?? '' }} &times;</button></li>
               }
             </ul>
           }
@@ -62,6 +62,7 @@ import { removeAt } from '../../core/list';
       </form>
 
       @if (error()) { <st-load-error (retry)="retry()" /> }
+      @if (!error() || rows().length) {
       <st-table [columns]="columns()" [rows]="rows()" [loading]="loading() && !rows().length" [clickable]="true" [caption]="t('nav.events')" [csvName]="'events'"
         [emptyTitle]="hasFilters() ? t('events.noMatch') : received() ? t('observe.filtered') : t('events.empty')" [emptyHelp]="'evenements-personnalises'"
         [emptyText]="hasFilters() ? '' : received() ? t('observe.filteredHint') : t('events.emptyText')" (rowClick)="selected.set($event.raw)">
@@ -82,6 +83,7 @@ import { removeAt } from '../../core/list';
           }
         </ng-template>
       </st-table>
+      }
       @if (next()) { <div class="row"><button st-button type="button" (click)="load(false)" [loading]="loading()">{{ t('share.more') }}</button></div> }
     </div>}</st-project-gate>
 
@@ -114,7 +116,7 @@ import { removeAt } from '../../core/list';
     .props { display: flex; align-items: baseline; max-width: 48ch; overflow: hidden; gap: var(--sp-4); font: var(--fs-13)/var(--lh-13) var(--font-mono); white-space: nowrap; }
     .kv { display: inline-flex; gap: var(--sp-2); min-width: 0; } .k { color: var(--text-2); } .v { max-width: 20ch; overflow: hidden; text-overflow: ellipsis; }
     .more { color: var(--text-2); }
-    .json { margin: 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; max-height: 50dvh; white-space: pre-wrap; word-break: break-word; }
+    .json { margin: 0 0 var(--sp-4); padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); overflow: auto; max-height: 50dvh; white-space: pre-wrap; word-break: break-word; }
   `,
 })
 export class EventsPage {
@@ -146,6 +148,8 @@ export class EventsPage {
   protected readonly received = everReceived(() => !this.loading() && !this.error() && !this.rowsData().length && !this.hasFilters());
   protected readonly wide = WIDE_FILTERS;
   private gen = 0;
+  /** Time zone the days of the period are cut in. */
+  private readonly tz = computed(() => this.ws.project()?.timezone);
   /** Window of the first page: the next pages ask for the same one (a fresh "now" per page would slide the window under the cursor). */
   private bounds: Bounds | null = null;
   /** What the last failed call was, so that "Retry" repeats that call and does not throw away the pages already loaded. */
@@ -156,7 +160,7 @@ export class EventsPage {
     this.suggestNames = names; this.suggestValues = values;
     inject(DestroyRef).onDestroy(() => { names.cancel(); values.cancel(); });
     effect(() => {
-      const f = this.f(); this.global.value();
+      const f = this.f(); this.global.value(); this.tz();
       // Raw events are personal data: nothing is asked for while the role is unknown or its custom role took them away.
       if (!this.ws.can('view_personal_data')) return;
       untracked(() => { this.name.set(f.name ?? ''); this.user.set(f.user ?? ''); this.session.set(f.session ?? ''); this.props.set(f.props); void this.fetchNames(); void this.fetchKeys(); this.load(true); });
@@ -174,9 +178,9 @@ export class EventsPage {
     const g = this.global.value(); if (!g.project) return;
     const gen = reset ? ++this.gen : this.gen;
     this.loading.set(true); this.error.set(false);
-    if (reset) { this.rowsData.set([]); this.next.set(null); this.bounds = rangeBounds(g); }
+    if (reset) { this.rowsData.set([]); this.next.set(null); this.bounds = rangeBounds(g, new Date(), this.tz()); }
     try {
-      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, this.bounds ??= rangeBounds(g), reset ? null : this.next()));
+      const r = await this.api.events(g.project, toEventsQuery(this.f(), g, this.bounds ??= rangeBounds(g, new Date(), this.tz()), reset ? null : this.next()));
       if (gen !== this.gen) return; // a newer query superseded this one
       this.rowsData.update((rows) => [...rows, ...r.events]); this.next.set(r.nextCursor);
     } catch { if (gen === this.gen) { this.error.set(true); this.failedReset = reset; } } finally { if (gen === this.gen) this.loading.set(false); }
@@ -198,8 +202,9 @@ export class EventsPage {
     this.propKey.set(''); this.propValue.set('');
   }
   protected removeProp(i: number): void { this.props.update((a) => removeAt(a, i)); }
-  protected apply(e: Event): void { e.preventDefault(); void this.router.navigate([], { queryParams: serializeEventFilters({ name: this.name().trim() || null, user: this.user().trim() || null, session: this.session().trim() || null, props: this.props() }), queryParamsHandling: 'merge' }); }
-  protected reset(): void { this.name.set(''); this.user.set(''); this.session.set(''); this.props.set([]); this.apply(new Event('submit')); }
+  /** A property filter typed but not added yet counts too: "Apply" must not drop it. */
+  protected apply(e: Event): void { e.preventDefault(); this.addProp(); void this.router.navigate([], { queryParams: serializeEventFilters({ name: this.name().trim() || null, user: this.user().trim() || null, session: this.session().trim() || null, props: this.props() }), queryParamsHandling: 'merge' }); }
+  protected reset(): void { this.name.set(''); this.user.set(''); this.session.set(''); this.props.set([]); this.propKey.set(''); this.propValue.set(''); this.apply(new Event('submit')); }
   protected json = (e: EventRow) => JSON.stringify({ id: e.id, ts: e.ts, name: e.name, distinctId: e.distinctId, sessionId: e.sessionId, environment: e.environment, props: e.props }, null, 2);
   protected replayParams = (e: EventRow) => ({ ...this.global.params(), at: e.ts });
   protected readonly funnelLink = funnelLink;

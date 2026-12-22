@@ -9,12 +9,12 @@ const guide: Guide = {
     {
       id: 'reglages',
       title: 'Régler la bannière',
-      body: `L'onglet [Paramètres, Consentement](/settings/consent) est réservée aux propriétaires et administrateurs. L'onglet **Bannière** a quatre blocs : Comportement, Catégories, Textes, Apparence. L'aperçu en direct montre la première visite et l'écran des préférences, en thème clair ou sombre.
+      body: `L'onglet [Paramètres, Consentement](/settings/consent) est réservé aux propriétaires et administrateurs. L'onglet **Bannière** a quatre blocs : Comportement, Catégories, Textes, Apparence. L'aperçu en direct montre la première visite et l'écran des préférences, en thème clair ou sombre.
 
 **Comportement**
 
 - **Afficher la bannière** : si vous la désactivez puis publiez, le SDK ne demande rien et mesure sans cookie, sans stockage (voir plus bas).
-- **Régions d'affichage** : « UE uniquement » (par défaut) ou « Partout ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité.
+- **Régions d'affichage** : « Partout » (par défaut) ou « UE uniquement ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité : ses visites n'ont ni replay ni utilisateur identifié.
 - **Respecter Global Privacy Control** (activé par défaut) : un signal GPC du navigateur, ou Do Not Track activé, vaut refus des catégories facultatives. La bannière ne s'affiche pas.
 - **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure anonyme sans cookie, sans identifiant persistant, qui continue avant le choix du visiteur et même après un refus de la bannière. Un signal GPC (ou Do Not Track) l'arrête, comme les autres mesures. Le replay et l'identification restent soumis au consentement. Vérifiez avec votre juriste que votre usage relève bien de l'exemption.
 - **Validité du choix (jours)** : de 1 à 395, 180 par défaut. Passé ce délai, la bannière revient.
@@ -36,8 +36,8 @@ Les textes par défaut mettent « Tout refuser » au même niveau que « Tout ac
 
 **Apparence**
 
-- Couleurs des boutons, du fond et du texte : une couleur CSS, par exemple \`#007c80\`. Un avertissement s'affiche si le contraste du texte est sous 4,5:1.
-- **Police**, **URL du logo** (le SDK n'affiche que les logos en https ou en chemin relatif) et **Position** : Bas, Bas gauche, Centre.
+- Couleurs des boutons, du fond et du texte : une couleur CSS, par exemple \`#007c80\` ou \`teal\`. Une couleur inconnue est refusée. Un avertissement s'affiche si le contraste du texte est sous 4,5:1.
+- **Police**, **URL du logo** (une adresse https) et **Position** : Bas, Bas gauche, Centre.
 
 **Sans réglage, la bannière reprend l'apparence du site** : sa police, la couleur du texte et du fond de la page, la couleur et l'arrondi de son premier bouton. Ce que vous choisissez ici l'emporte. Le site peut aussi fixer le style dans son CSS avec des variables, sans toucher au dashboard :
 
@@ -116,9 +116,9 @@ Bouton flottant, \`data-pt-consent-open\`, variables \`--pt-*\`, \`consent.get\`
       title: 'Journal des choix et export CSV',
       body: `L'onglet **Journal** garde la preuve de chaque choix : une ligne par décision, ajoutée à la suite et jamais modifiée. Colonnes : Date, Visiteur (identifiant de consentement anonyme), Version, Source, Pays, Choix.
 
-Sources possibles : \`banner\` (clic dans la bannière), \`api\` (appel \`optIn\`), \`sheet\` (fenêtre de consentement du SDK Android), \`withdraw\` (retrait d'un choix précédent). Le pays est déduit de l'adresse IP, qui n'est pas conservée.
+Sources possibles : **Bannière** (\`banner\` dans l'export, clic dans la bannière), **Code du site (API)** (\`api\`, appel \`optIn\`), **Feuille Android** (\`sheet\`, fenêtre de consentement du SDK Android), **Retrait** (\`withdraw\`, retrait d'un choix précédent). Le pays est déduit de l'adresse IP, qui n'est pas conservée.
 
-**Filtres** : Du, Au, Source, Pays (code ISO), Version de la politique, Identifiant visiteur. Le bloc **Acceptation et refus** compte, parmi les entrées chargées, la dernière décision de chaque visiteur : « Ont tout accepté » et « Ont tout refusé ».
+**Filtres** : Du, Au, Source, Pays (code ISO à deux lettres), Version de la politique, Identifiant visiteur (en entier, tel qu'affiché dans le tableau). Les dates sont celles de votre fuseau horaire. Le bloc **Acceptation et refus** compte, parmi les entrées chargées, la dernière décision de chaque visiteur : « Ont tout accepté » et « Ont tout refusé ». Une catégorie que la bannière de ce visiteur ne proposait pas n'est comptée ni comme acceptée ni comme refusée.
 
 **Exporter en CSV** télécharge \`consent-log.csv\` avec les mêmes filtres, 100 000 lignes au plus, colonnes \`id\`, \`ts\`, \`consent_id\`, \`policy_version\`, \`source\`, \`country\`, puis une colonne par catégorie. L'export est inscrit au journal d'audit de l'organisation.
 

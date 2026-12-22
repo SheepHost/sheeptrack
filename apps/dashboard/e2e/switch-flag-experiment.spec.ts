@@ -70,6 +70,7 @@ test('flag editor: the late answer for flag A does not overwrite flag B, and sav
   await expect.poll(() => patches.length).toBe(1);
   expect(patches[0].url).toBe('/api/v1/projects/project-1/flags/B');
   expect(patches[0].body['name']).toBe('Renamed B');
+  expect(patches[0].body['expectedVersion']).toBe(1); // the version on screen: a change made elsewhere meanwhile is a 409, not overwritten
 });
 
 test('experiment: the late results of A do not replace B, and the winner chosen on A is not kept for B', async ({ page }) => {

@@ -1,11 +1,9 @@
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { FlagHistoryRow, FlagRow, FlagsApi } from '../../core/api-product';
+import { CohortLite, FlagHistoryRow, FlagRow, FlagsApi } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Skeleton, Toasts } from '../../ui';
-import { DiffLine, diffSnapshots } from './flag.model';
-
-interface Entry extends FlagHistoryRow { diff: DiffLine[] }
+import { DiffLine, diffSnapshots, fieldText } from './flag.model';
 
 /** Change history with before/after diff and rollback (restores that version's "after" as a new version). */
 @Component({
@@ -32,9 +30,9 @@ interface Entry extends FlagHistoryRow { diff: DiffLine[] }
               </div>
               @if (!e.before) { <p class="small muted">{{ t('flags.history.created') }}</p> }
               <dl class="diff">
-                @for (d of e.diff; track d.field) {
+                @for (d of diff(e); track d.field) {
                   <dt class="small" [attr.title]="d.field">{{ fieldLabel(d.field) }}</dt>
-                  <dd><del class="mono small">{{ d.before || '-' }}</del><ins class="mono small">{{ d.after || '-' }}</ins></dd>
+                  <dd>@if (d.before) { <del class="small">{{ d.before }}</del> } @if (d.after) { <ins class="small">{{ d.after }}</ins> }</dd>
                 }
               </dl>
             </li>
@@ -49,7 +47,7 @@ interface Entry extends FlagHistoryRow { diff: DiffLine[] }
     .list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-3); }
     .head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; } .end { margin-left: auto; }
     .diff { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; }
-    dt { color: var(--text-2); } dd { margin: 0; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+    dt { color: var(--text-2); } dd { margin: 0; display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
     del { color: var(--danger-text); } ins { color: var(--success-text); text-decoration: none; }
     del::before { content: '- '; } ins::before { content: '+ '; }
   `,
@@ -57,17 +55,18 @@ interface Entry extends FlagHistoryRow { diff: DiffLine[] }
 export class FlagHistory {
   readonly projectId = input.required<string>();
   readonly flag = input.required<FlagRow>();
+  readonly cohorts = input<CohortLite[]>([]);
   readonly canWrite = input(false);
   readonly rolledBack = output<FlagRow>();
   protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   private readonly api = inject(FlagsApi);
   private readonly toasts = inject(Toasts);
-  protected readonly entries = signal<Entry[]>([]);
+  protected readonly entries = signal<FlagHistoryRow[]>([]);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
   protected readonly confirm = signal(false);
-  protected readonly target = signal<Entry | null>(null);
+  protected readonly target = signal<FlagHistoryRow | null>(null);
   private seen = '';
 
   constructor() {
@@ -76,6 +75,8 @@ export class FlagHistory {
       untracked(() => { if (key !== this.seen) { this.seen = key; void this.load(); } });
     });
   }
+
+  protected diff(e: FlagHistoryRow): DiffLine[] { return diffSnapshots(e.before, e.after, (field, v) => fieldText(field, v, this.i18n, this.cohorts())); }
 
   /** Translated name of a changed field; an unknown one (newer server) shows its raw name. */
   protected fieldLabel(field: string): string {
@@ -88,7 +89,7 @@ export class FlagHistory {
     this.loading.set(true); this.failed.set(false);
     try {
       const rows = await firstValueFrom(this.api.history(this.projectId(), this.flag().id));
-      if (!stale()) this.entries.set(rows.map((r) => ({ ...r, diff: diffSnapshots(r.before, r.after) })));
+      if (!stale()) this.entries.set(rows);
     } catch { if (!stale()) this.failed.set(true); } finally { if (!stale()) this.loading.set(false); }
   }
 

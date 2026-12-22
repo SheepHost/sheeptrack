@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Toasts } from '../../ui';
 import { Entitlements } from './entitlements';
 import { Billing, BillingCatalog, OrganizationApi } from './organization.api';
-import { OrganizationBilling, billingTone } from './organization-billing';
+import { OrganizationBilling, WEBHOOK_TRIES, WEBHOOK_WAIT_MS, billingTone } from './organization-billing';
 
 const catalog: BillingCatalog = {
   enabled: true, defaultCurrency: 'eur', currencies: ['eur', 'usd'],
@@ -95,7 +95,7 @@ describe('OrganizationBilling', () => {
     expect(text(card(el, 'premium'))).toMatch(/Unlimited projects|Projets illimités/);
     expect(text(card(el, 'free'))).toMatch(/1 project|1 projet/);
     expect(text(card(el, 'premium'))).toMatch(/1[,\s\u202f\u00a0]?000[,\s\u202f\u00a0]?000/);
-    expect(text(card(el, 'premium'))).toMatch(/20[.,]00 (GB|Go)/);
+    expect(text(card(el, 'premium'))).toMatch(/[^0-9]20 (GB|Go)/);
     expect(text(card(el, 'free'))).toMatch(/500 (MB|Mo)/);
     expect(card(el, 'premium').querySelector('[data-test="upcoming-alerts"]')?.textContent).toMatch(/(Alerts|Alertes).*(coming soon|bientôt)/);
     expect(card(el, 'enterprise').querySelector('[data-test="upcoming-alerts"]')).toBeNull(); // already listed by Premium
@@ -169,7 +169,15 @@ describe('OrganizationBilling', () => {
     expect(choose(el, 'premium').disabled).toBe(false);
   });
 
-  it('a refusal the server explains (seats under the members) is shown as the server says it', async () => {
+  it('a refusal the server names is shown in the language of the page, not in the words of the API', async () => {
+    const err = { status: 409, error: { error: 'seats_below_members', members: 4, message: 'API words' } };
+    const { f, el } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true }, true, { updateSubscription: vi.fn(() => throwError(() => err)) });
+    const toast = vi.spyOn(TestBed.inject(Toasts), 'show');
+    await click(f, choose(el, 'enterprise')); await confirmCharge(f, el);
+    expect(toast.mock.calls[0][0]).toMatch(/4 (members|membres)/);
+  });
+
+  it('a refusal without a known code is shown as the server says it', async () => {
     const err = { status: 409, error: { message: 'This organization has 4 members: it needs at least 4 seats' } };
     const { f, el } = await render({ status: 'active', billingPlan: 'premium', hasCustomer: true }, true, { updateSubscription: vi.fn(() => throwError(() => err)) });
     const toast = vi.spyOn(TestBed.inject(Toasts), 'show');
@@ -291,6 +299,40 @@ describe('OrganizationBilling', () => {
     await click(f, el.querySelector<HTMLButtonElement>('[role="alert"] button')!);
     expect(stub.billing).toHaveBeenCalledTimes(2);
     expect(el.querySelector('section')).not.toBeNull();
+  });
+
+  it('back from Checkout: keeps looking until the webhook has made the plan paid, then stops', async () => {
+    const { f, el, stub } = await render();
+    const c = f.componentInstance as unknown as { awaitWebhook(n: number): void };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stub.billing.mockClear();
+      c.awaitWebhook(WEBHOOK_TRIES);
+      await vi.advanceTimersByTimeAsync(4 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).toHaveBeenCalledTimes(4); // a single look used to miss a late webhook
+      stub.billing.mockImplementation(() => of({ ...base, status: 'active', billingPlan: 'premium' }));
+      await vi.advanceTimersByTimeAsync(WEBHOOK_WAIT_MS);
+      stub.billing.mockClear();
+      await vi.advanceTimersByTimeAsync(20 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+    await settle(f);
+    expect(card(el, 'premium').textContent).toMatch(/Current plan|Plan actuel/);
+  });
+
+  it('back from Checkout: gives up after half a minute, and when the page is left', async () => {
+    const { f, stub } = await render();
+    const c = f.componentInstance as unknown as { awaitWebhook(n: number): void };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stub.billing.mockClear();
+      c.awaitWebhook(WEBHOOK_TRIES);
+      await vi.advanceTimersByTimeAsync(30 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).toHaveBeenCalledTimes(WEBHOOK_TRIES);
+      c.awaitWebhook(WEBHOOK_TRIES); f.destroy();
+      await vi.advanceTimersByTimeAsync(5 * WEBHOOK_WAIT_MS);
+      expect(stub.billing).toHaveBeenCalledTimes(WEBHOOK_TRIES);
+    } finally { vi.useRealTimers(); }
   });
 
   it('colours the status', () => {

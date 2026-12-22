@@ -22,7 +22,8 @@ dependencies {
 }
 ```
 
-Replace `<tag>` with a release tag (for example `android-v0.1.0`). Build status: `https://jitpack.io/#SheepHost/sheeptrack`.
+Replace `<tag>` with the latest release tag: `android-v0.1.0`. <!-- x-release-please-version -->
+Build status: `https://jitpack.io/#SheepHost/sheeptrack`. Changes: [CHANGELOG.md](CHANGELOG.md).
 
 ## Integration
 

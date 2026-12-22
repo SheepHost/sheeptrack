@@ -23,8 +23,9 @@ async function mockApi(page: Page, s: Fake): Promise<string[]> {
     if (s.gone && path !== '/auth/config') return reply(401, { message: 'Unauthorized' });
     if (path === '/me') return reply(200, { user: { id: 'u-1', email: 'me@acme.test', name: 'Me', totpEnabled: s.totp, hasPassword: s.hasPassword }, organizations: s.orgs, currentOrganizationId: s.orgs[0]?.id ?? null, tenancyMode: 'multi', isOperator: false });
     if (path === '/me/switch-org') return reply(200, { user: { id: 'u-1', email: 'me@acme.test', totpEnabled: s.totp }, organizations: s.orgs, currentOrganizationId: s.orgs[0]?.id ?? null, tenancyMode: 'multi' });
+    if (path === '/organizations' && req.method() === 'POST') { s.orgs = [{ id: 'org-new', name: req.postDataJSON().name, role: 'owner' }]; return reply(201, s.orgs[0]); }
     if (path === '/organizations') return reply(200, s.orgs);
-    if (path === '/projects') return reply(200, []);
+    if (path === '/projects') return s.orgs.length ? reply(200, []) : reply(403, { message: 'Forbidden' }); // no organization: no tenant to list from
     if (path === '/auth/config') return reply(200, { signupAllowed: false, oidcEnabled: false, tenancyMode: 'multi' });
     const leave = /^\/organizations\/([^/]+)\/leave$/.exec(path);
     if (leave && req.method() === 'POST') {
@@ -58,6 +59,25 @@ test('a member leaves an organization after confirming, and lands on the one the
   // The page now shows the organization that is left: leaving it would name it in the confirmation.
   await page.getByRole('button', { name: 'Leave this organization' }).first().click();
   await expect(page.getByText('Leave Side project?')).toBeVisible();
+  expect(errs).toEqual([]);
+});
+
+test('leaving the only organization leads to the screen that creates one, from any page, and creating it recovers', async ({ page }) => {
+  const s = fresh({ orgs: [{ id: 'org-1', name: 'Acme', role: 'member' }] });
+  const errs = await mockApi(page, s);
+  await page.goto('/organization');
+  await page.getByRole('button', { name: 'Leave this organization' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Leave this organization' }).click();
+  const first = page.locator('[data-test=first-org]');
+  await expect(first).toBeVisible();
+  await page.goto('/overview'); // a reload, a bookmark or the menu: never a page that loads for ever
+  await expect(page).toHaveURL(/\/organization/);
+  await first.getByLabel('Name').fill('Second start');
+  await first.getByRole('button', { name: 'Create organization' }).click();
+  await expect(page.getByText('Organization created')).toBeVisible();
+  await expect(first).toBeHidden();
+  await page.goto('/overview'); // an organization without project: the Welcome screen
+  await expect(page).toHaveURL(/\/projects/);
   expect(errs).toEqual([]);
 });
 

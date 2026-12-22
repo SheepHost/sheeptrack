@@ -36,7 +36,7 @@ ${fence}
 
 Le snippet contient déjà la clé publique (\`pk_…\`) et l'adresse de votre instance. Cette clé sert seulement à envoyer des données : elle peut figurer dans le code du site. Les clés privées (\`sk_…\`) ne vont jamais dans un navigateur.
 
-Vous utilisez un agent de code (Claude Code, Cursor…) ? Cliquez sur **Copier le prompt pour votre agent** et collez-le-lui : il détecte votre stack, installe le SDK et vérifie l'installation. Voir [Installer avec un agent IA](/help/installer-avec-un-agent).`,
+Vous utilisez un agent de code (Claude Code, Cursor…) ? Plus bas sur la même page, sous **Prompts pour agents IA**, cliquez sur **Copier** dans la carte **Installer SheepTrack** et collez-lui le prompt : il détecte votre stack, installe le SDK et vérifie l'installation. Voir [Installer avec un agent IA](/help/installer-avec-un-agent).`,
     },
     {
       id: 'voir-le-premier-evenement',
@@ -60,7 +60,7 @@ Si rien n'arrive, dépliez **Rien n'arrive ?** :
 - Rechargez votre site. La bannière apparaît : cliquez sur **Tout accepter**.
 - Naviguez quelques secondes, puis ouvrez [Replays](/sessions) et cliquez sur la session. Le lecteur affiche le replay et la chronologie des événements.
 
-La bannière s'affiche par défaut pour les navigateurs en fuseau horaire européen (réglage **Régions d'affichage** : **UE uniquement**). Hors d'Europe, choisissez **Partout**.
+La bannière s'affiche par défaut partout dans le monde (réglage **Régions d'affichage** : **Partout**). Avec **UE uniquement**, les visiteurs hors de l'UE ne voient pas de bannière, donc n'ont pas de replay non plus. Un projet créé avant ce changement garde le réglage qu'il a publié.
 
 Si la session n'a pas de replay, le lecteur affiche « Pas de replay pour cette session » : cause possible, échantillonnage, consentement ou quota.`,
     },

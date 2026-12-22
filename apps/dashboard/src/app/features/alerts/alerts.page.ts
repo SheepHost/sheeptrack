@@ -33,7 +33,8 @@ const CHANNEL_ORDER: AlertChannel[] = ['email', 'slack', 'webhook'];
         @if (rules()?.length) { <p class="muted small" role="status" data-testid="alerts-lapsed">{{ t('alerts.moduleLost') }}</p> }
       }
 
-      @if (failed()) {
+      @if (forbidden()) { <p class="muted" role="status" data-testid="alerts-forbidden">{{ t('alerts.forbidden') }}</p> }
+      @else if (failed()) {
         <div class="errbox" role="alert"><p>{{ t('ana.error') }}</p><button st-button type="button" (click)="reload()">{{ t('ana.retry') }}</button></div>
       } @else {
         <st-skeleton [loading]="rules() === null" [lines]="4">
@@ -125,6 +126,8 @@ export class AlertsPage {
   protected readonly project = computed(() => this.ws.project()?.id ?? null);
   protected readonly rules = signal<AlertRule[] | null>(null);
   protected readonly failed = signal(false);
+  /** The role may not read alerts (viewer): said as such, retrying would not help. */
+  protected readonly forbidden = signal(false);
   protected readonly recipients = signal<AlertRecipient[]>([]);
   protected readonly funnels = signal<FunnelOption[]>([]);
   protected readonly formOpen = signal(false);
@@ -146,7 +149,7 @@ export class AlertsPage {
       const p = this.project();
       untracked(() => {
         clearInterval(this.timer);
-        this.rules.set(null); this.failed.set(false); this.loadedFor = p;
+        this.rules.set(null); this.failed.set(false); this.forbidden.set(false); this.loadedFor = p;
         this.formOpen.set(false); this.deleting.set(null); this.rotating.set(null); this.secret.set(null);
         if (!p) return;
         void this.load(p);
@@ -165,6 +168,7 @@ export class AlertsPage {
       if (this.loadedFor !== p) return;
       // Community build: the routes do not exist. The page then only explains the module (the entitlements lock it) and has nothing to list.
       if (e instanceof HttpErrorResponse && e.status === 404) this.rules.set([]);
+      else if (e instanceof HttpErrorResponse && e.status === 403) { this.forbidden.set(true); clearInterval(this.timer); }
       else if (!quiet) this.failed.set(true);
     }
   }
@@ -178,7 +182,7 @@ export class AlertsPage {
     return s === 'ok' ? 'success' : 'neutral';
   }
 
-  private value(r: AlertRule, v: number): string { return r.metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}%` : this.i18n.number(v); }
+  private value(r: AlertRule, v: number): string { return r.metric === 'funnel_conversion' ? `${this.i18n.number(v, 1)}${this.i18n.pctSign()}` : this.i18n.number(v); }
 
   protected sentence(r: AlertRule): string {
     const metric = this.metricSentence(r);

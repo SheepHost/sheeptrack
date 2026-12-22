@@ -19,29 +19,56 @@ const CANVAS_FPS = 2, CANVAS_QUALITY = 0.4; // canvas frames: low rate, WebP ~0.
 const SENSITIVE_ATTR = /token|secret|password|passwd|email|auth|csrf|nonce|card/i;
 /** Pre-signed URL parameters (AWS S3 / GCS): the signature and the temporary credentials travel in the query string, whatever the project's own list says. */
 const SIGNED_URL_PARAM = /^x-(amz|goog)-/i;
+/** Buttons drawn by an <input>: their value is a label of the page, not something the visitor typed. */
+const BUTTON = /^(submit|button|reset)$/i;
 const URL_ATTR = new Set(['href', 'src', 'action', 'poster', 'srcset', 'data-src', 'data-srcset']); // data-* = lazy-loaded media, often pre-signed
 
+const stars = (v: string) => '*'.repeat(Math.min(v.length, 8));
+/** Tells whether the text of a recorded node (rrweb id) is masked; anything but `false` hides a button label. */
+type Masked = (id: number) => boolean;
+/**
+ * A button label is text of the page, so it follows the text mask, on the element or an ancestor (across shadow roots and same-origin
+ * iframes, like rrweb's own text masking). A node that is unknown or no longer in the page is masked.
+ */
+const maskedBy = (selector: string): Masked => (id) => {
+  let el = record.mirror.getNode(id) as any;
+  if (!el?.isConnected) return true;
+  try {
+    while (el) {
+      if (el.closest(selector)) return true;
+      const root = el.getRootNode();
+      el = root.host ?? root.defaultView?.frameElement;
+    }
+    return false;
+  } catch { return true; }
+};
+/** Whether the node is an <input> button (also when it is not found: it could be one). */
+const buttonNode = (id: number) => { const el = record.mirror.getNode(id) as any; return !el || (el.tagName === 'INPUT' && BUTTON.test(el.type)); };
+
 /** Strips what rrweb leaves in snapshots: sensitive attributes, credentials/params in URLs, input values. */
-function scrub(n: any, drop: string[]) {
+function scrub(n: any, drop: string[], masked: Masked) {
   if (!n || typeof n !== 'object') return;
   const a = n.attributes;
   if (a) {
     for (const k of Object.keys(a)) {
       const v = a[k];
+      // A style changed by the page arrives as { property: value } or { property: [value, priority] }.
+      if (k === 'style' && v && typeof v === 'object') for (const p of Object.keys(v)) { if (typeof v[p] === 'string') v[p] = redactCss(v[p]); else if (typeof v[p]?.[0] === 'string') v[p][0] = redactCss(v[p][0]); }
       if (typeof v !== 'string') continue;
-      // rrweb's inlined stylesheet: masking the whole value for an "x@2x.png" would drop the sheet (#79), so only addresses and JWTs are replaced.
-      if (k === '_cssText') { a[k] = redactCss(v); continue; }
-      if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'input' || n.tagName === 'textarea') && k === 'value')) a[k] = '*'.repeat(Math.min(v.length, 8));
+      // CSS (rrweb's inlined stylesheet, an inline style): masking the whole value for an "x@2x.png" would drop every rule (#79), so only addresses and JWTs are replaced.
+      if (k === '_cssText' || k === 'style') { a[k] = redactCss(v); continue; }
+      if (SENSITIVE_ATTR.test(k) || ((n.tagName === 'textarea' || (n.tagName === 'input' && (!BUTTON.test(a.type) || masked(n.id)))) && k === 'value')) a[k] = stars(v);
       else if (k === 'srcset' || k === 'data-srcset') a[k] = cleanSrcset(v, drop); // candidate list: each URL carries its own query
       else if (URL_ATTR.has(k) && !v.startsWith('data:')) a[k] = clean(v, drop);
-      else if (sensitiveValue(v)) a[k] = '*'.repeat(Math.min(v.length, 8)); // an e-mail address or a JWT in a title, alt, aria-label, data-*...
+      else if (sensitiveValue(v)) a[k] = stars(v); // an e-mail address or a JWT in a title, alt, aria-label, data-*...
     }
   }
-  n.childNodes?.forEach((c: any) => scrub(c, drop));
+  n.childNodes?.forEach((c: any) => scrub(c, drop, masked));
 }
 function clean(u: string, drop: string[]) {
   const m = /^\s*(mailto|tel|sms):/i.exec(u);
   if (m) return `${m[1].toLowerCase()}:*`; // the address or number is the content
+  if (/^#[\w:.-]*$/.test(u) && !sensitiveValue(u)) return u; // an id of the same document (<use href="#icon">): it holds no credential
   try {
     const x = new URL(u, location.href);
     x.username = x.password = '';
@@ -76,13 +103,19 @@ export function crossOriginIframes(cfg: ReplayCtx['cfg'], w: Window = window): b
   const parent = w.location.ancestorOrigins?.[0]; // Chrome, Safari
   return !!parent && (cfg.iframe_parent_origins ?? []).includes(parent);
 }
-export function scrubEvent(e: any, drop: string[]) {
+export function scrubEvent(e: any, drop: string[], masked: Masked = () => true) {
   const d = e.data;
   if (e.type === 4 && typeof d?.href === 'string') d.href = clean(d.href, drop);
-  else if (e.type === 2) scrub(d?.node, drop);
+  else if (e.type === 2) scrub(d?.node, drop, masked);
   else if (e.type === 3 && d) {
-    d.adds?.forEach((m: any) => scrub(m.node, drop));
-    d.attributes?.forEach((m: any) => scrub({ attributes: m.attributes }, drop));
+    d.adds?.forEach((m: any) => scrub(m.node, drop, masked));
+    d.attributes?.forEach((m: any) => {
+      if (typeof m.attributes.value === 'string' && buttonNode(m.id) && masked(m.id)) m.attributes.value = stars(m.attributes.value);
+      scrub({ attributes: m.attributes }, drop, masked);
+    });
+    // input.value = '...' on a button: rrweb sends the label as an input event too. An id of another document (cross-origin iframe) was
+    // scrubbed in that frame; masking it again would hide what is typed there in a project that records its inputs. -1 = no id yet.
+    if (d.source === 5 && typeof d.text === 'string' && (d.id === -1 || record.mirror.getNode(d.id)) && buttonNode(d.id) && masked(d.id)) d.text = stars(d.text);
   }
   return e;
 }
@@ -90,6 +123,19 @@ export function scrubEvent(e: any, drop: string[]) {
 /** Splits off a trailing rrweb Meta (type 4) so it travels with the FullSnapshot that follows it; a lone Meta is sent as is. */
 export function holdTrailingMeta<E extends { type: number }>(events: E[]): [E[], E | undefined] {
   return events.length > 1 && events[events.length - 1].type === 4 ? [events.slice(0, -1), events[events.length - 1]] : [events, undefined];
+}
+
+/**
+ * Our selectors plus the project's own. rrweb matches nothing at all with a list the browser cannot parse, which would drop `data-pt-block` too:
+ * then only the parts that parse are kept. A part may hold commas (`:is(.a, .b)`), so the longest run is tried first.
+ */
+export function selectors(own: string, custom?: string): string {
+  const parts = (custom || '').split(',');
+  for (let i = 0; i < parts.length; i++) for (let j = parts.length; j > i; j--) {
+    const list = `${own},${parts.slice(i, j).join(',')}`;
+    try { document.createElement('i').matches(list); own = list; i = j - 1; break; } catch { /* a shorter run, then the next part */ }
+  }
+  return own;
 }
 
 export function start(ctx: ReplayCtx): ReplayHandle {
@@ -165,6 +211,8 @@ export function start(ctx: ReplayCtx): ReplayHandle {
   }
   function begin(withCanvas = true) {
     const mask = cfg.mask;
+    const textMask = selectors('[data-pt-mask],option,[contenteditable]:not([contenteditable=false])', mask.text_selector);
+    const masked = maskedBy(`${textMask},.rr-mask`); // .rr-mask: rrweb's own class, which masks text too
     const canvas = cfg.canvas === true && withCanvas;
     const id = ++gen;
     try {
@@ -177,9 +225,10 @@ export function start(ctx: ReplayCtx): ReplayHandle {
           if (size >= RAW_BYTES || size * ratio >= WIRE_BYTES) flush(); else timer ||= setTimeout(flush, FLUSH_MS) as unknown as number;
         },
         maskAllInputs: mask.all_inputs !== false,
+        maskInputFn: (v, el) => (el && BUTTON.test((el as HTMLInputElement).type) ? v : '*'.repeat(v.length)),
         maskInputOptions: { password: true, email: true, tel: true, text: true, search: true, url: true, number: true, textarea: true, select: true },
-        maskTextSelector: ['[data-pt-mask]', 'option', '[contenteditable]:not([contenteditable=false])', mask.text_selector].filter(Boolean).join(','),
-        blockSelector: ['[data-pt-block]', mask.block_selector].filter(Boolean).join(','),
+        maskTextSelector: textMask,
+        blockSelector: selectors('[data-pt-block]', mask.block_selector),
         checkoutEveryNms: CHECKOUT_MS,
         // Canvas as WebP frames, opt-in per project (docs/replay-canvas.md). Blocked canvases ([data-pt-block]) are skipped.
         recordCanvas: canvas,
@@ -190,7 +239,7 @@ export function start(ctx: ReplayCtx): ReplayHandle {
         slimDOMOptions: 'all',
         inlineStylesheet: true,
         // Through rrweb's event processor, so a framed page scrubs its events before rrweb posts them to the parent too.
-        plugins: [{ name: 'pt/scrub', options: {}, eventProcessor: (e) => scrubEvent(e, drop) }],
+        plugins: [{ name: 'pt/scrub', options: {}, eventProcessor: (e) => scrubEvent(e, drop, masked) }],
       });
     } catch (err) {
       if (!canvas) throw err;

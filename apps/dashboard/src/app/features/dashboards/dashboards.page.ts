@@ -6,17 +6,18 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, Sheet } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, failureText } from '../analytics-shared/analysis';
 import { AnalysisState } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 /** Saved dashboards (FR-ADV): list, create, open. Widgets are added from Insights / Funnels / Retention. */
 @Component({
   selector: 'st-dashboards-page',
-  imports: [HelpLink, AnalysisState, Button, Sheet, RouterLink],
+  imports: [ProjectGate, HelpLink, AnalysisState, Button, Sheet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('nav.dashboards') }}</h1><st-help-link view="dashboards" />
         <div class="actions">
@@ -31,21 +32,21 @@ import { HelpLink } from '../help/help-link';
             <li>
               <a class="card" [routerLink]="['/dashboards', d.id]" [queryParams]="filters.params()">
                 <strong>{{ d.name }}</strong>
-                <span class="muted small">{{ t('dashboards.widgetCount', { n: d.widgets.length }) }} · {{ i18n.date(d.updatedAt) }}</span>
+                <span class="muted small">{{ d.widgets.length === 1 ? t('dashboards.widgetCount.one') : t('dashboards.widgetCount', { n: d.widgets.length }) }} · {{ i18n.date(d.updatedAt) }}</span>
               </a>
             </li>
           }
         </ul>
       </st-analysis-state>
       <st-sheet [(open)]="sheet" [title]="t('dashboards.newDashboard')">
-        <label class="field"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" (keydown.enter)="create()" /></label>
+        <label class="field"><span>{{ t('ana.name') }}</span><input class="f" maxlength="100" [value]="name()" (input)="name.set($any($event.target).value)" (keydown.enter)="create()" /></label>
         @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
         <ng-container sheet-actions>
           <button st-button variant="ghost" type="button" (click)="sheet.set(false)">{{ t('ana.cancel') }}</button>
           <button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!name().trim()" (click)="create()">{{ t('ana.save') }}</button>
         </ng-container>
       </st-sheet>
-    </div>
+    </div></st-project-gate>
   `,
   styles: [`.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-4); }
     a.card { display: grid; gap: var(--sp-2); text-decoration: none; color: inherit; min-height: 88px; align-content: start; transition: transform var(--dur-instant) var(--ease); } a.card:hover { background: var(--surface-2); } a.card:active { transform: scale(.985); }
@@ -74,6 +75,6 @@ export class DashboardsPage {
       const d = await firstValueFrom(this.api.createDashboard(p, { name: this.name().trim() }));
       this.sheet.set(false);
       void this.router.navigate(['/dashboards', d.id], { queryParams: this.filters.params() });
-    } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 }

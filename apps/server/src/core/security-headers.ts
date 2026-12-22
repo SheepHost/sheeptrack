@@ -6,7 +6,7 @@ export interface SecurityHeaderOptions {
 }
 
 /** Features no SheepTrack page uses; denied everywhere (a page that embeds the player cannot hand them on either). */
-export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()';
+export const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
 /** Default policy of every response: no embedding by other sites, no plugins, no injected <base>. /player and /api/docs-style pages may replace it. */
 export const BASE_CSP = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
 export const HSTS = 'max-age=15552000'; // 180 days, no includeSubDomains: other hosts of the domain are not ours to decide

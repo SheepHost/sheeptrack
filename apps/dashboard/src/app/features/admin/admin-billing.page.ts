@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, Input, Skeleton, Toasts, Toggle } from '../../ui';
@@ -12,6 +12,10 @@ import { AdminCreditsSettings } from './admin-credits-settings';
 const QUOTAS = ['events_per_month', 'replay_sessions_per_month', 'replay_bytes_per_month'] as const;
 type Q = Record<(typeof QUOTAS)[number], string>;
 const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map((k) => [k, typeof l?.[k] === 'number' ? String(l[k]) : ''])) as Q;
+
+const ADDED_UNREAD = 'admin.billing.priceAddedUnread', ADDED_UNSELLABLE = 'admin.billing.priceAddedUnsellable';
+/** A price is registered even when it cannot be sold: say so, with the reason, instead of a plain "added". */
+export const addedKey = (p: Pick<AdminPrice, 'active' | 'currency'>): string => (p.active ? 'admin.billing.priceAdded' : p.currency ? ADDED_UNSELLABLE : ADDED_UNREAD);
 
 /** Stripe as the server sees it, the catalog of prices, and the allowances. Keys are never shown, only whether they are there. */
 @Component({
@@ -47,11 +51,11 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
       <section class="card stack" aria-labelledby="b-products">
         <h2 id="b-products">{{ t('admin.billing.catalog') }}</h2>
         <p class="muted small">{{ t('admin.billing.catalogHint') }}</p>
-        @for (p of catalog()!.products; track p.key) {
+        @for (p of products(); track p.key) {
           <div class="product" [attr.data-test]="'product-' + p.key">
             <div class="between">
               <div><strong>{{ p.name }}</strong>&ngsp;<span class="mono small muted">{{ p.key }}</span><p class="muted small">{{ p.description }}</p></div>
-              <st-toggle [label]="t('admin.billing.sold', { name: p.name })" [checked]="p.active" [disabled]="!!busy()" (checkedChange)="setActive(p, $event)" />
+              @if (p.kind === 'plan' || p.active) { <st-toggle [label]="t('admin.billing.sold', { name: p.name })" [checked]="p.active" [disabled]="!!busy()" (checkedChange)="setActive(p, $event)" /> }
             </div>
             @if (p.prices.length) {
               <ul class="prices" role="list">
@@ -69,10 +73,12 @@ const toText = (l: AdminLimits | undefined): Q => Object.fromEntries(QUOTAS.map(
                 }
               </ul>
             } @else { <p class="muted small">{{ t('admin.billing.noPrice') }}</p> }
-            <form class="add" (submit)="addPrice($event, p)" novalidate>
-              <st-input [label]="t('admin.billing.addPrice')" placeholder="price_…" [value]="draft()[p.key] ?? ''" (valueChange)="setDraft(p.key, $event)" [error]="draftError()[p.key] ?? ''" />
-              <button st-button type="submit" [loading]="busy() === 'add:' + p.key" [disabled]="!!busy()">{{ t('admin.billing.add') }}</button>
-            </form>
+            @if (p.kind === 'plan') {
+              <form class="add" (submit)="addPrice($event, p)" novalidate>
+                <st-input [label]="t('admin.billing.addPrice')" placeholder="price_…" [value]="draft()[p.key] ?? ''" (valueChange)="setDraft(p.key, $event)" [error]="draftError()[p.key] ?? ''" />
+                <button st-button type="submit" [loading]="busy() === 'add:' + p.key" [disabled]="!!busy()">{{ t('admin.billing.add') }}</button>
+              </form>
+            }
           </div>
         }
       </section>
@@ -135,6 +141,8 @@ export class AdminBillingPage {
 
   protected readonly status = signal<AdminBillingStatus | null>(null);
   protected readonly catalog = signal<AdminBilling | null>(null);
+  /** The plans, plus the older per-module products only while they still have prices to manage: nothing can be sold under those any more. */
+  protected readonly products = computed(() => (this.catalog()?.products ?? []).filter((p) => p.kind === 'plan' || p.prices.length > 0));
   protected readonly error = signal('');
   protected readonly busy = signal<string | null>(null);
   protected readonly removing = signal<AdminPrice | null>(null);
@@ -162,12 +170,16 @@ export class AdminBillingPage {
     } catch (e) { const m = errorText(this.t, e, 'admin.err.load'); if (this.catalog()) this.toasts.show(m, 'error'); else this.error.set(m); }
   }
 
-  /** Runs a write one at a time and reads everything again after it (also after a failure: it may have gone through). */
-  private async act(name: string, fn: () => Promise<unknown>, ok: string, failKey: string): Promise<boolean> {
+  /** Runs a write one at a time and reads everything again after it (also after a failure: it may have gone through). `ok`: the message key, or how to pick it from the answer. */
+  private async act<R>(name: string, fn: () => Promise<R>, ok: string | ((r: R) => string), failKey: string): Promise<boolean> {
     if (this.busy()) return false;
     this.busy.set(name);
     let done = false;
-    try { await fn(); this.toasts.show(this.t(ok), 'success'); done = true; }
+    try {
+      const r = await fn();
+      const key = typeof ok === 'string' ? ok : ok(r);
+      this.toasts.show(this.t(key), key === ADDED_UNREAD || key === ADDED_UNSELLABLE ? 'info' : 'success'); done = true;
+    }
     catch (e) { this.toasts.show(errorText(this.t, e, failKey), 'error'); }
     finally { this.busy.set(null); }
     await this.load();
@@ -181,7 +193,7 @@ export class AdminBillingPage {
     const id = parsePriceId(this.draft()[p.key] ?? '');
     if (!id) { this.draftError.update((e) => ({ ...e, [p.key]: this.t(id === null ? 'admin.billing.priceRequired' : 'admin.plans.stripeInvalid') })); return; }
     this.draftError.update(({ [p.key]: _x, ...rest }) => rest);
-    if (await this.act(`add:${p.key}`, () => firstValueFrom(this.api.addPrice(p.key, id)), 'admin.billing.priceAdded', 'admin.err.save')) this.setDraft(p.key, '');
+    if (await this.act(`add:${p.key}`, () => firstValueFrom(this.api.addPrice(p.key, id)), addedKey, 'admin.err.save')) this.setDraft(p.key, '');
   }
 
   /** Off is immediate; on asks first, because every new payment page then adds tax and asks for the billing address. */

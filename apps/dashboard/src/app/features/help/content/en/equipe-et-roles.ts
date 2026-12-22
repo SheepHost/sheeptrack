@@ -57,11 +57,12 @@ Example: a person who is a member of the organization can be an admin of the "Ma
 - 1. Enter the email address and pick the role.
 - 2. Click **Send invitation**.
 
-The person receives a **single-use link, valid for 7 days**. If the instance has no email server configured (\`SMTP_URL\`), the link is written in the server logs: get it there and pass it on yourself.
+The person receives a **single-use link, valid for 7 days**. If the instance has no email server configured (\`SMTP_URL\`), nothing is sent: the dashboard shows the link once, right after you invite or resend. Copy it and pass it on yourself.
 
-When the person opens the link:
+When the person opens the link, the page names the organization that invites them and the invited address:
 - with no account, they choose a password (10 characters minimum) and join the organization;
-- with an account, they sign in first, with **the same email address as the invitation**; otherwise the dashboard says the invitation is for another address.
+- with an account, they sign in first, with **the same email address as the invitation**; otherwise the dashboard offers to sign out;
+- if their organization enforces SSO, the page offers **Continue with SSO**, then comes back to the invitation.
 
 Only an owner can invite an owner.`,
     },

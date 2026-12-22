@@ -4,7 +4,7 @@ import { AnalyticsApi, Dashboard, WidgetType } from '../../core/api-analytics';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Button, Select, Sheet, Toasts } from '../../ui';
-import { errorMessage } from './analysis';
+import { failureText } from './analysis';
 
 
 const NEW = '__new__';
@@ -17,9 +17,9 @@ const NEW = '__new__';
   template: `
     <st-sheet [(open)]="open" [title]="t('dashboards.addWidget')">
       <div class="form">
-        <label class="field"><span>{{ t('dashboards.widgetTitle') }}</span><input class="f" [value]="title()" (input)="title.set($any($event.target).value)" /></label>
+        <label class="field"><span>{{ t('dashboards.widgetTitle') }}</span><input class="f" maxlength="200" [value]="title()" (input)="title.set($any($event.target).value)" /></label>
         <st-select [options]="options()" [value]="target()" [label]="t('dashboards.target')" (valueChange)="target.set($event)" />
-        @if (target() === NEW) { <label class="field"><span>{{ t('dashboards.newName') }}</span><input class="f" [value]="newName()" (input)="newName.set($any($event.target).value)" /></label> }
+        @if (target() === NEW) { <label class="field"><span>{{ t('dashboards.newName') }}</span><input class="f" maxlength="100" [value]="newName()" (input)="newName.set($any($event.target).value)" /></label> }
         @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
       </div>
       <ng-container sheet-actions>
@@ -52,7 +52,7 @@ export class SaveWidget {
     effect(() => {
       const p = this.ws.project()?.id;
       if (!this.open() || !p) return;
-      this.title.set(this.defaultTitle()); this.err.set('');
+      this.title.set(this.defaultTitle().slice(0, 200)); this.err.set('');
       void firstValueFrom(this.api.dashboards(p)).then((d) => { this.dashboards.set(d); this.target.set(d[0]?.id ?? NEW); }).catch(() => this.target.set(NEW));
     });
   }
@@ -64,9 +64,13 @@ export class SaveWidget {
     const widget = { title: this.title().trim(), type: this.type(), params: params as Record<string, unknown> };
     try {
       if (this.target() === NEW) await firstValueFrom(this.api.createDashboard(p, { name: this.newName().trim(), widgets: [widget] }));
-      else { const d = this.dashboards().find((x) => x.id === this.target())!; await firstValueFrom(this.api.updateDashboard(p, d.id, { widgets: [...d.widgets, widget] })); }
+      else {
+        // Read again just before adding: the list loaded with the sheet may miss a widget added since (another tab, a colleague), and would remove it.
+        const d = await firstValueFrom(this.api.dashboard(p, this.target()));
+        await firstValueFrom(this.api.updateDashboard(p, d.id, { widgets: [...d.widgets, widget], updatedAt: d.updatedAt }));
+      }
       this.toasts.show(this.t('dashboards.widgetAdded'), 'success');
       this.open.set(false);
-    } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 }

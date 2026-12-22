@@ -8,9 +8,9 @@ export interface NetworkEntry { t: number; method: string; url: string; status: 
 export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }
 /** chunks[].checkpoint: playback can start from that chunk (the player seeks from the last one before the target). */
 export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[]; base?: string }
-/** A page of the visit on the progress bar: [start, end] in player time, labelled with its path (plain text, max 80 chars). */
-export interface Segment { start: number; end: number; label: string }
-/** Text of a clicked element, read by the player in the recorded page at time `t` (plain text, max LABEL_MAX chars, masked text stays masked). */
+/** A page of the visit on the progress bar: [start, end] in player time, labelled with its path (plain text, max 80 chars). `url`: its address, shown above the replay. */
+export interface Segment { start: number; end: number; label: string; url?: string }
+/** Text of a clicked element, read by the player in the recorded page at time `t` (plain text, max LABEL_MAX chars, masked text stays masked); '' = a click on something without a text. */
 export interface ClickLabel { t: number; text: string }
 export const LABEL_MAX = 80;
 /** Most labels kept from one message: a busy session has a few thousand clicks at most (the SDK caps them). */
@@ -26,6 +26,7 @@ export type ParentMessage =
   | { type: 'skipInactive'; value: boolean }
   | { type: 'theme'; value: 'light' | 'dark' }
   | { type: 'reducedMotion'; value: boolean }
+  | { type: 'lang'; value: 'fr' | 'en' } // the player's own texts (an older player ignores it and uses the browser's language)
   | { type: 'markers'; items: Marker[] } // replaces the markers sent before (a deleted comment loses its marker)
   | { type: 'segments'; items: Segment[] } // replaces the page segments drawn on the progress bar
   | { type: 'network'; items: NetworkEntry[] }
@@ -73,9 +74,8 @@ export function parsePlayerMessage(data: unknown): PlayerMessage | null {
       if (!Array.isArray(data['items'])) return null;
       const items: ClickLabel[] = [];
       for (const x of data['items'].slice(0, LABELS_MAX)) {
-        if (!isObj(x) || !num(x['t']) || x['t'] < 0) continue;
-        const text = plainLabel(x['text']);
-        if (text) items.push({ t: x['t'], text });
+        if (!isObj(x) || !num(x['t']) || x['t'] < 0 || typeof x['text'] !== 'string') continue;
+        items.push({ t: x['t'], text: plainLabel(x['text']) });
       }
       return { type: 'labels', items };
     }

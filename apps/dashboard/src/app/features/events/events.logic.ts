@@ -68,7 +68,9 @@ export class AnimationGate {
   }
 }
 
-/** Newest first, de-duplicated by id (an SSE reconnect replays the latest events), bounded. */
-export function mergeLive<T extends { id: string }>(rows: T[], incoming: T, cap = 200): T[] {
-  return rows.some((r) => r.id === incoming.id) ? rows : [incoming, ...rows].slice(0, cap);
+/** Newest first by event time (an SDK may send an old event late), de-duplicated by id (an SSE reconnect replays the latest events), bounded. */
+export function mergeLive<T extends { id: string; ts: string }>(rows: T[], incoming: T, cap = 200): T[] {
+  if (rows.some((r) => r.id === incoming.id)) return rows;
+  const at = Date.parse(incoming.ts), older = rows.findIndex((r) => Date.parse(r.ts) <= at), i = older < 0 ? rows.length : older;
+  return [...rows.slice(0, i), incoming, ...rows.slice(i)].slice(0, cap);
 }

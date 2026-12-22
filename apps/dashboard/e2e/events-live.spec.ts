@@ -48,3 +48,23 @@ test('stream refused because the session expired: the user is taken to the login
   await page.goto('/events/live');
   await expect(page).toHaveURL(/\/login/);
 });
+
+test('the live feed offers the environment only: no period and no version, which it does not follow', async ({ page }) => {
+  await mockApi(page, { live: 'ok', sessionValid: true, meCalls: 0 });
+  await page.goto('/events/live?version=9.9.9&range=30d');
+  await expect(page.getByText('signup').first()).toBeVisible();
+  await expect(page.locator('st-date-range')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Filters', exact: true }).click(); // no count: the version of the link is not applied here
+  await expect(page.locator('#st-filters').getByLabel('Environment')).toBeVisible();
+  await expect(page.locator('#st-filters').getByText('Version')).toHaveCount(0);
+  await page.goto('/events');
+  await expect(page.locator('st-date-range')).toBeVisible();
+});
+
+test('/events: a failed load shows the error, never "nothing received, install the SDK"', async ({ page }) => {
+  await mockApi(page, { live: 'ok', sessionValid: true, meCalls: 0 });
+  await page.route('**/api/v1/projects/*/events?*', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"boom"}' }));
+  await page.goto('/events');
+  await expect(page.locator('st-load-error')).toBeVisible();
+  await expect(page.locator('st-empty-state')).toHaveCount(0);
+});

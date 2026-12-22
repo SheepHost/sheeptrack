@@ -12,9 +12,11 @@ export class Commands {
   readonly list = signal<Command[]>([]);
 }
 
+/** Case and accents do not count: "apercu" finds "Aperçu". */
+const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 /** Subsequence match, higher is better; -1 = no match. */
 export function score(label: string, q: string): number {
-  const s = label.toLowerCase(); q = q.toLowerCase().trim();
+  const s = fold(label); q = fold(q).trim();
   if (!q) return 0;
   const at = s.indexOf(q);
   if (at >= 0) return 100 - at;

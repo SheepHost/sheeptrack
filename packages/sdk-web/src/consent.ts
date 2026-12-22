@@ -17,10 +17,11 @@ p{margin:0 0 16px}
 img{height:28px;margin-bottom:8px;display:block}
 .r{display:flex;gap:8px;flex-wrap:wrap}
 button{flex:1 1 140px;min-height:44px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;color:var(--pf);background:var(--p);border:2px solid var(--p);border-radius:var(--r)}
-.m{position:fixed;z-index:2147483646;left:16px;bottom:16px;flex:none;width:44px;height:44px;min-height:0;padding:10px;border-radius:50%;box-shadow:0 2px 10px rgb(0 0 0/.25)}
+.m{pointer-events:auto;position:fixed;z-index:2147483646;left:16px;bottom:16px;flex:none;width:44px;height:44px;min-height:0;padding:10px;border-radius:50%;box-shadow:0 2px 10px rgb(0 0 0/.25)}
 .m svg{display:block;width:100%;height:100%}
 button:hover{filter:brightness(1.1)}
-button:focus-visible,input:focus-visible,.b:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+button:focus-visible,input:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+.b{outline:0}
 .l{margin:0 0 16px;padding:0;list-style:none;border-top:1px solid var(--bd)}
 .l li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--bd)}
 .l input{width:22px;height:22px;margin:2px 0 0;accent-color:var(--p);flex:none}
@@ -76,7 +77,9 @@ const texts = (cfg: ConsentCfg) => cfg.texts[(navigator.language || 'en').slice(
 
 /** Themed wrapper inside a fresh Shadow DOM host. */
 function themed(cfg: ConsentCfg, attr: string, cls: string) {
-  const st = cfg.style, host = document.createElement('div');
+  // A colour the browser does not know would leave the banner transparent: it counts as not set.
+  const color = (c?: string) => (c && window.CSS?.supports?.('color', c) !== false ? c : undefined);
+  const st = { ...cfg.style, primary: color(cfg.style.primary), background: color(cfg.style.background), text: color(cfg.style.text) }, host = document.createElement('div');
   host.setAttribute(attr, '');
   const root = host.attachShadow({ mode: 'open' });
   const wrap = el('div', cls);

@@ -35,9 +35,11 @@ import { PremiumModule } from './organization.api';
 })
 export class PremiumGate {
   readonly module = input.required<PremiumModule>();
+  /** The screen already knows the module is not there (its own route said so): lock without waiting for a 402. */
+  readonly missing = input(false);
   protected readonly ent = inject(Entitlements);
   protected readonly t = inject(I18n).t;
-  protected readonly locked = () => this.ent.locked(this.module());
+  protected readonly locked = () => this.ent.locked(this.module()) || (this.missing() && !this.pending());
   protected readonly expired = () => this.ent.license()?.status === 'expired';
   /** The first check is still running: show nothing rather than flash content that then locks. */
   protected readonly pending = () => this.ent.state() === 'loading';

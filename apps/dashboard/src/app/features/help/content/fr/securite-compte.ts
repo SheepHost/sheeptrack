@@ -30,7 +30,7 @@ La page du compte indique combien il en reste. **Générer de nouveaux codes** (
 
 Le secret et les codes de secours sont supprimés. Vous pouvez aussi confirmer avec un code de secours non utilisé. Un code faux est refusé et les essais sont limités (5 par tranche de 5 minutes environ).
 
-Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous utilisez reste ouvert. Réinitialiser votre mot de passe fait de même.`,
+Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous utilisez reste ouvert. Changer ou réinitialiser votre mot de passe fait de même.`,
     },
     {
       id: 'connexion',
@@ -41,7 +41,9 @@ Activer ou désactiver le TOTP déconnecte vos autres appareils ; celui que vous
 
 Le mot de passe fait 10 caractères au minimum. Après trop d'essais, la connexion répond « Trop de tentatives. Réessayez plus tard. » : la limite est de 10 essais par adresse et de 30 par adresse IP sur 15 minutes.
 
-Si l'organisation impose le SSO pour votre domaine, la connexion par mot de passe est refusée. Voir le guide « SSO par organisation ».`,
+Pour changer votre mot de passe : [Mon compte](/account), bloc **Mot de passe**, **Changer mon mot de passe**. L'actuel vous est demandé.
+
+Si votre organisation a son propre SSO, saisissez votre e-mail sur la page de connexion, puis cliquez sur le bouton SSO : pas besoin de mot de passe. Si elle l'impose pour votre domaine, la connexion par mot de passe est refusée et la page affiche **Continuer avec le SSO**. Voir le guide « SSO par organisation ».`,
     },
     {
       id: 'email',
@@ -49,9 +51,9 @@ Si l'organisation impose le SSO pour votre domaine, la connexion par mot de pass
       body: `Sur une instance multi-organisations avec inscription libre, un compte doit confirmer son adresse avant la première connexion.
 
 - Après l'inscription, la page indique « Vérifiez votre boîte mail » : un lien a été envoyé.
-- Le lien est à **usage unique** et valable **48 heures**. Ouvrez-le pour activer le compte : vous êtes connecté ensuite.
+- Le lien est à **usage unique** et valable **48 heures**. Ouvrez-le pour activer le compte, puis connectez-vous.
 - Lien expiré, déjà utilisé ou perdu : **Envoyer un nouveau lien**. L'ancien lien cesse de fonctionner. Les demandes sont limitées (3 par heure pour une adresse, 5 par heure pour une adresse IP), et la réponse est la même que l'adresse existe ou non.
-- Sans serveur d'e-mail configuré, le lien est écrit dans les journaux du serveur.
+- Sans serveur d'e-mail configuré, aucun lien ne peut être envoyé, ni pour confirmer une adresse ni pour changer un mot de passe oublié : la page le dit. Contactez la personne qui gère l'instance.
 
 Sur une instance à organisation unique, l'adresse est considérée comme vérifiée dès la création du compte. Un compte créé par invitation ou par SSO est aussi vérifié d'office.`,
     },
@@ -63,7 +65,7 @@ Sur une instance à organisation unique, l'adresse est considérée comme vérif
 - Si aucun compte n'existe pour votre adresse, il est créé à la première connexion SSO, à condition que l'inscription soit autorisée et que le fournisseur confirme votre e-mail.
 - Si un compte existe déjà avec **un mot de passe ou un TOTP**, le SSO refuse de s'y rattacher tout seul. Connectez-vous avec votre mot de passe, puis liez l'identité vous-même.
 
-Pour la lier : [Mon compte](/account), bloc **Identité SSO**, **Lier mon identité SSO**. Vous passez par le fournisseur puis revenez sur le dashboard. Une identité déjà liée à un autre compte est refusée. Ce bloc n'apparaît que si l'instance a un fournisseur SSO.
+Pour la lier : [Mon compte](/account), bloc **Identité SSO**, **Lier mon identité SSO**. Vous passez par le fournisseur puis revenez sur le dashboard. La page confirme la liaison, et le bloc affiche alors « Liée ». Une identité déjà liée à un autre compte est refusée. Ce bloc n'apparaît que si l'instance a un fournisseur SSO ou si une identité est déjà liée.
 
 Si votre compte a le TOTP, la connexion SSO demande aussi le code à 6 chiffres après le passage chez le fournisseur : vous avez 5 minutes pour le saisir.`,
     },

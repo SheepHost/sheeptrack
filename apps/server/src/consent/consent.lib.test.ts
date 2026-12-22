@@ -20,6 +20,23 @@ test('normalizeContent rejects missing languages, unsafe CSS and over-long valid
   assert.equal(normalizeContent({ ...d, categories: [{ key: 'necessary', required: false }] }).categories[0].required, true);
 });
 
+test('normalizeContent: only colours a browser knows, and an https logo', () => {
+  const d = defaultContent();
+  const style = (st: object, stored?: object) => normalizeContent({ ...d, settings: { style: st } }, stored).settings.style;
+  for (const c of ['#abc', '#abcd', '#aabbcc', '#aabbccdd', 'rgb(1, 2, 3)', 'Teal', 'rebeccapurple', 'transparent']) assert.equal(style({ primary: c }).primary, c);
+  for (const c of ['#12345', '#1234567', 'tealish', 'zzz', '']) assert.throws(() => style({ background: c }), /CSS color/, c);
+  assert.throws(() => style({ logo_url: 'http://a.example/l.png' }), /https/);
+  assert.equal(style({ logo_url: 'https://a.example/l.png' }).logo_url, 'https://a.example/l.png');
+});
+
+test('normalizeContent: a style saved under looser rules stays accepted as long as it does not change', () => {
+  const d = defaultContent();
+  const old = { primary: '#12345', logo_url: 'http://a.example/l.png' };
+  assert.deepEqual(normalizeContent({ ...d, settings: { enabled: false, style: old } }, old).settings.style, old);
+  assert.throws(() => normalizeContent({ ...d, settings: { style: { ...old, logo_url: 'http://b.example/l.png' } } }, old), /https/);
+  assert.throws(() => normalizeContent({ ...d, settings: { style: { ...old, primary: '#1234567' } } }, old), /CSS color/);
+});
+
 test('csvCell quotes and neutralizes formulas', () => {
   assert.equal(csvCell('a,b'), '"a,b"');
   assert.equal(csvCell('say "hi"'), '"say ""hi"""');

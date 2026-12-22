@@ -179,3 +179,45 @@ test('delete account: throttled after repeated wrong passwords, and two owners d
   assert.deepEqual([ra.status, rb.status].sort(), [204, 409], `${ra.text} ${rb.text}`);
   assert.equal((await rows('SELECT count(*)::int AS n FROM memberships WHERE organization_id = $1 AND role = $2', [shared.orgId, 'owner']))[0].n, 1);
 });
+
+test('change password: the current one is needed, other sessions, reset links and the old password end, this session goes on', async () => {
+  const u = await signup(h.base, 'chpw');
+  const NEXT = 'another long password';
+  const change = (c: Client, body: unknown) => c.req('POST', `${API}/auth/change-password`, body);
+  const login = async (password: string) => { const c = new Client(h.base); return { c, r: await c.req('POST', `${API}/auth/login`, { email: u.email, password }) }; };
+  const other = (await login(PASSWORD)).c;
+  assert.equal((await other.req('GET', `${API}/me`)).status, 200);
+  await h.owner.query("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')", [u.userId, `chpw-${u.userId}`]);
+
+  assert.equal((await change(new Client(h.base), { currentPassword: PASSWORD, password: NEXT })).status, 401, 'signed out');
+  assert.equal((await change(u.client, { currentPassword: PASSWORD, password: 'short' })).status, 400);
+  assert.equal((await change(u.client, { currentPassword: 'not the password', password: NEXT })).status, 401);
+  const same = await change(u.client, { currentPassword: PASSWORD, password: PASSWORD });
+  assert.deepEqual([same.status, same.json.code], [400, 'same_password']);
+  assert.equal((await other.req('GET', `${API}/me`)).status, 200, 'a refusal ends no session');
+
+  const ok = await change(u.client, { currentPassword: PASSWORD, password: NEXT });
+  assert.equal(ok.status, 204, ok.text);
+  const me = await u.client.req('GET', `${API}/me`);
+  assert.deepEqual([me.status, me.json.currentOrganizationId], [200, u.orgId], 'this session goes on, in the same organization');
+  assert.equal((await other.req('GET', `${API}/me`)).status, 401, 'the other session ended');
+  assert.equal((await rows('SELECT 1 FROM password_resets WHERE user_id = $1 AND used_at IS NULL', [u.userId])).length, 0);
+  assert.equal((await login(PASSWORD)).r.status, 401);
+  assert.equal((await login(NEXT)).r.status, 200);
+  assert.ok((await audit(u)).some((a) => a.action === 'user.password_change' && a.target === u.userId));
+
+  // Two changes at once from the same password: one wins, the other is refused instead of overwriting it.
+  const [a, b] = await Promise.all(['first of two changes', 'second of two changes'].map((password) => change(u.client, { currentPassword: NEXT, password })));
+  assert.deepEqual([a.status, b.status].sort(), [204, 401]);
+});
+
+test('change password: an account without a password gets 409, guesses are throttled', async () => {
+  const sso = await signup(h.base, 'chpw-sso');
+  await h.owner.query('UPDATE users SET password_hash = NULL WHERE id = $1', [sso.userId]);
+  const r = await sso.client.req('POST', `${API}/auth/change-password`, { currentPassword: PASSWORD, password: 'another long password' });
+  assert.deepEqual([r.status, r.json.code], [409, 'no_password']);
+  const u = await signup(h.base, 'chpw-guess');
+  const codes: number[] = [];
+  for (let i = 0; i < 6; i++) codes.push((await u.client.req('POST', `${API}/auth/change-password`, { currentPassword: `wrong-${i}`, password: 'another long password' })).status);
+  assert.deepEqual(codes, [401, 401, 401, 401, 401, 429]);
+});

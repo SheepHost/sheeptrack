@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { I18n } from '../../core/i18n';
 import { Settings } from '../../core/settings';
-import { areaPath, barPath, domainTicks, lerp, linePath, lonePoints, niceDomain, niceStep, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
+import { areaPath, barPath, domainTicks, edgeLabel, lerp, linePath, lonePoints, niceDomain, niceStep, plotted, pointX, resample, runs, smoothPath } from './series-chart.logic';
 
 export { barPath, niceStep, resample };
 
@@ -46,7 +46,7 @@ export const seriesColor = (i: number) => `var(--series-${(i % 6) + 1})`;
           <line [attr.x1]="pad.l" [attr.x2]="width() - pad.r" [attr.y1]="tk.y" [attr.y2]="tk.y" class="grid" />
           <text [attr.x]="pad.l - 8" [attr.y]="tk.y + 4" text-anchor="end" class="axis num">{{ fmt()(tk.v) }}</text>
         }
-        @for (xl of xLabels(); track xl.i) { <text [attr.x]="xl.x" [attr.y]="height() - 7" text-anchor="middle" class="axis" [class.on]="xl.i === active()">{{ xl.text }}</text> }
+        @for (xl of xLabels(); track xl.i) { <text [attr.x]="xl.x" [attr.y]="height() - 7" [attr.text-anchor]="xl.anchor" class="axis" [class.on]="xl.i === active()">{{ xl.text }}</text> }
         @for (a of annotations(); track $index) {
           <line [attr.x1]="x(a.index)" [attr.x2]="x(a.index)" [attr.y1]="pad.t" [attr.y2]="height() - pad.b" class="note" />
           <path [attr.d]="'M' + (x(a.index) - 4) + ' ' + pad.t + 'h8l-4 6z'" class="note-flag" />
@@ -178,7 +178,7 @@ export class SeriesChart {
   protected readonly ticks = computed(() => domainTicks(this.domain()).map((v) => ({ v, y: this.y(v) })));
   protected readonly xLabels = computed(() => {
     const L = this.labels(), want = Math.max(2, Math.floor(this.width() / 90)), every = Math.max(1, Math.ceil(L.length / want));
-    return L.flatMap((text, i) => (i % every === 0 ? [{ i, text, x: this.x(i) }] : []));
+    return L.flatMap((text, i) => (i % every === 0 ? [{ i, text, ...edgeLabel(this.x(i), text, this.width()) }] : []));
   });
   private readonly runs = computed(() => this.shown().map((v) => runs(v.map((_, i) => this.x(i)), v.map((val) => (Number.isNaN(val) ? val : this.y(val))))));
   protected readonly paths = computed(() => this.runs().map((r) => (this.smooth() ? smoothPath(r) : linePath(r))));

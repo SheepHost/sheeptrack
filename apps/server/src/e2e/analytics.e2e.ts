@@ -19,8 +19,8 @@ const day = (days: number) => at(days).toISOString().slice(0, 10);
 interface Row { name: string; did: string; at: Date; session?: string; props?: Record<string, unknown> }
 const api = (p: string, pid: string) => `/api/v1/projects/${pid}${p}`;
 
-async function project(name: string): Promise<string> {
-  const r = await A.client.req('POST', '/api/v1/projects', { name: `${name}-${randomUUID()}`, timezone: 'UTC' });
+async function project(name: string, timezone = 'UTC'): Promise<string> {
+  const r = await A.client.req('POST', '/api/v1/projects', { name: `${name}-${randomUUID()}`, timezone });
   assert.equal(r.status, 201, r.text);
   return r.json.id;
 }
@@ -363,6 +363,14 @@ test('attribution: first and last touch (hand-computed)', async () => {
   assert.deepEqual([row('news.ycombinator.com').firstTouch, row('news.ycombinator.com').lastTouch], [1, 1]);
 });
 
+test('last 7 days: 7 whole-day buckets in the zone of the project, today included, compared with the 7 before', async () => {
+  const pid = await project('last7', 'Pacific/Auckland');
+  const r = await post(pid, 'trends', { filters: { lastDays: 7 }, interval: 'day', compare: true, series: [{ id: 'A', event: 'x' }] });
+  const dayAgo = (n: number) => `${new Date(Date.parse(`${new Intl.DateTimeFormat('sv-SE', { timeZone: 'Pacific/Auckland' }).format(new Date())}T00:00:00Z`) - n * DAY).toISOString().slice(0, 10)}T00:00:00`;
+  assert.deepEqual(r.buckets, [6, 5, 4, 3, 2, 1, 0].map(dayAgo));
+  assert.deepEqual(r.previous.buckets, [13, 12, 11, 10, 9, 8, 7].map(dayAgo));
+});
+
 test('trends: buckets, unique, numeric aggregates, formula, breakdown, comparison, events list, cohorts, isolation', async () => {
   const pid = await project('trends');
   const t = (did: string, d: number, v: number, country: string) => ({ name: 'tr', did, at: at(d, 12), session: `ts_${did}`, props: { value: v, country } });
@@ -412,6 +420,18 @@ test('trends: buckets, unique, numeric aggregates, formula, breakdown, compariso
   assert.equal((await A.client.req('POST', api('/dashboards', pid), { name: 'bad', widgets: [{ title: 'x', type: 'trends', params: { interval: 'year' } }] })).status, 400);
   const dash = await A.client.req('POST', api('/dashboards', pid), { name: 'main', widgets: [{ title: 'tr', type: 'trends', params: bodyOk }] });
   assert.equal(dash.status, 201, dash.text);
+  // the widget list replaces the whole list: one edited from an older version is refused when the caller says which version it was
+  const one = `/dashboards/${dash.json.id}`, tr = dash.json.widgets[0];
+  const first = await A.client.req('PATCH', api(one, pid), { widgets: [tr, { title: 'bars', type: 'trends', params: { ...bodyOk, chart: 'bar' } }], updatedAt: dash.json.updatedAt });
+  assert.equal(first.status, 200, first.text);
+  const stale = await A.client.req('PATCH', api(one, pid), { widgets: [], updatedAt: dash.json.updatedAt });
+  assert.deepEqual([stale.status, stale.json.error, stale.json.updatedAt], [409, 'dashboard_changed', first.json.updatedAt]);
+  assert.equal((await A.client.req('GET', api(one, pid))).json.widgets.length, 2, 'nothing saved');
+  const race = await Promise.all([1, 2].map((n) => A.client.req('PATCH', api(one, pid), { name: `main ${n}`, updatedAt: first.json.updatedAt })));
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'two saves at once from the same version: one wins');
+  assert.equal((await A.client.req('PATCH', api(one, pid), { updatedAt: 'yesterday' })).status, 400);
+  assert.equal((await A.client.req('PATCH', api(one, pid), { widgets: [{ title: 'x', type: 'trends', params: { ...bodyOk, chart: 'pie' } }] })).status, 400);
+  assert.equal((await A.client.req('PATCH', api(one, pid), { name: 'main', widgets: [tr] })).status, 200, 'without a version: applied as before');
   const res = await A.client.req('GET', api(`/dashboards/${dash.json.id}/results`, pid));
   assert.equal(res.json[0].result.series[0].id, 'A');
   const an = await A.client.req('POST', api('/annotations', pid), { ts: at(1).toISOString(), text: 'deploy 1.2' });

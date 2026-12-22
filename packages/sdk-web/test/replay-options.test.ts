@@ -27,6 +27,14 @@ it('replay.canvas: low-fps WebP frames, block selector still applied', () => {
   expect(opts().blockSelector).toBe('[data-pt-block],.secret-chart');
 });
 
+it('an invalid part of the project selectors is left out; ours and the valid parts stay', () => {
+  const run = (sel: string) => { record.mockClear(); start(ctx({ mask: { all_inputs: true, block_selector: sel, text_selector: sel, ignore_url_params: [] } })); return [opts().blockSelector, opts().maskTextSelector.replace(/^.*?=false\]\),?/, '')]; };
+  expect(run('.a[')).toEqual(['[data-pt-block]', '']);
+  expect(run('.a, , .b{, :is(.c, .d)')).toEqual(['[data-pt-block],.a, :is(.c, .d)', '.a, :is(.c, .d)']);
+  expect(run(':is(.a, .b), [x="1,2"]')).toEqual(['[data-pt-block],:is(.a, .b), [x="1,2"]', ':is(.a, .b), [x="1,2"]']);
+  expect(run('')).toEqual(['[data-pt-block]', '']);
+});
+
 it('replay.canvas: retries without canvas when record() fails to start (CSP refusing the worker)', () => {
   record.mockReturnValueOnce(undefined);
   start(ctx({ canvas: true }));

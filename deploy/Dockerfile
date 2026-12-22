@@ -35,7 +35,7 @@ RUN pnpm install --frozen-lockfile --prefer-offline \
  && mkdir -p /out/dashboard /out/player /out/sdk \
  && cp -r apps/dashboard/dist/. /out/dashboard/ \
  && cp -r packages/player/dist/. /out/player/ \
- && cp -r packages/sdk-web/dist/. /out/sdk/
+ && cp -r packages/sdk-web/dist/. packages/sdk-web/package.json /out/sdk/
 
 FROM base AS runtime
 # postgresql17-client: pg_dump of the same major version as the PostgreSQL 17 server (backups).

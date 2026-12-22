@@ -10,20 +10,26 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { UuidParamPipe } from '../core/uuid-param.js';
 import { dailySeries } from '../core/usage-daily.js';
 import { UsageService, defaultPlanId, usagePeriod, type UsageMetric } from '../core/usage.service.js';
+import { RefusedException } from '../core/refused.exception.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
+import { mailLocale } from '../billing/mail-text.js';
+import { ipBucket } from '../ingest/guard.lib.js';
+import { invitationMail } from '../auth/account-mail.js';
 import { AuthService, normalizeEmail } from '../auth/auth.service.js';
 import { MinRole, NoTenant, Public, Tenant, Capability, NoCapability } from '../auth/decorators.js';
 import { dropMembership, keepAnOwner } from './membership.js';
 import { auditPage } from './audit-page.js';
 import { revokeAboveRole } from './revocation.js';
 import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
-import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto } from './dto.js';
+import { AcceptInvitationDto, AuditQueryDto, CreateOrgDto, InviteDto, RoleDto, UpdateOrgDto, type RoleName } from './dto.js';
 
 const INVITATION_DAYS = 7;
 /** Per hour: invitations created per organization and per acting user or API key, and organizations created per user. */
 const INVITE_PER_ORG_HOUR = 30;
 const INVITE_PER_PRINCIPAL_HOUR = 20;
 const ORG_CREATE_PER_HOUR = 5;
+/** Invitation links read or accepted per client. */
+const INVITATION_USE_PER_MINUTE = 30;
 /** Dashboard route that consumes the token (`/invitation/:token`). */
 export const invitationLink = (token: string) => `${config.publicUrl}/invitation/${encodeURIComponent(token)}`;
 const METRICS: UsageMetric[] = ['events', 'replay_sessions', 'replay_bytes', 'flag_evaluations'];
@@ -174,6 +180,9 @@ export class OrgsController {
     const token = randomToken();
     const email = normalizeEmail(dto.email);
     const expiresAt = new Date(Date.now() + INVITATION_DAYS * 86_400_000);
+    if (await this.prisma.membership.findFirst({ where: { organizationId: orgId, user: { email } }, select: { userId: true } })) {
+      throw new RefusedException(HttpStatus.CONFLICT, 'already_member', 'This person is already a member of the organization');
+    }
     // Enterprise: a member or open invitation per paid seat. The check and the write share one lock, so the last seat is given once.
     // An address that already has an invitation gets that invitation refreshed (new link, new expiry, new role) instead of a second row.
     // An open one holds its seat already, so it is not checked again; an expired one needs a free seat like a new invitation.
@@ -192,20 +201,29 @@ export class OrgsController {
       const refreshed = await tx.invitation.update({ where: { id: existing.id }, data: { role: dto.role, tokenHash: sha256(token), expiresAt }, include: { organization: true } });
       return { inv: refreshed, undo: { remove: false as const, tokenHash: existing.tokenHash, expiresAt: existing.expiresAt, role: existing.role } };
     });
-    await this.sendInvitation(email, inv.organization.name, dto.role, token, async () => {
+    const link = await this.sendInvitation(t, { email, org: inv.organization.name, role: dto.role }, token, async () => {
       // The e-mail did not leave: a new row is removed so it holds no seat; a refreshed one gets its previous link and expiry back.
       if (undo.remove) await this.prisma.withOrg(orgId, (tx) => tx.invitation.deleteMany({ where: { id: inv.id, acceptedAt: null } }));
       else await this.prisma.withOrg(orgId, (tx) => tx.invitation.updateMany({ where: { id: inv.id, acceptedAt: null }, data: { tokenHash: undo.tokenHash, expiresAt: undo.expiresAt, role: undo.role } }));
     });
     await this.audit.log(orgId, t.principal, 'invitation.create', inv.id, { email, role: dto.role });
-    return { id: inv.id, email, role: inv.role, expiresAt: inv.expiresAt };
+    return { id: inv.id, email, role: inv.role, expiresAt: inv.expiresAt, ...link };
   }
 
-  /** Sends the invitation. When the mail server refuses, `undo` puts the invitation back as it was and the caller gets a 502. */
-  private async sendInvitation(email: string, orgName: string, role: string, token: string, undo: () => Promise<void>) {
+  /**
+   * Sends the invitation. When the mail server refuses, `undo` puts the invitation back as it was and the caller gets a 502.
+   * Without a mail server the link goes back to the caller (who may invite), the only way for it to reach the person.
+   */
+  private async sendInvitation(t: TenantStore, inv: { email: string; org: string; role: RoleName }, token: string, undo: () => Promise<void>): Promise<{ link?: string }> {
+    const url = invitationLink(token);
     try {
-      await this.mailer.send(email, `Invitation to ${orgName} on SheepTrack`,
-        `You have been invited to join "${orgName}" as ${role}.\n\nAccept within ${INVITATION_DAYS} days: ${invitationLink(token)}\n`);
+      const [invitee, inviter] = await Promise.all([
+        this.prisma.user.findUnique({ where: { email: inv.email }, select: { language: true } }),
+        t.principal!.kind === 'user' ? this.prisma.user.findUnique({ where: { id: t.principal!.id }, select: { name: true, email: true, language: true } }) : null,
+      ]);
+      const mail = invitationMail({ locale: mailLocale(invitee?.language ?? inviter?.language), org: inv.org, role: inv.role, inviter: inviter ? inviter.name || inviter.email : undefined, url, days: INVITATION_DAYS });
+      await this.mailer.send(inv.email, mail.subject, mail.text);
+      return this.mailer.configured ? {} : { link: url };
     } catch (e) {
       this.log.error(`invitation mail not sent: ${(e as Error).message}`);
       await undo().catch((err: Error) => this.log.error(`invitation not restored after a mail failure: ${err.message}`));
@@ -231,11 +249,11 @@ export class OrgsController {
       alreadyMember: async (tx) => !!(await tx.invitation.findFirst({ where: { id, organizationId: orgId, acceptedAt: null, expiresAt: { gt: new Date() } }, select: { id: true } })),
     }, async (tx) => (await tx.invitation.updateMany({ where: { id, organizationId: orgId, acceptedAt: null }, data: { tokenHash: sha256(token), expiresAt } })).count);
     if (!count) throw new NotFoundException();
-    await this.sendInvitation(found.email, found.organization.name, found.role, token, async () => {
+    const link = await this.sendInvitation(t, { email: found.email, org: found.organization.name, role: found.role }, token, async () => {
       await this.prisma.withOrg(orgId, (tx) => tx.invitation.updateMany({ where: { id, acceptedAt: null }, data: { tokenHash: found.tokenHash, expiresAt: found.expiresAt } }));
     });
     await this.audit.log(orgId, t.principal, 'invitation.resend', id, { email: found.email });
-    return { id, email: found.email, role: found.role, expiresAt };
+    return { id, email: found.email, role: found.role, expiresAt, ...link };
   }
 
   @MinRole('admin')
@@ -248,11 +266,26 @@ export class OrgsController {
     await this.audit.log(orgId, t.principal, 'invitation.revoke', id);
   }
 
+  /** What the invitation page shows before anything is typed. The token is the secret: a wrong, used up (deleted) or replaced one answers 404. */
+  @Public()
+  @Get('invitations/:token')
+  async invitation(@Param('token') token: string, @Req() req: Request): Promise<{ organization: string; email: string; state: 'open' | 'accepted' | 'expired' }> {
+    this.throttleInvitation(req);
+    const inv = await this.prisma.invitation.findUnique({ where: { tokenHash: sha256(token) }, select: { email: true, acceptedAt: true, expiresAt: true, organization: { select: { name: true } } } });
+    if (!inv) throw new NotFoundException('Invitation invalid or expired');
+    return { organization: inv.organization.name, email: inv.email, state: inv.acceptedAt ? 'accepted' : inv.expiresAt < new Date() ? 'expired' : 'open' };
+  }
+
+  private throttleInvitation(req: Request) {
+    this.auth.throttle(`invitation:${ipBucket(req.ip)}`, INVITATION_USE_PER_MINUTE / 60, INVITATION_USE_PER_MINUTE);
+  }
+
   /** Single-use token. Logged in: joins with the current account (same e-mail). Otherwise creates the account. */
   @Public()
   @Post('invitations/accept')
   @HttpCode(200)
   async accept(@Body() dto: AcceptInvitationDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    this.throttleInvitation(req);
     const inv = await this.prisma.invitation.findUnique({ where: { tokenHash: sha256(dto.token) } });
     if (!inv || inv.acceptedAt || inv.expiresAt < new Date()) throw new NotFoundException('Invitation invalid or expired');
     const session = await this.auth.authenticate(req);
@@ -273,7 +306,7 @@ export class OrgsController {
       if (await this.prisma.user.findUnique({ where: { email: inv.email } })) throw new HttpException('Log in first to accept', HttpStatus.UNAUTHORIZED);
       await this.auth.assertNoSsoEnforced(inv.email); // no password account under enforced SSO: sign in through SSO, then accept
       if (!dto.password) throw new HttpException('password is required to create the account', HttpStatus.BAD_REQUEST);
-      userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, emailVerifiedAt: new Date(), passwordHash: await this.auth.hashPassword(dto.password) } })).id;
+      userId = (await this.prisma.user.create({ data: { email: inv.email, name: dto.name, language: dto.language, emailVerifiedAt: new Date(), passwordHash: await this.auth.hashPassword(dto.password) } })).id;
     }
     // Seat check, token use and membership in one transaction under the billing lock: a seat taken or removed meanwhile is seen here.
     // The token is marked used atomically: a concurrent second accept updates 0 rows.

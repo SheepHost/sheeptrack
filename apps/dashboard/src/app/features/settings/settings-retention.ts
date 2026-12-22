@@ -8,7 +8,7 @@ import { warnOnUnsaved } from '../../core/unsaved';
 import { Project, ProjectPatch } from '../../core/models';
 import { Workspace } from '../../core/workspace';
 import { OrganizationApi } from '../organization/organization.api';
-import { Button, Input, Toasts } from '../../ui';
+import { Button, ConfirmSheet, Input, Toasts } from '../../ui';
 import { diffPatch, parseNumber } from './settings.logic';
 
 /** Replay retention without the extended_replay module (apps/server/src/retention/replay-retention.ts) and the bounds of the module's duration. */
@@ -20,7 +20,7 @@ const BASE_REPLAY_MAX = 90, EXT_MIN = 91, EXT_MAX = 730;
  */
 @Component({
   selector: 'st-settings-retention',
-  imports: [Button, Input, RouterLink],
+  imports: [Button, ConfirmSheet, Input, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <form class="card stack" (submit)="save($event)" novalidate aria-labelledby="ret-title">
@@ -43,9 +43,11 @@ const BASE_REPLAY_MAX = 90, EXT_MIN = 91, EXT_MAX = 730;
         <button st-button variant="primary" type="submit" [loading]="busy()" [disabled]="!dirty() || !canEdit()">{{ t('settings.saveRetention') }}</button>
       </div>
     </form>
+    <st-confirm-sheet [(open)]="confirming" [title]="t('settings.retLowerTitle')" [message]="t('settings.retLowerConfirm', { changes: lowered().join(', ') })"
+      [danger]="true" [confirmLabel]="t('settings.saveRetention')" (confirmed)="apply()" />
   `,
   styles: `
-    :host { display: block; margin-top: var(--sp-5); } /* sibling of the settings form, outside the page grid gap */
+    :host { display: block; }
     .grid2 { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; }
     .bar { justify-content: flex-end; }
   `,
@@ -91,11 +93,29 @@ export class SettingsRetention {
   private readonly valid = computed(() => !!this.patch() && (this.extOwned() !== true || this.extValue() !== undefined));
   protected readonly dirty = computed(() => this.valid() && (this.patchDirty() || this.extDirty()));
 
+  /** Durations that go down, as "label: before to after": what is older than the new one is deleted for good. */
+  protected readonly lowered = computed<string[]>(() => {
+    const p = this.project();
+    if (!p || !this.dirty()) return [];
+    const next = this.patch()!, before = p.retentionReplayExtendedDays ?? 0;
+    const line = (key: string, from: number, to: number | string) => this.t('settings.retLowerLine', { label: this.t(key), from, to });
+    return [
+      ...(next.retentionEventsDays !== undefined && next.retentionEventsDays < p.retentionEventsDays ? [line('settings.retEvents', p.retentionEventsDays, next.retentionEventsDays)] : []),
+      ...(next.retentionReplayDays !== undefined && next.retentionReplayDays < p.retentionReplayDays ? [line('settings.retReplay', p.retentionReplayDays, next.retentionReplayDays)] : []),
+      ...(this.extDirty() && (this.extValue() ?? 0) < before ? [line('settings.retExtended', before, this.extValue() ?? next.retentionReplayDays ?? p.retentionReplayDays)] : []),
+    ];
+  });
+  protected readonly confirming = signal(false);
+  private readonly typed = computed(() => JSON.stringify([this.events(), this.replay(), this.quota(), this.ext()]));
+  private readonly loaded = signal('');
+  /** Something to lose: a valid change, or an edit that is not valid yet. */
+  protected readonly changed = computed(() => !!this.project() && (this.valid() ? this.dirty() : this.typed() !== this.loaded()));
+
   constructor() {
-    warnOnUnsaved(() => this.dirty());
+    warnOnUnsaved(() => this.changed());
     // Both sections of the page refresh the project on save: keep the other section's unsaved edits.
     let shown = '';
-    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.dirty()) this.load(p); shown = p.id; }); });
+    effect(() => { const p = this.project(); if (p) untracked(() => { if (p.id !== shown || !this.changed()) this.load(p); shown = p.id; }); });
     let orgShown: string | null = null;
     effect(() => {
       const id = this.ws.org()?.id ?? null;
@@ -115,10 +135,17 @@ export class SettingsRetention {
   private load(p: Project): void {
     this.events.set(String(p.retentionEventsDays)); this.replay.set(String(p.retentionReplayDays)); this.quota.set(p.replayQuotaMonth === null ? '' : String(p.replayQuotaMonth));
     this.ext.set(p.retentionReplayExtendedDays ? String(p.retentionReplayExtendedDays) : '');
+    this.loaded.set(this.typed());
   }
 
-  protected async save(e: Event): Promise<void> {
+  /** Asks first when a duration goes down. */
+  protected save(e: Event): void {
     e.preventDefault();
+    if (!this.dirty() || this.busy()) return;
+    if (this.lowered().length) this.confirming.set(true); else void this.apply();
+  }
+
+  protected async apply(): Promise<void> {
     const p = this.project(), patch = this.patch();
     if (!p || !patch || !this.dirty() || this.busy()) return;
     const ext = this.extDirty() ? this.extValue() : undefined; // undefined = leave it alone

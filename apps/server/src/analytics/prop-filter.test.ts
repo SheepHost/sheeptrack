@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveFilters, validationErrors } from './analytics.service.js';
 import { FiltersDto, PathsQueryDto, RetentionQueryDto, AttributionQueryDto, LifecycleQueryDto } from './dto.js';
-import { QueryError, factsApply, propFilterSql, whereSql, type PropFilter } from './sql/common.js';
+import { QueryError, factsApply, previousPeriod, propFilterSql, whereSql, type PropFilter } from './sql/common.js';
 import { evalFormula } from './sql/trends.js';
 import { listEvents } from './sql/events.js';
 
@@ -101,36 +101,36 @@ const NOW = new Date('2026-11-20T12:00:00.000Z');
 
 test('resolveFilters: default window, lastDays, explicit bounds, and the refusals (from >= to, over 400 days)', () => {
   const day = (f: { from: Date; to: Date }) => (f.to.getTime() - f.from.getTime()) / DAYMS;
-  const d = resolveFilters(undefined, NOW);
-  assert.deepEqual([d.from.toISOString(), d.to.toISOString()], ['2026-10-21T12:00:00.000Z', NOW.toISOString()], 'default: the last 30 days');
-  assert.equal(day(resolveFilters({ lastDays: 7 }, NOW)), 7);
-  assert.equal(day(resolveFilters({ lastDays: 1 }, NOW)), 1);
-  assert.equal(day(resolveFilters({ lastDays: 400 }, NOW)), 400, '400 days is the longest');
+  const d = resolveFilters(undefined, 'UTC', NOW);
+  assert.deepEqual([d.from.toISOString(), d.to.toISOString()], ['2026-10-22T00:00:00.000Z', NOW.toISOString()], 'default: 30 days, today included');
+  assert.equal(resolveFilters({ lastDays: 7 }, 'UTC', NOW).from.toISOString(), '2026-11-14T00:00:00.000Z');
+  assert.equal(day(resolveFilters({ lastDays: 1 }, 'UTC', NOW)), 1, 'one day is the last 24 hours');
+  assert.equal(day(resolveFilters({ lastDays: 400 }, 'UTC', NOW)), 399.5, '400 days is the longest');
   // lastHours: a window shorter than a day that stays relative; lastDays wins when both are given, explicit bounds win over both
-  assert.equal((resolveFilters({ lastHours: 1 }, NOW).to.getTime() - resolveFilters({ lastHours: 1 }, NOW).from.getTime()), 3600_000);
-  assert.equal(resolveFilters({ lastHours: 48 }, NOW).from.toISOString(), '2026-11-18T12:00:00.000Z');
-  assert.equal(day(resolveFilters({ lastHours: 5, lastDays: 3 }, NOW)), 3);
-  assert.equal(resolveFilters({ lastHours: 1, dateFrom: '2026-11-19T00:00:00.000Z' }, NOW).from.toISOString(), '2026-11-19T00:00:00.000Z');
-  assert.equal(resolveFilters({ lastHours: 2, dateTo: '2026-11-10T00:00:00.000Z' }, NOW).from.toISOString(), '2026-11-09T22:00:00.000Z');
+  assert.equal((resolveFilters({ lastHours: 1 }, 'UTC', NOW).to.getTime() - resolveFilters({ lastHours: 1 }, 'UTC', NOW).from.getTime()), 3600_000);
+  assert.equal(resolveFilters({ lastHours: 48 }, 'UTC', NOW).from.toISOString(), '2026-11-18T12:00:00.000Z');
+  assert.equal(day(resolveFilters({ lastHours: 5, lastDays: 3 }, 'UTC', NOW)), 2.5);
+  assert.equal(resolveFilters({ lastHours: 1, dateFrom: '2026-11-19T00:00:00.000Z' }, 'UTC', NOW).from.toISOString(), '2026-11-19T00:00:00.000Z');
+  assert.equal(resolveFilters({ lastHours: 2, dateTo: '2026-11-10T00:00:00.000Z' }, 'UTC', NOW).from.toISOString(), '2026-11-09T22:00:00.000Z');
   // dateTo alone: 30 days before it. dateFrom alone: until now.
-  assert.equal(resolveFilters({ dateTo: '2026-06-30T00:00:00.000Z' }, NOW).from.toISOString(), '2026-05-31T00:00:00.000Z');
-  assert.equal(resolveFilters({ dateFrom: '2026-11-10T00:00:00.000Z' }, NOW).to.toISOString(), NOW.toISOString());
+  assert.equal(resolveFilters({ dateTo: '2026-06-30T00:00:00.000Z' }, 'UTC', NOW).from.toISOString(), '2026-05-31T00:00:00.000Z');
+  assert.equal(resolveFilters({ dateFrom: '2026-11-10T00:00:00.000Z' }, 'UTC', NOW).to.toISOString(), NOW.toISOString());
   // Explicit bounds win over lastDays; the upper bound is exclusive, so a single day is [d, d+1).
-  const w = resolveFilters({ dateFrom: '2026-11-01T00:00:00.000Z', dateTo: '2026-11-02T00:00:00.000Z', lastDays: 5 }, NOW);
+  const w = resolveFilters({ dateFrom: '2026-11-01T00:00:00.000Z', dateTo: '2026-11-02T00:00:00.000Z', lastDays: 5 }, 'UTC', NOW);
   assert.deepEqual([w.from.toISOString(), w.to.toISOString()], ['2026-11-01T00:00:00.000Z', '2026-11-02T00:00:00.000Z']);
   // Exactly 400 days passes, one millisecond more does not.
-  const edge = (ms: number) => () => resolveFilters({ dateFrom: new Date(NOW.getTime() - ms).toISOString(), dateTo: NOW.toISOString() }, NOW);
+  const edge = (ms: number) => () => resolveFilters({ dateFrom: new Date(NOW.getTime() - ms).toISOString(), dateTo: NOW.toISOString() }, 'UTC', NOW);
   assert.doesNotThrow(edge(400 * DAYMS));
   assert.throws(edge(400 * DAYMS + 1), /400 days/);
-  assert.throws(() => resolveFilters({ lastDays: 401 }, NOW), /400 days/);
-  assert.throws(() => resolveFilters({ dateFrom: '2020-01-01T00:00:00.000Z' }, NOW), /400 days/, 'dateFrom alone, far in the past');
+  assert.throws(() => resolveFilters({ lastDays: 401 }, 'UTC', NOW), /400 days/);
+  assert.throws(() => resolveFilters({ dateFrom: '2020-01-01T00:00:00.000Z' }, 'UTC', NOW), /400 days/, 'dateFrom alone, far in the past');
   // from >= to
   const t = '2026-11-01T00:00:00.000Z';
   for (const f of [{ dateFrom: t, dateTo: t }, { dateFrom: '2026-11-02T00:00:00.000Z', dateTo: t }, { dateFrom: '2027-01-01T00:00:00.000Z' }]) {
-    assert.throws(() => resolveFilters(f, NOW), (e: { status?: number; message: string }) => e.status === 400 && /before/.test(e.message), JSON.stringify(f));
+    assert.throws(() => resolveFilters(f, 'UTC', NOW), (e: { status?: number; message: string }) => e.status === 400 && /before/.test(e.message), JSON.stringify(f));
   }
   // The rest of the filters travel untouched.
-  const f = resolveFilters({ environment: 'dev', appVersion: '1.2.3', cohortIds: ['a'], excludeCohortIds: ['b'], properties: [{ key: 'k', op: 'set' }] }, NOW);
+  const f = resolveFilters({ environment: 'dev', appVersion: '1.2.3', cohortIds: ['a'], excludeCohortIds: ['b'], properties: [{ key: 'k', op: 'set' }] }, 'UTC', NOW);
   assert.deepEqual([f.environment, f.appVersion, f.cohortIds, f.excludeCohortIds, f.properties], ['dev', '1.2.3', ['a'], ['b'], [{ key: 'k', op: 'set' }]]);
 });
 
@@ -139,6 +139,32 @@ test('resolveFilters: default window, lastDays, explicit bounds, and the refusal
 const scope = { orgId: 'org', projectId: 'proj', tz: 'UTC' };
 const base = { from: new Date('2026-11-01T00:00:00Z'), to: new Date('2026-11-02T00:00:00Z') };
 const w = (f: object, facts = false) => { const s = whereSql(scope, { ...base, ...f }, [], facts); return { text: s.text.replace(/\s+/g, ' '), values: s.values }; };
+
+test('resolveFilters: lastDays starts at midnight in the zone of the project, also across a clock change', () => {
+  const from = (tz: string, lastDays: number, now: string) => resolveFilters({ lastDays }, tz, new Date(now)).from.toISOString();
+  // 00:30 on the 21st in Paris is still the 20th in UTC and in New York.
+  assert.equal(from('Europe/Paris', 7, '2026-12-20T23:30:00.000Z'), '2026-12-14T23:00:00.000Z');
+  assert.equal(from('America/New_York', 7, '2026-12-20T23:30:00.000Z'), '2026-12-14T05:00:00.000Z');
+  assert.equal(from('Europe/Paris', 7, '2026-10-28T12:00:00.000Z'), '2026-10-21T22:00:00.000Z', 'summer time on the 22nd, winter time on the 28th');
+  assert.equal(from('Europe/Paris', 7, '2026-12-20T23:00:00.000Z'), '2026-12-13T23:00:00.000Z', 'asked at midnight sharp: the 7 whole days before');
+  // 400 whole days that gain an hour when the clocks go back are still 400 days.
+  assert.doesNotThrow(() => resolveFilters({ dateFrom: '2025-09-30T22:00:00.000Z', dateTo: '2026-11-04T23:00:00.000Z' }, 'Europe/Paris', NOW));
+  assert.throws(() => resolveFilters({ dateFrom: '2025-09-29T22:00:00.000Z', dateTo: '2026-11-04T23:00:00.000Z' }, 'Europe/Paris', NOW), /400 days/);
+});
+
+test('previousPeriod: whole days are compared with whole days, a running period up to the same time', () => {
+  const prev = (from: string, to: string, tz = 'Europe/Paris') => { const p = previousPeriod({ from: new Date(from), to: new Date(to) }, tz); return [p.from.toISOString(), p.to.toISOString()]; };
+  // "last 7 days" at 13:00: the 7 days before, up to 13:00 of the last one. The gap between the two is what the current day has not lived yet.
+  assert.deepEqual(prev('2026-12-14T23:00:00.000Z', '2026-12-21T12:00:00.000Z'), ['2026-12-07T23:00:00.000Z', '2026-12-14T12:00:00.000Z']);
+  // the same over the change of 2026-10-25: midnight and 13:00 on the clock on both sides
+  assert.deepEqual(prev('2026-10-21T22:00:00.000Z', '2026-10-28T12:00:00.000Z'), ['2026-10-14T22:00:00.000Z', '2026-10-21T11:00:00.000Z']);
+  // one custom day of 25 h, one of 23 h: the whole day before
+  assert.deepEqual(prev('2026-10-24T22:00:00.000Z', '2026-10-25T23:00:00.000Z'), ['2026-10-23T22:00:00.000Z', '2026-10-24T22:00:00.000Z']);
+  assert.deepEqual(prev('2026-03-28T23:00:00.000Z', '2026-03-29T22:00:00.000Z'), ['2026-03-27T23:00:00.000Z', '2026-03-28T23:00:00.000Z']);
+  // rolling windows and hours that happen to start at midnight move by their own length
+  assert.deepEqual(prev('2026-12-20T12:00:00.000Z', '2026-12-21T12:00:00.000Z'), ['2026-12-19T12:00:00.000Z', '2026-12-20T12:00:00.000Z']);
+  assert.deepEqual(prev('2026-12-20T23:00:00.000Z', '2026-12-21T00:00:00.000Z'), ['2026-12-20T22:00:00.000Z', '2026-12-20T23:00:00.000Z']);
+});
 
 test('whereSql: project, period, environment, app version, cohorts and property filters, every operand bound', () => {
   const plain = w({});

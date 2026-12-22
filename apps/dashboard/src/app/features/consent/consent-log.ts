@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Download } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
-import { ConsentApi, ConsentLogQuery, ConsentLogRow } from '../../core/api-product';
+import { ConsentApi, ConsentLogQuery, ConsentLogRow, ConsentState } from '../../core/api-product';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, Select, Stat, Table, Toasts } from '../../ui';
-import { acceptanceStats } from './consent.model';
+import { dayBound } from '../../core/forms';
+import { acceptanceStats, offered } from './consent.model';
 
 /** Consent journal (append-only proof, FR-CMP-05): filters, CSV export (same filters) and acceptance indicators. */
 @Component({
@@ -33,14 +34,16 @@ import { acceptanceStats } from './consent.model';
 
     <section class="stack">
       <div class="row filters" role="search">
-        <label class="stack"><span class="small">{{ t('consent.log.from') }}</span><input class="f" type="date" [value]="from()" (input)="from.set($any($event.target).value)" /></label>
-        <label class="stack"><span class="small">{{ t('consent.log.to') }}</span><input class="f" type="date" [value]="to()" (input)="to.set($any($event.target).value)" /></label>
+        <st-input type="date" [label]="t('consent.log.from')" [(value)]="from" />
+        <st-input type="date" [label]="t('consent.log.to')" [(value)]="to" />
         <st-select [label]="t('consent.log.source')" [options]="sources()" [(value)]="source" />
-        <st-input [label]="t('consent.log.country')" [(value)]="country" />
+        <st-input [label]="t('consent.log.country')" placeholder="FR" [error]="countryError() ? t('consent.log.countryError') : ''" [(value)]="country" />
         <st-input [label]="t('consent.log.version')" inputmode="numeric" [(value)]="version" />
         <st-input [label]="t('consent.log.visitor')" [(value)]="visitor" />
-        <button st-button type="button" variant="primary" (click)="load(true)">{{ t('consent.log.apply') }}</button>
-        @if (canExport()) { <button st-button type="button" [loading]="exporting()" (click)="exportCsv()"><st-icon [icon]="dl" [size]="16" /> {{ t('table.export') }}</button> }
+        <div class="row go">
+          <button st-button type="button" variant="primary" (click)="load(true)">{{ t('consent.log.apply') }}</button>
+          @if (canExport()) { <button st-button type="button" [loading]="exporting()" (click)="exportCsv()"><st-icon [icon]="dl" [size]="16" /> {{ t('table.export') }}</button> }
+        </div>
       </div>
       @if (failed()) {
         <st-empty-state [title]="t('consent.loadError')"><button st-button type="button" (click)="load(true)">{{ t('consent.retry') }}</button></st-empty-state>
@@ -49,8 +52,9 @@ import { acceptanceStats } from './consent.model';
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('ts') { <span class="small">{{ i18n.date(row.ts) }}</span> }
-              @case ('consentId') { <code class="small">{{ row.consentId.slice(0, 12) }}</code> }
-              @case ('choices') { @for (k of cats; track k) { <st-badge [tone]="row.choices[k] ? 'success' : 'neutral'">{{ k.slice(0, 4) }} {{ row.choices[k] ? '+' : '-' }}</st-badge> } }
+              @case ('consentId') { <!-- in full: these ids start with their date, so the first characters are the same for many visitors, and the filter wants all of them --><code class="small">{{ row.consentId }}</code> }
+              @case ('choices') { <span class="choices">@for (k of offered(row); track k) { <st-badge [tone]="row.choices[k] ? 'success' : 'neutral'">{{ t('consent.cat.' + k) }}{{ t('consent.log.is') }}{{ t(row.choices[k] ? 'consent.log.yes' : 'consent.log.no') }}</st-badge> }</span> }
+              @case ('source') { <span class="small">{{ sourceLabel(row.source) }}</span> }
               @default { <span class="small">{{ row[col.key] ?? '-' }}</span> }
             }
           </ng-template>
@@ -61,12 +65,15 @@ import { acceptanceStats } from './consent.model';
   `,
   styles: `
     :host { display: grid; gap: var(--sp-5); }
-    .filters { align-items: end; } .filters > * { flex: 1 1 130px; min-width: 0; } .filters button { flex: none; }
+    .filters { align-items: start; } /* an error under a field does not move the others */
+    .filters .go { flex: 1 0 100%; }
+    .choices { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+    .filters > * { flex: 1 1 130px; min-width: 0; }
     .cats { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
     .cats li { display: grid; grid-template-columns: minmax(110px, 1fr) 2fr minmax(120px, 1fr); gap: var(--sp-3); align-items: center; }
     .bar { display: block; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
     .bar i { display: block; height: 100%; background: var(--primary); transform-origin: left; transition: transform var(--dur-standard) var(--ease); }
-    code { font-family: var(--font-mono); }
+    code { font-family: var(--font-mono); overflow-wrap: anywhere; }
     @media (max-width: 720px) { .cats li { grid-template-columns: 1fr; gap: var(--sp-1); } }
   `,
 })
@@ -79,7 +86,8 @@ export class ConsentLog {
   private readonly api = inject(ConsentApi);
   private readonly toasts = inject(Toasts);
   protected readonly dl = Download;
-  protected readonly cats = ['analytics', 'replay', 'personalization', 'marketing'];
+  private readonly versions = signal<ConsentState['versions']>([]);
+  protected readonly offered = (r: ConsentLogRow): string[] => offered(r, this.versions());
   protected readonly from = signal('');
   protected readonly to = signal('');
   protected readonly source = signal('');
@@ -92,18 +100,20 @@ export class ConsentLog {
   protected readonly more = signal(false);
   protected readonly failed = signal(false);
   protected readonly exporting = signal(false);
-  protected readonly stats = computed(() => acceptanceStats(this.items()));
-  protected readonly sources = computed(() => ['', 'banner', 'api', 'sheet', 'withdraw'].map((v) => ({ value: v, label: v || this.t('consent.log.any') })));
+  protected readonly stats = computed(() => acceptanceStats(this.items(), this.versions()));
+  protected readonly sources = computed(() => ['', 'banner', 'api', 'sheet', 'withdraw'].map((v) => ({ value: v, label: v ? this.sourceLabel(v) : this.t('consent.log.any') })));
   protected readonly columns = computed<Column[]>(() => ['ts', 'consentId', 'policyVersion', 'source', 'country', 'choices'].map((key) => ({ key, label: this.t('consent.log.col.' + key) })));
 
   constructor() { effect(() => { this.projectId(); untracked(() => void this.load(true)); }); }
 
-  protected pct(x: number): string { return `${this.i18n.number(x * 100, 0)} %`; }
+  protected readonly countryError = signal(false);
+  protected sourceLabel(s: string): string { const k = 'consent.log.src.' + s, v = this.t(k); return v === k ? s : v; }
+  protected pct(x: number): string { return `${this.i18n.number(x * 100, 0)}${this.i18n.pctSign()}`; }
 
   private query(): ConsentLogQuery {
     const v = Number(this.version());
     return {
-      from: this.from() ? `${this.from()}T00:00:00Z` : undefined, to: this.to() ? `${this.to()}T23:59:59Z` : undefined,
+      from: dayBound(this.from(), '00:00:00.000'), to: dayBound(this.to(), '23:59:59.999'),
       source: this.source() || undefined, country: this.country().trim() || undefined, consentId: this.visitor().trim() || undefined,
       policyVersion: this.version().trim() && Number.isInteger(v) ? v : undefined,
     };
@@ -112,10 +122,14 @@ export class ConsentLog {
   private gen = 0;
 
   protected async load(reset: boolean): Promise<void> {
+    this.countryError.set(!/^([a-z]{2})?$/i.test(this.country().trim()));
+    if (this.countryError()) return;
     // A project switch (or a new filter) starts a new generation: an answer for the previous one is dropped, never shown.
     const gen = reset ? ++this.gen : this.gen;
     (reset ? this.loading : this.more).set(true); this.failed.set(false);
     try {
+      // The banner versions say which categories each visitor was offered; without them the entries speak for themselves.
+      if (reset) void firstValueFrom(this.api.get(this.projectId())).then((s) => { if (gen === this.gen) this.versions.set(s.versions); }, () => undefined);
       const r = await firstValueFrom(this.api.logs(this.projectId(), { ...this.query(), limit: 100, cursor: reset ? undefined : this.next() ?? undefined }));
       if (gen !== this.gen) return;
       this.items.update((l) => (reset ? r.items : [...l, ...r.items])); this.next.set(r.nextCursor);

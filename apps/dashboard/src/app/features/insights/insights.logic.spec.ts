@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annotationIndex, dayInZone, dayStartIso, buildQuery, DEFAULT_DRAFT, emptySeries, toChartSeries, trendLink } from './insights.logic';
+import { annotationIndex, dayInZone, dayStartIso, buildQuery, DEFAULT_DRAFT, emptySeries, toChartSeries, trendLink, trendsError } from './insights.logic';
 
 describe('insights.logic', () => {
   it('reassigns letters, drops empty rows and requires a property for sum', () => {
@@ -14,6 +14,19 @@ describe('insights.logic', () => {
   it('names breakdown and previous series', () => {
     const r = { interval: 'day', buckets: [], series: [{ id: 'A', label: 'x', breakdown: 'FR', data: [1], total: 1 }], previous: { buckets: [], series: [{ id: 'A', label: 'x', breakdown: 'FR', data: [2], total: 2 }] } } as never;
     expect(toChartSeries(r, 'prev').map((s) => s.name)).toEqual(['x · FR', 'x · FR (prev)']);
+  });
+  it('names the series in the language of the page, never with a label that belongs to another query', () => {
+    const t = (k: string) => `<${k}>`;
+    const r = (label: string, breakdown?: string) => ({ interval: 'day', buckets: [], series: [{ id: 'A', label, ...(breakdown === undefined ? {} : { breakdown }), data: [1], total: 1 }] }) as never;
+    const name = (label: string, series: object, breakdown?: string) => toChartSeries(r(label, breakdown), 'prev', { t, series: [{ id: 'A', ...series }] as never })[0].name;
+    expect(name('$pageview', { event: '$pageview' })).toBe('<overview.pageviews>');
+    expect(name('$pageview (unique)', { event: '$pageview', math: 'unique' }, '(none)')).toBe('<overview.pageviews> (<insights.math.unique>) · <insights.none>');
+    expect(name('order (avg amount)', { event: 'order', math: 'avg', property: 'amount' }, 'FR')).toBe('order (<insights.math.avg>, amount) · FR');
+    expect(name('Sales', { event: 'order', label: 'Sales' })).toBe('Sales');
+    expect(name('old', { event: 'new' })).toBe('old'); // the result of the previous query is still on screen
+    expect(trendsError(t, 'Invalid formula "(A": missing closing parenthesis')).toBe('<insights.badFormula>');
+    expect(trendsError(t, 'Something else')).toBe('Something else');
+    expect(trendsError(t, null)).toBeNull();
   });
   it('places annotations in the bucket that contains them', () => {
     const b = ['2026-10-20T00:00:00', '2026-10-21T00:00:00', '2026-10-22T00:00:00'];

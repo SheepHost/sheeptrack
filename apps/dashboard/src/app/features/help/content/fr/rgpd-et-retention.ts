@@ -9,14 +9,14 @@ const guide: Guide = {
     {
       id: 'personne',
       title: 'Exporter ou effacer les données d\'une personne',
-      body: `Ces deux actions existent dans l'API, pas dans un écran du dashboard. Elles demandent le rôle **administrateur** ou **propriétaire** et une **session** de dashboard : une clé API privée ne peut pas les appeler.
+      body: `Ouvrez [Paramètres, Données personnelles](/settings/persons) (rôle **administrateur** ou **propriétaire**). Cherchez la personne par une partie de son identifiant ou de son e-mail. L'identifiant est son \`distinct_id\`, celui que vous passez à \`identify\`. Une personne connue seulement par ses événements n'apparaît pas dans la liste : saisissez son identifiant exact, puis **Utiliser l'identifiant exact**.
 
-L'identifiant à utiliser est le \`distinct_id\` de la personne, celui que vous passez à \`identify\`. Remplacez \`PROJECT_ID\` par l'identifiant du projet.
+- **Exporter** (droit d'accès) télécharge en JSON la fiche de la personne, ses liens d'identité, ses sessions, l'index de ses fragments de replay, ses cohortes et ses événements (100 000 au plus ; \`eventsTruncated\` vaut \`true\` si l'export est coupé).
+- **Effacer** (droit à l'effacement) demande de saisir EFFACER, puis supprime définitivement ses événements, ses sessions, ses fragments de replay (fichiers du stockage objet inclus), sa fiche, ses liens d'identité et ses appartenances aux cohortes.
 
-- **Droit d'accès** : \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` renvoie en JSON la fiche de la personne, ses liens d'identité, ses sessions, l'index de ses fragments de replay, ses cohortes et ses événements (100 000 au plus ; \`eventsTruncated\` vaut \`true\` si l'export est coupé).
-- **Droit à l'effacement** : \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\` supprime ses événements, ses sessions, ses fragments de replay (fichiers du stockage objet inclus), sa fiche, ses liens d'identité et ses appartenances aux cohortes.
+Les mêmes actions existent dans l'API, avec une **session** de dashboard (une clé API privée ne peut pas les appeler) : \`GET /api/v1/projects/PROJECT_ID/persons/ID/export\` et \`DELETE /api/v1/projects/PROJECT_ID/persons/ID\`.
 
-Les deux actions couvrent aussi les identifiants liés à cette personne : l'identifiant anonyme fusionné lors d'un \`identify\`, et ceux qui ont été fusionnés avec lui. La réponse de l'effacement donne le nombre de lignes supprimées par type. Le journal d'audit de l'[organisation](/organization) note qu'un effacement a eu lieu, sans écrire l'identifiant.
+Les deux actions couvrent aussi les identifiants liés à cette personne : l'identifiant anonyme fusionné lors d'un \`identify\`, et ceux qui ont été fusionnés avec lui. Après un effacement, un message donne le nombre d'événements, de sessions et de fichiers de replay supprimés. Le journal d'audit de l'[organisation](/organization) note qu'un effacement a eu lieu, sans écrire l'identifiant.
 
 Ce que l'effacement ne touche pas : le **journal de consentement**. Il est rattaché à un identifiant de consentement anonyme, pas au \`distinct_id\`, et il sert de preuve. Il est supprimé à l'échéance de sa propre durée (voir plus bas).
 
@@ -31,7 +31,7 @@ Un visiteur qui retire son consentement n'efface rien côté serveur : le SDK su
 
 - **Rétention des événements (jours)** : 395 par défaut.
 - **Rétention des replays (jours)** : 30 par défaut.
-- Valeurs de 1 à 3650 jours. Les données plus anciennes sont supprimées automatiquement.
+- Valeurs de 1 à 3650 jours. Les données plus anciennes sont supprimées automatiquement. Réduire une durée demande une confirmation : ce qui dépasse la nouvelle durée est perdu.
 
 Le réglage est propre à chaque projet. Le journal de consentement a une durée distincte, valable pour toute l'instance : 395 jours par défaut, réglée par l'exploitant (variable \`CONSENT_LOG_RETENTION_DAYS\`).
 
@@ -60,12 +60,16 @@ L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
       title: 'Supprimer un projet ou une organisation, et les sauvegardes',
       body: `**Projet.** [Paramètres, Projet](/settings/project), zone dangereuse : « Supprimer le projet ». Les événements, les lignes liées et les fichiers de replay du projet sont supprimés, de façon irréversible. Si le nettoyage du stockage objet échoue, la réconciliation de 03:00 le termine.
 
-**Organisation.** Seul un propriétaire peut la demander, par l'API : \`POST /api/v1/organizations/ORG_ID/deletion\`.
+**Organisation.** [Organisation](/organization?tab=data), onglet **Données** (propriétaire) : **Supprimer l'organisation**, puis saisissez son nom pour confirmer.
 
-- Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`), de 0 à 90 jours à la demande.
-- Pendant ce délai, \`DELETE /api/v1/organizations/ORG_ID/deletion\` annule la suppression.
-- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation.
-- Avant, \`POST /api/v1/organizations/ORG_ID/export\` crée une archive complète, téléchargeable par \`GET /api/v1/organizations/ORG_ID/exports/EXPORT_ID\`. Les exports sont supprimés avec l'organisation.
+- Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`). Pendant ce délai, tous les membres voient la date de suppression en haut de la page Organisation, et un propriétaire peut l'annuler dans le même onglet.
+- Un abonnement encore actif bloque la suppression : résiliez-le d'abord depuis l'onglet **Plan**.
+- L'opérateur de l'instance peut aussi programmer ou annuler une suppression dans Administration, Organisations. Sur une instance à organisation unique, l'onglet ne propose pas la suppression.
+- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation, archives d'export comprises.
+
+**Exporter toute l'organisation.** Dans le même onglet, **Créer un export** prépare une archive JSON compressée : membres, projets, sessions, événements (1 million au plus) et le reste des données. Les fichiers de replay n'y sont pas, l'archive en donne la liste. Une grande organisation demande plusieurs minutes ; l'archive apparaît ensuite dans la liste, prête à télécharger. Faites-le avant de supprimer l'organisation. Une archive est une copie : effacer une personne plus tard ne la modifie pas.
+
+Les routes de l'API (\`/api/v1/organizations/ORG_ID/deletion\` et \`/export\`) n'acceptent que la session d'un propriétaire connecté. Une clé d'API est refusée (403).
 
 **Sauvegardes.** Une sauvegarde de la base est faite chaque jour à 04:15 dans le stockage objet (\`backups/\`) et conservée 14 jours. Une donnée effacée ou expirée reste donc dans les sauvegardes jusqu'à 14 jours, et revient si vous restaurez une sauvegarde antérieure à l'effacement. Les fichiers de replay ne sont pas dans la sauvegarde de la base : ils sont dans le stockage objet. Voir le guide « Auto-hébergement ».`,
     },

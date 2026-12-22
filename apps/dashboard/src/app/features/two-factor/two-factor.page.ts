@@ -5,10 +5,11 @@ import { firstValueFrom } from 'rxjs';
 import { AuthApi, PendingLogin } from '../../core/api';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
+import { safeRedirect } from '../../core/redirect';
 import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
-import { authErrorKey, safeRedirect } from '../login/login.page';
+import { authErrorKey } from '../login/login.page';
 import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
 
 @Component({

@@ -109,7 +109,7 @@ test('the e-mail is written in the language of the recipient and carries the lin
   assert.match(en.text, /a drop of at least 30% compared with the previous period/);
   assert.ok(en.text.includes('https://app.test/alerts?org=o&project=p'));
   const fr = renderEmail('fr', ctx());
-  assert.equal(fr.subject, '[SheepTrack] Alerte: Checkout errors (Shop)');
+  assert.equal(fr.subject, '[SheepTrack] Alerte : Checkout errors (Shop)');
   assert.match(fr.text, /Erreurs JavaScript sur la dernière heure/);
   assert.match(fr.text, /une baisse d’au moins 30 % par rapport à la période précédente/);
   assert.match(fr.text, /Ouvrir le projet/);

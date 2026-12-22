@@ -30,7 +30,7 @@ export class AnalyticsController {
     const extra = { properties: parseJson<D.PropFilterDto[]>(q.properties, 'properties'), cohortIds: q.cohortIds?.split(',').filter(Boolean) };
     const errors = await validationErrors(D.FiltersDto, extra);
     if (errors.length) throw new BadRequestException(errors);
-    const filters = resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion, ...extra });
+    const filters = resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion, ...extra }, s.tz);
     try {
       return await this.svc.store.list(s, { filters, name: q.name, distinctId: q.distinctId, sessionId: q.sessionId, cursor: q.cursor, limit: q.limit ?? 50 });
     } catch (e) {
@@ -39,27 +39,30 @@ export class AnalyticsController {
     }
   }
 
-  private metaFilters(q: D.EventMetaQueryDto) {
-    return resolveFilters({ dateFrom: q.dateFrom ?? new Date(Date.now() - 7 * 86400_000).toISOString(), dateTo: q.dateTo });
+  private metaFilters(q: D.EventMetaQueryDto, tz: string) {
+    return resolveFilters({ dateFrom: q.dateFrom ?? new Date(Date.now() - 7 * 86400_000).toISOString(), dateTo: q.dateTo }, tz);
   }
 
   @NoCapability()
   @Get('events/names')
   async names(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
-    return this.svc.store.names(await this.svc.scope(pid), this.metaFilters(q), q.q, 200);
+    const s = await this.svc.scope(pid);
+    return this.svc.store.names(s, this.metaFilters(q, s.tz), q.q, 200);
   }
 
   @NoCapability()
   @Get('events/properties')
   async properties(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
-    return this.svc.store.propertyKeys(await this.svc.scope(pid), this.metaFilters(q), q.event);
+    const s = await this.svc.scope(pid);
+    return this.svc.store.propertyKeys(s, this.metaFilters(q, s.tz), q.event);
   }
 
   @Capability('view_personal_data')
   @Get('events/property-values')
   async propertyValues(@Param('projectId') pid: string, @Query() q: D.EventMetaQueryDto) {
     if (!q.key) throw new BadRequestException('key is required');
-    return this.svc.store.propertyValues(await this.svc.scope(pid), this.metaFilters(q), q.key, q.event);
+    const s = await this.svc.scope(pid);
+    return this.svc.store.propertyValues(s, this.metaFilters(q, s.tz), q.key, q.event);
   }
 
   // ---- analyses ----
@@ -90,7 +93,7 @@ export class AnalyticsController {
   async dropped(@Param('projectId') pid: string, @Body() { step, limit, offset, ...q }: D.FunnelDroppedQueryDto) {
     const s = await this.svc.scope(pid);
     try {
-      return await this.svc.store.funnelDropped(s, { ...q, filters: resolveFilters(q.filters) }, step, limit ?? 100, offset ?? 0);
+      return await this.svc.store.funnelDropped(s, { ...q, filters: resolveFilters(q.filters, s.tz) }, step, limit ?? 100, offset ?? 0);
     } catch (e) {
       if (e instanceof QueryError) throw new BadRequestException(e.message);
       throw e;

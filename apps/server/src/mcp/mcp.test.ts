@@ -419,6 +419,8 @@ test('free text: named fields are redacted wherever they sit, other strings stay
   assert.equal(v.items[0].name, 'buy jane@x');
   assert.equal(v.items[0].date, '2026-12-08');
   assert.equal(v.analysis.variant, 'v-3f2b8c1d-aaaa-bbbb-cccc-1234567890ab'.replace(/@\S+/, '@x'));
+  const at = new Date('2026-12-08T10:00:00Z');
+  assert.equal(JSON.stringify(scrubFields([{ name: 'x', createdAt: at }], new Set(['name']))), '[{"name":"x","createdAt":"2026-12-08T10:00:00.000Z"}]', 'dates stay dates');
   assert.equal(scrubFields('plain', new Set(['name'])), 'plain');
   assert.equal(scrubFields(null, new Set(['name'])), null);
 });

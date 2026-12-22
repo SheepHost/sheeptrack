@@ -12,4 +12,6 @@ export interface SsoEnforcement {
    * switches enforcement off or removes the connection.
    */
   enforcedFor(email: string): Promise<boolean>;
+  /** True when at least one organization can sign its members in through its own provider (live connection, verified domain): the login page then offers it. */
+  offered?(): Promise<boolean>;
 }

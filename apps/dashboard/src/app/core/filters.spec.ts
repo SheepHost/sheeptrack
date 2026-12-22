@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { inTimezone } from '../testing/tz';
-import { GlobalFilters, activeParams, dayEnd, dayStart, defaultCustom, localDay, parseFilters, serializeFilters } from './filters';
+import { GlobalFilters, activeParams, dayEnd, dayStart, defaultCustom, limitRange, localDay, shiftDays, parseFilters, serializeFilters } from './filters';
 
 describe('global filters <-> URL', () => {
   it('parses defaults and ignores garbage', () => {
@@ -44,6 +44,33 @@ describe('global filters <-> URL', () => {
       expect(localDay(new Date(2026, 2, 29, 23, 59))).toBe('2026-03-29');
       expect(defaultCustom(new Date(2026, 2, 31, 0, 30))).toEqual({ from: '2026-03-25', to: '2026-03-31' });
     });
+  });
+
+  it('days of a given zone, also when midnight does not exist there and when the zone is unknown (UTC, like the server)', () => {
+    expect(dayStart('2026-12-21', 'America/New_York')!.toISOString()).toBe('2026-12-21T05:00:00.000Z');
+    expect(dayStart('2026-04-24', 'Africa/Cairo')!.toISOString()).toBe('2026-04-23T22:00:00.000Z'); // the clocks jump from 00:00 to 01:00 that day
+    expect(dayStart('2026-12-21', 'Mars/Phobos')!.toISOString()).toBe('2026-12-21T00:00:00.000Z');
+    expect(localDay(new Date('2026-12-20T23:30:00Z'), 'Europe/Paris')).toBe('2026-12-21');
+    expect(shiftDays(new Date('2026-10-26T12:00:00.123Z'), -2, 'Europe/Paris').toISOString()).toBe('2026-10-24T11:00:00.123Z');
+  });
+
+  it('a link with a period over 400 days shows its latest 400 days and says so', () => {
+    const of = (from: string, to?: string) => { const f = parseFilters({ range: 'custom', from, ...(to ? { to } : {}) }); return [f.from, f.to, f.clamped]; };
+    expect(of('2025-01-01', '2026-12-21')).toEqual(['2025-11-17', '2026-12-21', true]);
+    expect(of('2025-11-17', '2026-12-21')).toEqual(['2025-11-17', '2026-12-21', undefined]); // exactly 400 days
+    expect(of('2025-11-16', '2026-12-21')).toEqual(['2025-11-17', '2026-12-21', true]);
+    const today = localDay(new Date()), open = of('2020-01-01');
+    expect((Date.parse(today) - Date.parse(open[0] as string)) / 86400_000).toBe(398);
+    expect(open.slice(1)).toEqual([null, true]);
+  });
+
+  it('a period made too long in the picker keeps the date just changed and moves the other one', () => {
+    const was = { from: '2026-12-01' };
+    expect(limitRange({ from: '2026-12-01', to: '2026-12-21' }, was)).toBeNull();
+    expect(limitRange({ from: '2024-01-01', to: '2026-12-21' }, was)).toEqual({ from: '2024-01-01', to: '2025-02-03' });
+    expect(limitRange({ from: '2026-12-01', to: '2028-12-21' }, was)).toEqual({ from: '2027-11-18', to: '2028-12-21' });
+    expect(limitRange({ from: '2025-11-17', to: '2026-12-21' }, was)).toBeNull(); // 400 days, both included
+    expect(limitRange({ from: '2024-01-01', to: null }, was)).toBeNull(); // open end: parseFilters
   });
 
   it('omits defaults and clears custom dates when leaving custom', () => {

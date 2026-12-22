@@ -12,12 +12,12 @@ const guide: Guide = {
       body: `A project matches a site or an app. It has its own events, replays, flags, consent banner and retention.
 
 - 1. In the project menu at the top of the page, pick **+ New project** (or **Manage projects…** to open the [list](/projects)).
-- 2. Enter the **Name** and, if you know them, the **Allowed origins**.
-- 3. Copy the snippet with **Copy snippet** and paste it in the \`<head>\` of your site.
+- 2. Enter the **Name** and the **Site address (production)**; it becomes an allowed origin. The development address is optional. Click **Create and install**.
+- 3. On the installation page, copy the snippet with **Copy snippet** and paste it in the \`<head>\` of your site.
 
 Creating a project needs the admin or owner role. The organization plan can limit the number of projects (see the guide "Usage, quotas and plan").
 
-Settings live in [Settings](/settings/project): Project, Installation, Keys, Team, Retention, Account. The **Project** block holds the name, origins, mobile app identifiers, time zone, default environment, sampling, replay and the danger zone (project deletion).`,
+Settings live in [Settings](/settings/project): Project, Installation, Keys, Share links, Consent, Personal data, AI agents. The **Project** tab holds the name, origins, mobile app identifiers, time zone, default environment, sampling, replay, data retention and the danger zone (project deletion).`,
     },
     {
       id: 'publique',
@@ -72,14 +72,14 @@ A key is tied to **one project** and only sees that project. With \`write\`, it 
     {
       id: 'rotation',
       title: 'Rotate the public key',
-      body: `The dashboard does not offer this rotation: it goes through the API, with an admin session.
+      body: `In [Settings, Keys](/settings/keys), **Public key** section (admin or owner), click **Rotate key** and pick how long the previous key keeps working. Through the API, with an admin session:
 
 \`\`\`
 POST /api/v1/projects/PROJECT_ID/rotate-public-key
 { "overlapDays": 7 }
 \`\`\`
 
-The response contains the new key. The old one keeps working for \`overlapDays\` days (0 to 30, 7 by default; 0 cuts it at once), the time to redeploy your sites and apps. A second rotation during that period removes the previous key immediately.
+The old key keeps working for that time (0 to 30 days, 7 by default; 0 cuts it at once), the time to redeploy your sites and apps. A second rotation during that period removes the previous key immediately.
 
 Then: put the new key in the snippet of every site or app, deploy, and check that events arrive. The operation is recorded in the audit log.`,
     },
@@ -88,7 +88,7 @@ Then: put the new key in the snippet of every site or app, deploy, and check tha
       title: 'Prod and dev',
       body: `Each project separates two environments, \`prod\` and \`dev\`.
 
-- The SDK tags its events with its environment: the \`environment\` option, or \`data-env="dev"\` on the script tag. Without an option, the web SDK uses \`prod\`. The project's **Default environment** only applies to requests that state no environment.
+- The SDK tags its events with its environment: the \`environment\` option, or \`data-env="dev"\` on the script tag. Without an option, the web SDK states none and the server applies the project's **Default environment** (\`prod\` unless you changed it). The Android SDK picks \`dev\` for a debuggable build and \`prod\` otherwise.
 - Flags exist separately in each environment. A \`dev\` flag changes nothing in \`prod\`.
 - In analytics, the **Environment** filter lets you see \`prod\`, \`dev\` or **All environments** (the default).
 

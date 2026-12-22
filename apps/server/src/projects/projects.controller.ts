@@ -104,6 +104,9 @@ export class ProjectsController {
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
     await this.assertTimeZone(dto.timezone);
     const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
+    // The ingestion front door caches the key's project for 30 s: an origin just added (or removed) must count at once, not after a refused install check.
+    this.ingest.forgetKeys(project.publicKey, project.previousPublicKey);
+    this.ingest.invalidate(id);
     await this.audit.log(t.orgId!, t.principal, 'project.update', id, { fields: Object.keys(dto) });
     return project;
   }

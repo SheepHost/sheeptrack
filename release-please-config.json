@@ -4,6 +4,13 @@
   "separate-pull-requests": true,
   "packages": {
     "packages/sdk-web": { "release-type": "node", "package-name": "@sheeptrack/web", "component": "sdk-web" },
-    "packages/cli": { "release-type": "node", "package-name": "@sheeptrack/cli", "component": "cli" }
+    "packages/cli": { "release-type": "node", "package-name": "@sheeptrack/cli", "component": "cli" },
+    "sdks/android": {
+      "release-type": "simple",
+      "package-name": "sheeptrack-android",
+      "component": "android",
+      "initial-version": "0.1.0",
+      "extra-files": ["gradle.properties", "README.md"]
+    }
   }
 }

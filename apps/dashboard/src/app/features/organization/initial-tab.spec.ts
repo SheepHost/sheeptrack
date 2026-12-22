@@ -13,6 +13,7 @@ describe('initialTab', () => {
     expect(initialTab(q({ tab: 'sso' }))).toBe('sso');
     expect(initialTab(q({ tab: 'roles' }))).toBe('roles');
     expect(initialTab(q({ tab: 'usage' }))).toBe('usage');
+    expect(initialTab(q({ tab: 'data' }))).toBe('data');
   });
   it('falls back to members', () => {
     expect(initialTab(q({}))).toBe('members');

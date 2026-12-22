@@ -58,3 +58,11 @@ test('enforcement: the domain follows the last @, unknown or empty domains are n
   assert.equal(await p.enforcedFor('a@'), false);
   assert.equal(await p.enforcedFor(''), false);
 });
+
+test('offered: one organization with a live connection and a verified domain is enough, whatever its enforcement', async () => {
+  let where: unknown;
+  const p = (row: unknown) => new SsoEnforcementProvider({ orgDomain: { findFirst: async (q: { where: unknown }) => { where = q.where; return row; } } } as unknown as PrismaService);
+  assert.equal(await p({ organizationId: 'o1' }).offered(), true);
+  assert.deepEqual(where, { verifiedAt: { not: null }, organization: { ssoConnections: { some: { enabled: true } } } });
+  assert.equal(await p(null).offered(), false);
+});

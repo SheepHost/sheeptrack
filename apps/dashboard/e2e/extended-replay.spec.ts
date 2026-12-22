@@ -66,6 +66,10 @@ test('with the module: bounds are checked, a valid duration is saved through its
   await page.screenshot({ path: 'test-results/extended-replay-owned.png' });
   await extField(page).fill('');
   await save(page).click();
+  const sheet = page.getByRole('dialog'); // back to the base duration: replays older than it are deleted, so it asks first
+  await expect(sheet).toContainText('730 → 7');
+  expect(s.deletes).toBe(0);
+  await sheet.getByRole('button', { name: /Save retention|Enregistrer la conservation/ }).click();
   await expect.poll(() => s.deletes).toBe(1);
   await expect(extField(page)).toHaveValue('');
 });

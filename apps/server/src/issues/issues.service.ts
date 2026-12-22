@@ -37,7 +37,9 @@ export class IssuesService {
       ...(statuses ? { status: { in: statuses } } : {}),
       ...(q.version ? { versions: { has: q.version } } : {}),
       ...(q.q ? { title: { contains: q.q, mode: 'insensitive' } } : {}),
-      ...(q.from || q.to ? { lastSeen: { ...(q.from ? { gte: new Date(q.from) } : {}), ...(q.to ? { lte: new Date(q.to) } : {}) } } : {}),
+      // Issues alive during the period. Not `lastSeen` within it: one that went on after a past period would be missing from that period.
+      ...(q.from ? { lastSeen: { gte: new Date(q.from) } } : {}),
+      ...(q.to ? { firstSeen: { lte: new Date(q.to) } } : {}),
       ...(cursor ? { AND: [afterCursor(sort, cursor)] } : {}),
     };
     const rows = await this.prisma.tenant((tx) => tx.issue.findMany({

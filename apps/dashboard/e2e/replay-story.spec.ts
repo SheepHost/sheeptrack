@@ -45,7 +45,7 @@ test('rich session: who, one sentence, the problems, the journey and the story',
   await mockApi(page);
   await page.goto('/sessions/S1');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('cust_1042');
-  await expect(page.getByText(/1 min 13 s over 5 pages\. Came from the « hiver » campaign \(newsletter\)\. macOS, version 2\.4\.1\./)).toBeVisible();
+  await expect(page.getByText(/1 min 13 s over 5 pages\. Came from the "hiver" campaign \(newsletter\)\. macOS, version 2\.4\.1\./)).toBeVisible();
   const problems = page.getByRole('region', { name: 'Problems during the visit' });
   await expect(problems.getByRole('heading')).toHaveText('3 problems during the visit');
   await expect(problems.getByRole('listitem')).toHaveCount(3);

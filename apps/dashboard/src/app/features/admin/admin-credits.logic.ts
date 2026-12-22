@@ -1,3 +1,5 @@
+import { minorDigits, moneyText, parseMoney } from '../organization/billing.logic';
+
 /** Operator forms for credits: a manual adjustment, the packs and the rates. Errors are i18n keys. */
 
 export type Grant = { ok: true; points: number; reason: string } | { ok: false; errors: Record<string, string> };
@@ -15,17 +17,12 @@ export function parseGrant(pointsText: string, reasonText: string): Grant {
 export interface PackDraft { id: string; points: string; prices: Record<string, string> }
 export interface PackOut { id: string; points: number; prices: Record<string, number> }
 
-/** Major units ("10", "10.5", "10,50") to the smallest unit (1050); null when it is not a positive amount with at most 2 decimals. */
-export function toMinor(text: string): number | null {
-  const t = text.trim().replace(',', '.');
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(t)) return null;
-  return Math.round(Number(t) * 100);
-}
-export const toMajor = (minor: number) => (minor % 100 === 0 ? String(minor / 100) : (minor / 100).toFixed(2));
+/** Price of a pack as the form shows it: no decimals for a round amount ("10"), all of them otherwise ("10.50"). */
+export const toMajor = (minor: number, currency: string) => moneyText(minor, currency).replace(/\.0+$/, '');
 
 /**
  * Packs as typed in the form, checked the way the server checks them (so the operator sees the field, not a 400): an id, whole points
- * from 1, a price in at least one currency, each at least 0.50. An empty price cell means "not sold in that currency".
+ * from 1, a price in at least one currency, each at least 50 in its smallest unit (0.50 in EUR, 50 in JPY). An empty price cell means "not sold in that currency".
  */
 export function parsePacks(drafts: PackDraft[]): { ok: true; packs: PackOut[] } | { ok: false; errors: Record<string, string> } {
   const errors: Record<string, string> = {};
@@ -40,8 +37,8 @@ export function parsePacks(drafts: PackDraft[]): { ok: true; packs: PackOut[] } 
     const prices: Record<string, number> = {};
     for (const [cur, text] of Object.entries(d.prices)) {
       if (!text.trim()) continue;
-      const m = toMinor(text);
-      if (m === null || m < 50) errors[`${i}.${cur}`] = 'admin.credits.priceInvalid';
+      const m = parseMoney(text, cur);
+      if (m === null || m < 50) errors[`${i}.${cur}`] = minorDigits(cur) ? 'admin.credits.priceInvalid' : 'admin.credits.priceInvalidWhole';
       else prices[cur] = m;
     }
     // No valid price and no price error already shown on this row: say a price is needed.

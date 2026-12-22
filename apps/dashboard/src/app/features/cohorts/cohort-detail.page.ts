@@ -8,20 +8,23 @@ import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
 import { deniedText } from '../observe/denied';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, Table, Toasts } from '../../ui';
-import { analysis, errorMessage } from '../analytics-shared/analysis';
+import { analysis, failureText } from '../analytics-shared/analysis';
+import { Gone } from '../analytics-shared/gone';
 import { AnalysisState } from '../analytics-shared/parts';
 import { CohortRules } from './cohort-rules';
 import { roleNotice } from '../analytics-shared/personal-data';
-import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } from './cohorts.logic';
+import { leaveOnProjectChange } from '../analytics-shared/leave';
+import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, ruleWithoutValue, toDefinition } from './cohorts.logic';
 
 /** One cohort: rules (dynamic) or CSV replacement (static), recompute, paginated members, CSV export, delete. */
 @Component({
   selector: 'st-cohort-detail-page',
-  imports: [AnalysisState, BackLink, Table, Button, Badge, ConfirmSheet, CohortRules, DetailHead],
+  imports: [AnalysisState, BackLink, Table, Button, Badge, ConfirmSheet, CohortRules, DetailHead, Gone],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <st-back-link link="/cohorts" [query]="filters.params()" [label]="t('nav.cohorts')" />
+      @if (c.missing()) { <st-gone link="/cohorts" [query]="filters.params()" /> } @else {
       <st-detail-head>
         <h1>{{ cohort()?.name ?? '...' }}</h1>
         <div dh-actions>
@@ -40,8 +43,10 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
       <st-analysis-state [loading]="c.loading()" [error]="c.error()" [hasData]="!!cohort()" (retry)="c.reload()">
         @if (cohort(); as co) {
           <section class="card form">
+            @if (!canEdit()) { <p class="muted small" role="status">{{ readOnly() }}</p> }
+            <fieldset class="form" [disabled]="!canEdit()">
             <div class="form-row">
-              <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
+              <label class="field grow"><span>{{ t('ana.name') }}</span><input class="f" maxlength="100" [value]="name()" (input)="name.set($any($event.target).value)" /></label>
             </div>
             @if (co.kind === 'dynamic') { <st-cohort-rules [(value)]="rules" /> }
             @else if (!ws.can('view_personal_data')) { <p class="muted small" role="status" data-test="static-denied">{{ staticDenied() }}</p> }
@@ -49,6 +54,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
               <label class="field"><span>{{ t('cohorts.replaceCsv') }}</span><input class="f" type="file" accept=".csv,text/csv,text/plain" (change)="file($event)" /></label>
               @if (csvIds().length) { <p class="small muted">{{ t('cohorts.csvCount', { n: csvIds().length }) }}</p> }
             }
+            </fieldset>
             @if (err()) { <p class="err" role="alert">{{ err() }}</p> }
             @if (ws.can('manage_cohorts')) { <div class="actions"><button st-button variant="primary" type="button" [loading]="busy()" [disabled]="!dirty()" (click)="save()">{{ t('ana.save') }}</button></div> }
           </section>
@@ -63,10 +69,11 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, toDefinition } fro
           </section>
         }
       </st-analysis-state>
+      }
       <st-confirm-sheet [(open)]="del" [title]="t('cohorts.deleteTitle')" [message]="t('cohorts.deleteMsg', { name: cohort()?.name ?? '' })" [confirmLabel]="t('ana.delete')" [danger]="true" (confirmed)="remove()" />
     </div>
   `,
-  styles: [`.form { display: grid; gap: var(--sp-4); } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; }`],
+  styles: [`.form { display: grid; gap: var(--sp-4); } fieldset { border: 0; margin: 0; padding: 0; min-width: 0; } .grow { flex: 1 1 220px; } .err { color: var(--danger-text); margin: 0; }`],
 })
 export class CohortDetailPage {
   readonly id = input.required<string>();
@@ -85,6 +92,9 @@ export class CohortDetailPage {
   protected readonly staticDenied = computed(() => roleNotice(this.ws, this.t, 'cohorts.staticDenied'));
   protected readonly membersDenied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_personal_data'));
   protected readonly members = analysis(() => { const p = this.ws.project()?.id; return p && this.ws.can('view_personal_data') ? { p, id: this.id(), n: this.limit() } : null; }, (r) => this.api.members(r.p, r.id, r.n, 0), 0);
+  /** Without it the rules and the name are shown but cannot be typed in: no edit could be saved. */
+  protected readonly canEdit = computed(() => this.ws.can('manage_cohorts'));
+  protected readonly readOnly = computed(() => (this.ws.canWrite() ? deniedText(this.t, this.ws.restriction(), 'manage_cohorts') : this.t('cohorts.readOnly')));
   protected readonly name = signal('');
   protected readonly rules = signal<RulesDraft>(emptyRules());
   protected readonly csv = signal('');
@@ -104,6 +114,7 @@ export class CohortDetailPage {
 
   constructor() {
     warnOnUnsaved(() => this.dirty());
+    leaveOnProjectChange(this.ws, () => void this.router.navigate(['/cohorts'], { queryParams: this.filters.params() }));
     // The draft follows what the server holds, but only when that changed (another cohort, a saved edit): a recompute reloads the cohort
     // with the same name and rules, and must not throw away rules being edited.
     effect(() => {
@@ -122,13 +133,15 @@ export class CohortDetailPage {
     const p = this.ws.project()?.id;
     if (!p) return;
     this.busy.set(true); this.err.set('');
-    try { await job(p); this.toasts.show(ok, 'success'); this.c.reload(); this.members.reload(); } catch (e) { this.err.set(errorMessage(e)); } finally { this.busy.set(false); }
+    try { await job(p); this.toasts.show(ok, 'success'); this.c.reload(); this.members.reload(); } catch (e) { this.err.set(failureText(this.t, e)); } finally { this.busy.set(false); }
   }
 
   protected save() {
     const co = this.cohort() as Cohort;
     const def = co.kind === 'dynamic' ? toDefinition(this.rules()) : null;
     if (co.kind === 'dynamic' && !def) { this.err.set(this.t('cohorts.needRule')); return; }
+    const noValue = def ? ruleWithoutValue(this.rules()) : null;
+    if (noValue) { this.err.set(this.t('cohorts.needValue', { key: noValue })); return; }
     return this.run(async (p) => {
       // The rules are sent only when they changed: a role that may not write person-property rules can still rename such a cohort.
       const rulesChanged = !!def && JSON.stringify(def) !== JSON.stringify(toDefinition(fromDefinition(co.definition)));
@@ -140,6 +153,6 @@ export class CohortDetailPage {
   protected async remove() {
     const p = this.ws.project()?.id;
     if (!p) return;
-    try { await firstValueFrom(this.api.deleteCohort(p, this.id())); void this.router.navigate(['/cohorts'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(errorMessage(e), 'error'); }
+    try { await firstValueFrom(this.api.deleteCohort(p, this.id())); void this.router.navigate(['/cohorts'], { queryParams: this.filters.params() }); } catch (e) { this.toasts.show(failureText(this.t, e), 'error'); }
   }
 }

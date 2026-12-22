@@ -311,6 +311,8 @@ export class ReplayService {
       await tx.$executeRaw`DELETE FROM events WHERE project_id = ${projectId}::uuid AND session_id = ${id}
         AND ts BETWEEN ${s.started_at}::timestamptz - interval '1 day' AND ${s.ended_at}::timestamptz + interval '1 day'`;
       await tx.session.delete({ where: { projectId_id: { projectId, id } } });
+      // links to it open nothing any more: not left "active" in the settings
+      await tx.shareLink.updateMany({ where: { projectId, targetKind: 'replay', targetId: id, revokedAt: null }, data: { revokedAt: new Date() } });
       return chunks.map((c) => c.s3Key);
     });
     for (let i = 0; i < keys.length; i += 1000) {

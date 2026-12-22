@@ -43,7 +43,7 @@ Facultatives :
 - \`PLAYER_ORIGIN\` : second domaine pour le replay (voir la section suivante) ;
 - \`TENANCY_MODE\` : \`single\` (défaut) ou \`multi\` ;
 - \`SIGNUP_ENABLED\` : inscription libre, en mode \`multi\` seulement (\`false\` par défaut : en mode \`multi\`, personne ne peut créer de compte tant que vous ne l'activez pas) ;
-- \`SMTP_URL\` et \`SMTP_FROM\` : e-mails d'invitation, de vérification et de réinitialisation de mot de passe. Sans eux, rien n'est envoyé, et en production les journaux ne contiennent pas les liens non plus ;
+- \`SMTP_URL\` et \`SMTP_FROM\` : e-mails d'invitation, de vérification et de réinitialisation de mot de passe. Sans eux, rien n'est envoyé : le lien d'une invitation est affiché à la personne qui invite, et un mot de passe oublié ne peut pas être réinitialisé par e-mail ;
 - \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\` : SSO de toute l'instance ;
 - \`CONSENT_LOG_RETENTION_DAYS\` (395) et \`LOG_LEVEL\` (\`info\`).
 

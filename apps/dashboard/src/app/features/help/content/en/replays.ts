@@ -11,38 +11,33 @@ const guide: Guide = {
       title: 'Find a session',
       body: `[Replays](/sessions) lists the project's sessions over the period chosen at the top of the page, 25 per page (Previous / Next). A session can exist without a replay: its "Replay" badge tells whether it was recorded.
 
-Sort by **Date**, **Duration** or **Errors**, ascending or descending. Open "Filters": they all combine, and their count is displayed. Click "Apply" to run the search.
+Sort by **Date**, **Duration**, **Errors** or **Frustration**, ascending or descending. **Frustrated** and **Not viewed** are one click away; "Filters" opens the others. They all combine, apply as soon as they are chosen, and their count is displayed.
 
-- **Page or screen**: the session visited an address containing this text.
-- **Event**: the session contains an event with this exact name.
-- **User**: exact identifier.
-- **Error message**: an error of the session contains this text.
-- **Countries**: ISO codes separated by commas (\`FR,DE\`).
-- **Browser**, **Device**: contains this text. **System** and **Platform**: exact value (\`Android\`, \`web\`).
-- **Flag (key=value)**: the session received this flag value, for example \`new-menu=variant-b\`.
-- **Clicked selector**: exact CSS selector, as captured.
-- **Min / Max duration (s)**: in seconds.
-- **With errors**, **With rage clicks**, **With error clicks**, **With replay**: pick Yes (the session has them), No (it does not) or Any.
+- **Country**, **Browser**, **System**, **Platform**, **Duration**: pick from a list.
+- **Event**: the session contains this event.
+- **Flag**: the session received this value of the flag.
+- **With errors**, **With rage clicks**, **With error clicks**, **With replay**: a first click keeps the sessions that have them, a second one those that do not ("Without errors"), a third one removes the filter.
+- Under "More criteria", **Page or screen**: the session visited an address containing this text. **User**: exact identifier. **Error message**: an error of the session contains this text. **Device**: contains this text. **Clicked selector**: exact CSS selector, as captured.
 
 Some useful searches:
 
-- Where people get frustrated: **With rage clicks** = Yes.
-- An error followed by a failed click: **With error clicks** = Yes.
+- Where people get frustrated: **Frustrated**, or **With rage clicks**.
+- An error followed by a failed click: **With error clicks**.
 - What happened to a specific customer: **User**.
 - Long problematic sessions: sort by **Errors**, descending.`,
     },
     {
       id: 'player',
       title: 'Watch a session',
-      body: `Click a row to open the session. The player is on the left, the timeline on the right.
+      body: `Click a row to open the session. At the top, the problems of the visit and the pages it went through; below, the player on the left and the story of the visit on the right. The arrow of a problem starts playback 2 seconds before it; a page moves the replay to that page.
 
 **Player**
 - Play / pause, progress bar, speed 0.5×, 1×, 2×, 4× or 8×, "Skip inactivity", fullscreen.
 - Keyboard: space (play/pause), left and right arrows (5 seconds), \`[\` and \`]\` (speed), \`f\` (fullscreen).
 - The "Network and console" panel lists the session's requests and console messages.
-- **Markers** on the progress bar flag clicks, errors, failed requests (status 400 and above, or no response), rage clicks, dead clicks and your events. Click a marker to jump there.
+- **Markers** on the progress bar flag the problems (errors, failed requests with status 400 and above or no response, rage clicks, dead clicks and error clicks) and your notes. Click a marker to jump there.
 
-**Timeline** (right): all the events of the session, with a filter All / Clicks / Errors / Network / Custom / Frustration / Pages. Clicking a row starts playback 2 seconds before the event. The timeline does not detail error clicks: use the "Errors" filter. It is limited to 5,000 events per session.
+**Story** (right): what the visitor did, page by page, in plain sentences. **Problems** keeps only what went wrong, **Notes** holds your team's comments. Clicking a row moves playback to 2 seconds before it. "Show the technical detail", below the story, lists the raw events, requests and console messages. The story is limited to 5,000 events per session.
 
 From an [error](/errors) ("Watch replay") or from an event ("Open the session"), playback starts at the time of the event. From a [funnel](/funnels), "Open replay" opens the dropped user's last session.`,
     },
@@ -71,7 +66,7 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
     {
       id: 'share',
       title: 'Share and delete',
-      body: `**Share**: on a session page, "Share", link duration (1, 7 or 30 days), "Create link". Copy it right away: it is shown only once. Anyone with the link watches this session read-only until it expires, without an account. A link is revoked through the API (\`DELETE /api/v1/projects/:projectId/share-links/:linkId\`); the list is a \`GET\` at the same address.
+      body: `**Share**: on a session page, "Share", link duration (1, 7 or 30 days), "Create link". Copy it right away: it is shown only once. Anyone with the link watches this session read-only until it expires, without an account. [Settings, Share links](/settings/share) lists the links and revokes them. Deleting the session revokes its links.
 
 **Delete**: the "Delete" button removes the session, its replay and its events, permanently. It is reserved for admins and owners.`,
     },
@@ -82,7 +77,8 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
 - **Incomplete replay**: part of the visit is missing when a recording stopped on the way (quota reached during the visit, recording paused, a chunk refused or lost).
 - **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings, Project](/settings/project), Data retention section. With these values, the replay disappears long before the session's events.
 - **The replay stays blank** (self-hosting): the player needs a second domain, see "PLAYER_ORIGIN" in the self-hosting guide.
-- The period filters on the session start.
+- **Different fonts**: the player loads the site's own web fonts from the site, and browsers refuse a font from another domain unless its server allows it. Without the \`Access-Control-Allow-Origin\` header on the font files (\`*\`, or the player's origin), the text shows in a default font. The recording itself is complete.
+- The period filters on the session start. A collection lists all its sessions, whatever the period, environment and version.
 - Content filters (URL, event, error...) search the session's events, ±10 minutes around it.
 - A shared link gives access to the recorded content. Check masking before distributing it.`,
     },

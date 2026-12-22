@@ -32,6 +32,9 @@ describe('toQueryFilters', () => {
       });
     }
   });
+  it('custom days are days of the project when its zone is given', () => {
+    inTimezone('Asia/Tokyo', () => expect(toQueryFilters(f('custom', '2026-12-10', '2026-12-11'), 'America/New_York')).toEqual({ dateFrom: '2026-12-10T05:00:00.000Z', dateTo: '2026-12-12T05:00:00.000Z' }));
+  });
   it('puts reversed custom bounds in order and never throws on an invalid date', () => {
     inTimezone('UTC', () => {
       expect(toQueryFilters(f('custom', '2026-10-03', '2026-10-01'))).toEqual({ dateFrom: '2026-10-01T00:00:00.000Z', dateTo: '2026-10-04T00:00:00.000Z' });
@@ -45,6 +48,7 @@ describe('toQueryFilters', () => {
     expect(rangeDates(f('1h'), later).dateFrom).toBe('2026-10-25T11:01:30.000Z');
   });
   it('gives heatmap endpoints a dateFrom for relative ranges', () => {
-    expect(rangeDates(f('7d'), NOW)).toEqual({ dateFrom: '2026-10-18T12:00:00.000Z' });
+    expect(rangeDates(f('7d'), NOW, 'UTC')).toEqual({ dateFrom: '2026-10-19T00:00:00.000Z' });
+    expect(rangeDates(f('24h'), NOW)).toEqual({ dateFrom: '2026-10-24T12:00:00.000Z' });
   });
 });

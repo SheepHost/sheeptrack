@@ -71,7 +71,7 @@ Demo data (optional): add `http://localhost:3000` to a project's allowed origins
 
 1. **Create an account** at `/login`. On first sign-in, the **Welcome** screen asks for the project name and the site address: it becomes the allowed origin (only this site can send events).
 2. **Install**: Settings > Installation is a three-step guide (allow the site, copy the snippet for your stack or the prompt for an AI agent, verify). Step 3 is checked off as soon as the first event arrives.
-3. **Explore**: the "What's next?" suggestions lead to the overview, business events, funnels, the team and consent. Each view has its "?" link and its empty states point to the matching guide (`/help`, 27 guides in fr/en).
+3. **Explore**: the "What's next?" suggestions lead to the overview, business events, funnels, the team and consent. Each view has its "?" link and its empty states point to the matching guide (`/help`, 29 guides in fr/en).
 
 For a coding agent: `GET /llms.txt` (integration guide) and `GET /i/v1/doctor?key=pk_…&origin=…` (diagnostic with the fix for each problem).
 For a script or a server: REST API `/api/v1` with a private key `sk_…` (scopes per domain, rate limit per key), OpenAPI specification at `/api/v1/openapi.json`, interface at `/api/docs`.

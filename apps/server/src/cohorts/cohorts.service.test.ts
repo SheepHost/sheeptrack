@@ -14,6 +14,7 @@ function service(o: { failMembers?: boolean; uids?: string[] } = {}) {
       update: async (a: { where: { id: string }; data: Record<string, unknown> }) => { updates.push(a.data); return {}; },
       delete: async (a: { where: { id: string } }) => { rows.delete(a.where.id); deleted.push(a.where.id); },
     },
+    cohortMember: { count: async () => (o.uids ?? []).length },
     $executeRaw: async () => { if (o.failMembers) throw new Error('insert failed'); return 0; },
   };
   const prisma = { withOrg: async (_org: string, fn: (t: typeof tx) => unknown) => fn(tx) };
@@ -42,6 +43,12 @@ test('create: nothing is removed when it works, and an empty static cohort is a 
   assert.equal((await ok.svc.create('org', 'p', { name: 'empty', kind: 'static' })).id, 'c2');
   assert.equal((await ok.svc.create('org', 'p', { name: 'dyn', kind: 'dynamic', definition })).id, 'c3');
   assert.deepEqual(ok.deleted, []);
+});
+
+test('get: carries the number of members, like the list', async () => {
+  const s = service({ uids: ['u1', 'u2'] });
+  s.rows.set('c1', { id: 'c1', kind: 'static', definition: {} });
+  assert.equal((await s.svc.get('org', 'p', 'c1')).memberCount, 2);
 });
 
 test('create: when the cleanup itself fails, the original error is the one reported', async () => {

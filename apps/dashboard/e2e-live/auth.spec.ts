@@ -51,7 +51,7 @@ test('login asks for the TOTP code once it is enabled', async ({ page }) => {
   await expect(page.getByText('Invalid code.')).toBeVisible();
   await page.getByLabel('Code', { exact: true }).fill('12ab');
   await page.getByRole('button', { name: 'Verify' }).click();
-  await expect(page.getByText('Enter 6 digits.')).toBeVisible();
+  await expect(page.getByText('Enter 6 digits, or a backup code')).toBeVisible();
   await page.getByLabel('Code', { exact: true }).fill(await nextTotp(secret));
   await page.getByRole('button', { name: 'Verify' }).click();
   await expect(page).not.toHaveURL(/\/(login|2fa)/);

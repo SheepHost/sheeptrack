@@ -8,7 +8,7 @@ import { QueryError, globToRegex } from './sql/common.js';
 import { listEvents } from './sql/events.js';
 import { oddsRatio } from './sql/correlation.js';
 import { MAX_TREND_POINTS, evalFormula, trendPoints } from './sql/trends.js';
-import { strictChain, type FunnelSpec } from './sql/funnel.js';
+import { funnelScanEnd, lagSince, strictChain, type FunnelSpec } from './sql/funnel.js';
 
 test('formulas: precedence, parentheses, null and division by zero', () => {
   assert.equal(evalFormula('A/B', { A: 3, B: 2 }), 1.5);
@@ -37,10 +37,17 @@ test('cohort CSV import: header, quotes, duplicates', () => {
 });
 
 test('heatmap day range: one day allowed, reversed or > 400 days refused', () => {
-  assert.deepEqual(dayRange('2026-11-01', '2026-11-01'), { from: '2026-11-01', to: '2026-11-01' });
-  assert.deepEqual(dayRange(undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
-  assert.throws(() => dayRange('2026-11-02', '2026-11-01'), /before/);
-  assert.throws(() => dayRange('2024-01-01', '2026-11-01'), /400 days/);
+  assert.deepEqual(dayRange('UTC', '2026-11-01', '2026-11-01'), { from: '2026-11-01', to: '2026-11-01' });
+  assert.deepEqual(dayRange('UTC', undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
+  assert.throws(() => dayRange('UTC', '2026-11-02', '2026-11-01'), /before/);
+  assert.throws(() => dayRange('UTC', '2024-01-01', '2026-11-01'), /400 days/);
+  // Instants (what the dashboard sends) name the days of the project's zone, `to` is exclusive.
+  assert.deepEqual(dayRange('Europe/Paris', '2026-12-13T23:00:00.000Z', '2026-12-14T23:00:00.000Z'), { from: '2026-12-14', to: '2026-12-14' });
+  assert.deepEqual(dayRange('America/New_York', '2026-12-14T05:00:00.000Z', '2026-12-16T05:00:00.000Z'), { from: '2026-12-14', to: '2026-12-15' });
+  assert.deepEqual(dayRange('America/New_York', '2026-12-01', '2026-12-02'), { from: '2026-12-01', to: '2026-12-02' }, 'days stay the days given');
+  assert.deepEqual(dayRange('America/New_York', undefined, '2026-11-01'), { from: '2026-10-02', to: '2026-11-01' });
+  assert.deepEqual(dayRange('Pacific/Auckland', '2026-12-01', undefined, new Date('2026-12-02T12:00:00Z')), { from: '2026-12-01', to: '2026-12-03' }, 'up to today there');
+  assert.deepEqual(dayRange('UTC', '2026-12-01T12:00:00Z', '2026-12-01T12:00:00Z'), { from: '2026-12-01', to: '2026-12-01' });
 });
 
 test('GET /events filters: property operators and cohort ids validated like body filters', async () => {
@@ -114,4 +121,15 @@ test('trend size: buckets (span / interval + 2) x series x breakdown values, che
   assert.equal(trendPoints({ ...q(400 * 24, 5, 10), interval: 'day' }), 402 * 50);
   assert.equal(trendPoints({ ...q(24, 5), formula: 'A/B' }), 26 * 6, 'a formula is one more series');
   assert.equal(trendPoints({ ...q(24, 5, 10), formula: 'A/B' }), 26 * 50, 'no formula series with a breakdown');
+});
+
+test('funnel comparison: the previous period gets the time to convert of the current one, never more than the window', () => {
+  const DAY = 86400_000, to = new Date(Date.now() - 20 * DAY);
+  const end = (over: Partial<FunnelSpec>) => (funnelScanEnd({ filters: { from: new Date(to.getTime() - 7 * DAY), to }, steps: [{ event: 'a' }, { event: 'b' }], ...over }).getTime() - to.getTime()) / DAY;
+  assert.equal(end({}), 14, 'on its own: the whole window');
+  assert.equal(end({ maxLagMs: 2 * DAY }), 2, 'compared with a period that ended two days ago');
+  assert.equal(end({ maxLagMs: 30 * DAY }), 14);
+  assert.equal(end({ maxLagMs: 0 }), 0, 'compared with a period that ends now');
+  assert.equal(lagSince(new Date(1000), 5000), 4000);
+  assert.equal(lagSince(new Date(9000), 5000), 0, 'a period still running');
 });

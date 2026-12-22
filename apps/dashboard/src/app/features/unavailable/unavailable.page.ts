@@ -4,7 +4,7 @@ import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Button } from '../../ui/button';
 import { EmptyState } from '../../ui/empty-state';
-import { safeRedirect } from '../login/login.page';
+import { safeRedirect } from '../../core/redirect';
 
 /**
  * Shown by the auth guard when the server could not say whether the session is valid (network error, 5xx on /me): the user is not

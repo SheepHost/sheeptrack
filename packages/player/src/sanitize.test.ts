@@ -17,6 +17,12 @@ it('resolves relative src/srcset (older SDKs) against the recorded page, keeps a
   });
 });
 
+it('keeps a reference to an id of the document itself (SVG <use>, gradients): resolved, the icon would be looked for on another page', () => {
+  const a: Record<string, unknown> = { href: '#cart', 'xlink:href': '#cart', src: '/a.png' };
+  absolutize(a, 'https://shop.example/p');
+  expect(a).toEqual({ href: '#cart', 'xlink:href': '#cart', src: 'https://shop.example/a.png' });
+});
+
 it('#79: a recorded <link> loses crossorigin and integrity (the player origin fails CORS); other elements keep them', () => {
   const link = { type: 2, id: 2, tagName: 'link', attributes: { rel: 'stylesheet', href: '/_nuxt/a.css', crossorigin: '', integrity: 'sha384-x' }, childNodes: [] };
   const img = { type: 2, id: 3, tagName: 'img', attributes: { src: '/a.png', crossorigin: 'anonymous', integrity: 'sha384-y' }, childNodes: [] };

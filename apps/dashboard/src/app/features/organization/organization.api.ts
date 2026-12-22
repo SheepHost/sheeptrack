@@ -15,6 +15,8 @@ export interface CustomRolesInfo { moduleActive: boolean; capabilities: Capabili
 export interface CustomRoleInput { name: string; description: string; baseRole: CustomRoleBase; removed: Capability[] }
 /** 409 of a delete while the role is in use: how many assignments need a replacement. */
 export interface RoleInUse { error: 'role_in_use'; members: number; projects: number }
+/** Only on an instance without a mail server: nothing was sent, whoever invites passes the link on. */
+export interface InvitationLink { link?: string }
 export interface Invitation { id: string; email: string; role: Role; expiresAt: string; createdAt: string }
 export interface AuditEntry { id: string; actor: string; action: string; target: string | null; metadata: Record<string, unknown>; ts: string }
 export interface AuditFilters { actor?: string; action?: string; q?: string; from?: string; to?: string }
@@ -25,7 +27,7 @@ export interface Limits { ingest_rps?: number; events_per_month?: number; replay
 export type UsageCounters = Record<'events' | 'replay_sessions' | 'replay_bytes' | 'flag_evaluations' | 'projects', number>;
 /** `daily` is optional: older servers do not return it. */
 export interface Usage { period: string; usage: UsageCounters; limits: Limits; daily?: ({ day: string } & Partial<UsageCounters>)[] }
-export interface OrgDetail { id: string; name: string; status?: string; plan?: { name: string; limits: Limits; features?: unknown } | null }
+export interface OrgDetail { id: string; name: string; status?: string; deletionScheduledAt?: string | null; plan?: { name: string; limits: Limits; features?: unknown } | null }
 
 export interface BillingPlan { id: string; name: string; monthlyPriceCents: number | null; limits: Limits }
 /** Modules of the premium plans: Premium has the first three, Enterprise all five. */
@@ -127,6 +129,11 @@ export function auditParams(f: AuditFilters, extra: Record<string, string | numb
   return p;
 }
 
+/** An archive of the whole organization, ready to download. */
+export interface OrgExport { id: string; bytes: number; createdAt: string }
+/** `graceDays`: how long a deletion requested now would wait on this instance. */
+export interface DeletionStatus { pending: boolean; requestedAt: string | null; scheduledAt: string | null; graceDays: number }
+
 export interface AiUsageInfo { used: number; cap: number; period: string; resetsAt: string; configured: boolean }
 
 @Injectable({ providedIn: 'root' })
@@ -150,9 +157,9 @@ export class OrganizationApi {
   deleteCustomRole(id: string, roleId: string, replaceWith?: string) { return this.http.delete<void>(this.u(id, `/custom-roles/${seg(roleId)}`), { params: replaceWith ? { replaceWith } : {} }); }
   /** null takes the custom role away: the member keeps its base as a built-in role. */
   assignCustomRole(id: string, userId: string, customRoleId: string | null) { return this.http.put<unknown>(this.u(id, `/members/${seg(userId)}/custom-role`), { customRoleId }); }
-  invite(id: string, email: string, role: Role) { return this.http.post<Invitation>(this.u(id, '/invitations'), { email, role }); }
+  invite(id: string, email: string, role: Role) { return this.http.post<Invitation & InvitationLink>(this.u(id, '/invitations'), { email, role }); }
   revokeInvitation(id: string, invId: string) { return this.http.delete<void>(this.u(id, `/invitations/${seg(invId)}`)); }
-  resendInvitation(id: string, invId: string) { return this.http.post<void>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
+  resendInvitation(id: string, invId: string) { return this.http.post<InvitationLink>(this.u(id, `/invitations/${seg(invId)}/resend`), {}); }
   usage(id: string) { return this.http.get<Usage>(this.u(id, '/usage')); }
   /** Which premium modules this organization has (the same answer the server's guards use), and the licence state. */
   modules(id: string) { return this.http.get<ModulesInfo>(this.u(id, '/modules')); }
@@ -164,6 +171,14 @@ export class OrganizationApi {
   setCredits(id: string, enabled: boolean) { return this.http.put<CreditsView>(this.u(id, '/billing/credits'), { enabled }); }
   buyCredits(id: string, pack: string) { return this.http.post<{ url: string }>(this.u(id, '/billing/credits/checkout'), { pack }); }
   creditLedger(id: string, cursor?: string | null) { return this.http.get<{ items: LedgerEntry[]; nextCursor: string | null }>(this.u(id, '/billing/credits/ledger'), { params: cursor ? { cursor } : {} }); }
+  /** Answers once the archive is written: minutes for a large organization. */
+  createExport(id: string) { return this.http.post<{ id: string; bytes: number; eventsTruncated?: boolean }>(this.u(id, '/export'), {}); }
+  exports(id: string) { return this.http.get<OrgExport[]>(this.u(id, '/exports')); }
+  /** A plain link: the browser downloads the stream with the session cookie. */
+  exportUrl(id: string, exportId: string) { return this.u(id, `/exports/${seg(exportId)}`); }
+  deletion(id: string) { return this.http.get<DeletionStatus>(this.u(id, '/deletion')); }
+  requestDeletion(id: string) { return this.http.post<Omit<DeletionStatus, 'graceDays'>>(this.u(id, '/deletion'), {}); }
+  cancelDeletion(id: string) { return this.http.delete<void>(this.u(id, '/deletion')); }
   s3Export(id: string) { return this.http.get<S3ExportView>(this.u(id, '/s3-export')); }
   saveS3Export(id: string, body: S3ExportInput) { return this.http.put<S3ExportView>(this.u(id, '/s3-export'), body); }
   testS3Export(id: string, body: S3ExportInput) { return this.http.post<S3TestResult>(this.u(id, '/s3-export/test'), body); }

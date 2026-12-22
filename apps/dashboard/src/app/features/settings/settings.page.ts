@@ -1,21 +1,22 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, afterRenderEffect, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { isUnder } from '../../ui/sidebar';
 
 /** Settings layout: tabs + child outlet. Add a tab = add a child route in settings.routes.ts and a link here. */
 @Component({
   selector: 'st-settings',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page" style="padding-bottom: 0">
       <h1>{{ t('nav.settings') }}</h1>
       <nav #nav class="tabs" [attr.aria-label]="t('nav.settings')" [class.fade-start]="fade().start" [class.fade-end]="fade().end" (scroll)="measure()">
         @for (tab of tabs; track tab) {
-          <a [routerLink]="tab" [queryParams]="filters.params()" routerLinkActive="active" ariaCurrentWhenActive="page">{{ t(tab === 'mcp' ? 'settings.mcpTab' : 'settings.' + tab) }}</a>
+          <a [routerLink]="tab" [queryParams]="filters.params()" [class.active]="on(tab)" [attr.aria-current]="on(tab) ? 'page' : null">{{ t(tab === 'mcp' ? 'settings.mcpTab' : 'settings.' + tab) }}</a>
         }
       </nav>
     </div>
@@ -42,6 +43,8 @@ export class SettingsPage {
   private readonly url = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.router.url)), { initialValue: this.router.url });
   private readonly nav = viewChild<ElementRef<HTMLElement>>('nav');
   protected readonly fade = signal({ start: false, end: false });
+  /** From the address, not RouterLinkActive: that one sets its class after the effect below has looked for the current tab. */
+  protected on(tab: string): boolean { return isUnder(this.url(), `/settings/${tab}`); }
 
   constructor() {
     // A deep link or a tab change scrolls the current tab into the strip's view (scrollLeft only: the page never moves).

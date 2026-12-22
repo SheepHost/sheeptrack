@@ -13,6 +13,13 @@ describe('guide model', () => {
     }
   }, 30_000);
 
+  it('gives a section the same id in every language, so a link to it survives a language change', async () => {
+    for (const slug of GUIDE_SLUGS) {
+      const [fr, en] = await Promise.all((['fr', 'en'] as const).map(async (l) => (await CONTENT[l][slug]()).default.sections.map((s) => s.id)));
+      expect([slug, en]).toEqual([slug, fr]);
+    }
+  }, 30_000);
+
   it('lists the guides of a category in reading order', () => {
     expect(slugsOf('start')).toEqual(['prise-en-main', 'concepts']);
     expect(slugsOf('flags')).toEqual(['feature-flags', 'experiences']);

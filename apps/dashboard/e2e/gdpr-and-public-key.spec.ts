@@ -85,7 +85,7 @@ test('personal data: search, export, erase needs the typed word and removes the 
   await page.getByRole('dialog').getByLabel(/type/i).fill('ERASE');
   await expect(confirm).toBeEnabled();
   await confirm.click();
-  await expect(page.getByText('Erased: 5 events, 2 sessions, 1 replay files')).toBeVisible();
+  await expect(page.getByText('Erased. Events: 5, sessions: 2, replay files: 1')).toBeVisible();
   expect(s.calls.filter((c) => c.startsWith('erase:'))).toEqual(['erase:user_42']);
   await expect(page.getByRole('cell', { name: 'user_42' })).toHaveCount(0);
 });

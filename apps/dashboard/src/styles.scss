@@ -44,16 +44,23 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 .card-head > div:first-child { flex: 1 1 20ch; min-width: 0; }
 .stack { display: grid; gap: var(--sp-3); align-content: start; grid-template-columns: minmax(0, 1fr); }
 .card.stack { gap: var(--sp-4); }
+/* several cards behind one skeleton: st-skeleton does not pass the gap of its parent on to what it wraps */
+st-skeleton.cards > .content { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); }
 /* card titles are one level whatever the heading rank: 17px, not the page-section 22px */
 .card h2, .card h3 { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); font-weight: 650; }
 /* Form controls: one look for raw inputs, selects and textareas (.f), labelled fields, checkboxes and form rows.
    Before .row so a ".row actions" bar keeps the row gap. */
 .f { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-control); min-width: 0; width: 100%; }
 .f:focus-visible { outline-offset: 1px; }
+/* a file field is as tall as the others: its button and file name sit in the middle, not at the top */
+input[type=file].f { padding-block: calc((var(--hit) - 2px - 1.5rem) / 2); line-height: 1.5rem; }
 /* Touch: iOS Safari zooms the page when a field under 16px gets focus. !important because component styles
-   (st-select, st-textarea, chips) set smaller sizes with higher specificity, and this rule must win on every field. */
-@media (pointer: coarse) { .f, input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea { font-size: 16px !important; } }
+   (st-select, st-textarea, chips) set smaller sizes with higher specificity, and this rule must win on every field. A page title that is
+   an input (.title, 28px) keeps its size: it does not zoom. */
+@media (pointer: coarse) { .f, input:not([type=checkbox], [type=radio], [type=range], [type=color], .title), select, textarea { font-size: 16px !important; } }
 textarea.f { padding-block: var(--sp-2); resize: vertical; }
+/* A form shown to a role that cannot save it: every control reads as locked, buttons included (same value as a disabled st-select). */
+fieldset:disabled :is(input, select, textarea, button) { opacity: 0.55; cursor: not-allowed; }
 .form-row { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); align-items: end; }
 .field { display: grid; gap: var(--sp-2); min-width: 0; } .field > span { font-size: var(--fs-13); font-weight: 560; }
 .chk { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); cursor: pointer; }
@@ -72,6 +79,9 @@ textarea.f { padding-block: var(--sp-2); resize: vertical; }
 :where(main > :not(router-outlet)) { display: block; min-width: 0; }
 .page > * { min-width: 0; }
 @media (max-width: 720px) { .page { padding-inline: var(--sp-4); } }
+/* Support session: its banner (one control high, padding included) takes the top of the window, so the sticky sidebar gives that height back
+   and its last links stay on screen. Below 901px the sidebar is a fixed drawer. */
+@media (min-width: 901px) { st-shell:has(st-support-banner .banner) st-sidebar { height: calc(100dvh - 2 * var(--sp-3) - var(--hit) - 2 * var(--sp-2)); } }
 /* The phone/tablet drawer is modal: the page behind it does not scroll while it is open. */
 @media (max-width: 900px) { html:has(st-sidebar.open) { overflow: hidden; } }
 @supports (corner-shape: squircle) { .card { corner-shape: squircle; border-radius: calc(var(--r-card) * 1.4); } }

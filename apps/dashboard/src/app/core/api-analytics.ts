@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
+import { rangeBounds } from './api-observe';
 import { Filters, dayEnd, dayStart, orderedDates } from './filters';
 
 // ---------- query model (mirrors apps/server/src/analytics/dto.ts) ----------
@@ -21,7 +22,7 @@ export const MATHS = ['total', 'unique', 'sum', 'avg', 'min', 'max', 'p50', 'p90
 export type Math_ = (typeof MATHS)[number];
 export interface SeriesDef { id: string; event: string; math?: Math_; property?: string; properties?: PropFilter[]; label?: string }
 export type Interval = 'hour' | 'day' | 'week';
-export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; filters?: QueryFilters }
+export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdown?: Breakdown; compare?: boolean; formula?: string; /** how a dashboard draws the widget (line when absent) */ chart?: 'line' | 'area' | 'bar'; filters?: QueryFilters }
 export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
 export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
 
@@ -72,14 +73,14 @@ export interface Frustration { path: string; rageClicks: number; deadClicks: num
 /** Replay background of a heatmap: chunks 0..showSeq to load, paused at showAt; seq = chunk holding the FullSnapshot; href = recorded URL. */
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
-/** Global filters -> server FiltersDto. 1h is the only sub-day range, so it needs absolute bounds. */
-export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>): QueryFilters {
+/** Global filters -> server FiltersDto. `tz` is the project's time zone: custom days are its days. */
+export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, tz?: string): QueryFilters {
   const out: QueryFilters = {};
   const [from, to] = orderedDates(f.from, f.to);
-  const start = f.range === 'custom' ? dayStart(from) : null;
+  const start = f.range === 'custom' ? dayStart(from, tz) : null;
   if (start) {
-    out.dateFrom = start.toISOString(); // local days, like the bounds the other views show
-    const end = dayEnd(to);
+    out.dateFrom = start.toISOString(); // whole days, like the bounds the other views show
+    const end = dayEnd(to, tz);
     if (end) out.dateTo = end.toISOString(); // dateTo is exclusive
   } else if (f.range === '1h') out.lastHours = 1; // relative on the server, so a saved widget stays "the last hour" instead of freezing the bounds
   else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
@@ -121,7 +122,8 @@ export class AnalyticsApi {
   dashboards(p: string) { return this.http.get<Dashboard[]>(this.p(p, '/dashboards')); }
   dashboard(p: string, id: string) { return this.http.get<Dashboard>(this.p(p, `/dashboards/${seg(id)}`)); }
   createDashboard(p: string, b: { name: string; widgets?: Widget[] }) { return this.http.post<Dashboard>(this.p(p, '/dashboards'), b); }
-  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[] }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
+  /** `updatedAt`: the version the list was edited from; the server answers 409 when the dashboard changed since. */
+  updateDashboard(p: string, id: string, b: { name?: string; widgets?: Widget[]; updatedAt?: string }) { return this.http.patch<Dashboard>(this.p(p, `/dashboards/${seg(id)}`), b); }
   deleteDashboard(p: string, id: string) { return this.http.delete<void>(this.p(p, `/dashboards/${seg(id)}`)); }
   dashboardResults(p: string, id: string) { return this.http.get<WidgetResult[]>(this.p(p, `/dashboards/${seg(id)}/results`)); }
   private reports(p: string, id: string, rest = '') { return this.p(p, `/dashboards/${seg(id)}/report-schedules${rest}`); }
@@ -146,7 +148,7 @@ export class AnalyticsApi {
 }
 
 /** Absolute bounds for the endpoints that take dateFrom/dateTo only (heatmaps). */
-export function rangeDates(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date()): { dateFrom: string; dateTo?: string } {
-  const q = toQueryFilters({ ...f, env: null, version: null });
-  return { dateFrom: q.dateFrom ?? new Date(now.getTime() - (q.lastHours !== undefined ? q.lastHours * 3600_000 : (q.lastDays ?? 7) * 86400_000)).toISOString(), ...(q.dateTo ? { dateTo: q.dateTo } : {}) };
+export function rangeDates(f: Pick<Filters, 'range' | 'from' | 'to'>, now = new Date(), tz?: string): { dateFrom: string; dateTo?: string } {
+  const q = toQueryFilters({ ...f, env: null, version: null }, tz);
+  return { dateFrom: q.dateFrom ?? rangeBounds(f, now, tz).from.toISOString(), ...(q.dateTo ? { dateTo: q.dateTo } : {}) };
 }

@@ -5,11 +5,13 @@ import { authGuard, operatorGuard } from './core/auth';
 /**
  * Root router - frozen. Each feature owns `features/<name>/<name>.routes.ts` (default export: Routes) and may add child
  * routes there freely. Public screens sit outside the shell; everything else renders inside it behind `authGuard`.
- * `data.filters` marks analysis views: the toolbar shows period, environment and version only there.
+ * `data.filters` marks analysis views: the toolbar shows period, environment and version only there ('env': the environment only).
  */
 const F = { filters: true };
 export const routes: Routes = [
   { path: 'login', title: 'auth.login.title', loadChildren: () => import('./features/login/login.routes') },
+  // Link of the confirmation e-mail, public whether or not a session exists.
+  { path: 'verify-email', redirectTo: ({ queryParams }) => inject(Router).createUrlTree(['/login/verify-email'], { queryParams }) },
   { path: 'unavailable', title: 'unavailable.title', loadChildren: () => import('./features/unavailable/unavailable.routes') },
   { path: '2fa', title: 'auth.2fa.title', loadChildren: () => import('./features/two-factor/two-factor.routes') },
   { path: 'invitation/:token', title: 'invitation.title', loadChildren: () => import('./features/invitation/invitation.routes') },

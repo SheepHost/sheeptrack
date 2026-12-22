@@ -9,6 +9,7 @@ import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table, Toasts } from '../../ui';
 import { ExpForm, buildExperiment, emptyExpForm, isMultivariate } from './exp.model';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 import { errorMessage } from '../analytics-shared/analysis';
 
 /** Running is the one live state (teal dot); drafts and stopped experiments stay neutral. */
@@ -16,10 +17,10 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
 
 @Component({
   selector: 'st-experiments-page',
-  imports: [HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
+  imports: [ProjectGate, HelpLink, Badge, Button, EmptyState, Icon, Input, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('exp.title') }}</h1><st-help-link view="experiments" />
         @if (ws.can('manage_experiments') && (loading() || rows().length)) { <button st-button variant="primary" type="button" (click)="openNew()"><st-icon [icon]="plus" [size]="16" /> {{ t('exp.new') }}</button> }
@@ -33,7 +34,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('name') { <strong class="nm">{{ row.name }}</strong> }
-              @case ('flag') { <span class="mono small">{{ row.flag?.key ?? '-' }}</span> @if (row.flag) { <st-badge>{{ row.flag.environment }}</st-badge> } }
+              @case ('flag') { <span class="fl"><span class="mono small">{{ row.flag?.key ?? '-' }}</span>@if (row.flag) { <st-badge>{{ row.flag.environment }}</st-badge> }</span> }
               @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('exp.status.' + row.status) }}</st-badge> }
               @case ('goal') { <span class="small">{{ row.goal.kind === 'event' ? row.goal.event : t('exp.goal.funnelN', { n: row.goal.steps?.length ?? 0 }) }}</span> }
               @case ('startedAt') { <span class="small muted">{{ row.startedAt ? i18n.date(row.startedAt) : '-' }}</span> }
@@ -41,7 +42,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
           </ng-template>
         </st-table>
       }
-    </div>
+    </div></st-project-gate>
 
     <st-sheet [(open)]="creating" [title]="t('exp.new')">
       <form class="stack" id="exp-form" (submit)="$event.preventDefault(); create()" novalidate>
@@ -49,7 +50,7 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
         <st-select [label]="t('exp.flag')" [options]="flagOptions()" [value]="form().flagId" (valueChange)="set({ flagId: $event })" />
         @if (err('flagId'); as e) { <p class="err small" role="alert">{{ e }}</p> }
         @if (selected(); as f) {
-          <p class="small muted">{{ t('exp.split') }} @for (v of f.variants; track v.key) { <span class="mono">{{ v.key }} {{ v.weight }}%</span>&nbsp; }</p>
+          <p class="small muted">{{ t('exp.split') }} @for (v of f.variants; track v.key) { <span class="mono">{{ v.key }} {{ v.weight }}{{ i18n.pctSign() }}</span>&nbsp; }</p>
         } @else if (!multi().length) { <p class="small muted">{{ t('exp.noMultivariate') }}</p> }
         <st-segmented [label]="t('exp.goal')" [options]="goals()" [value]="form().kind" (valueChange)="set({ kind: $any($event) })" />
         @if (form().kind === 'event') {
@@ -75,8 +76,9 @@ export const statusTone = (s: string) => (s === 'running' ? 'success' : 'neutral
   styles: `
     .err { color: var(--danger-text); animation: st-fade-in var(--dur-fast) var(--ease); }
     .row > * { flex: 1 1 120px; }
-    /* the two fields line up by their boxes, even when one label wraps to two lines */
-    .pair { align-items: end; }
+    /* the two fields line up by their first line: an error message under one of them does not move the other */
+    .pair { align-items: start; }
+    .fl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
     .nm { display: inline-block; min-width: min(16ch, 40vw); }
   `,
 })

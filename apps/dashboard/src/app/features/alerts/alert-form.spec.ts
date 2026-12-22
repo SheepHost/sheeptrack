@@ -56,3 +56,18 @@ describe('AlertForm and custom roles', () => {
     expect(form.funnelOptions().map((o) => o.value)).toEqual(['', plain.key]);
   });
 });
+
+describe('AlertForm save', () => {
+  it('a refused save goes to the first error, so the click never seems to do nothing', async () => {
+    const { f, form } = await setup(true, null);
+    f.componentRef.setInput('recipients', [{ userId: 'u1', name: 'Ann', email: 'ann@x.test' }]);
+    const page = f.componentInstance as unknown as { save(): Promise<void> };
+    form.d.update((d) => ({ ...d, name: '', threshold: '' })); f.detectChanges();
+    await page.save(); f.detectChanges(); await f.whenStable();
+    expect(document.activeElement?.getAttribute('aria-invalid')).toBe('true'); // the name
+    form.d.update((d) => ({ ...d, name: 'Errors', threshold: '5' })); f.detectChanges(); // only the channels are missing
+    await page.save(); f.detectChanges(); await f.whenStable();
+    expect(document.body.innerHTML).toContain(en['alerts.invalid.channels']);
+    expect(document.activeElement?.closest('.person')?.textContent).toContain('Ann');
+  });
+});

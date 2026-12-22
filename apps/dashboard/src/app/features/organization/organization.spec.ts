@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { WritableSignal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
@@ -8,20 +9,31 @@ import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { Toasts } from '../../ui';
 import { SettingsApi } from '../settings/settings.api';
-import { OrganizationPage } from './organization.page';
+import { OrganizationPage, inviteErrorKey } from './organization.page';
 import { AuditEntry, OrganizationApi, Usage } from './organization.api';
 import { filterAudit } from './organization-audit';
 import { dailySeries, usagePercents } from './organization-usage';
+
+describe('inviteErrorKey', () => {
+  const refused = (status: number, error?: string) => new HttpErrorResponse({ status, error: { error } });
+  it('names the reasons the server gives, and falls back otherwise', () => {
+    expect(inviteErrorKey(refused(409, 'already_member'))).toBe('org.alreadyMember');
+    expect(inviteErrorKey(refused(402, 'seats_exhausted'))).toBe('org.seatsExhausted');
+    expect(inviteErrorKey(refused(502))).toBe('org.inviteFailed');
+    expect(inviteErrorKey(new Error('offline'))).toBe('org.inviteFailed');
+  });
+});
 
 describe('dailySeries', () => {
   const base = { period: '2026-10', usage: { events: 3, replay_sessions: 0, replay_bytes: 0, flag_evaluations: 0, projects: 1 }, limits: {} };
   it('plots one value per day, missing counters as 0, replay volume in GB', () => {
     const u = { ...base, daily: [{ day: '2026-10-01', events: 2, replay_bytes: 2 * 1024 ** 3 }, { day: '2026-10-02' }] } as Usage;
-    expect(dailySeries(u, 'events')).toEqual({ labels: ['10-01', '10-02'], values: [2, 0] });
-    expect(dailySeries(u, 'replay_bytes').values).toEqual([2, 0]);
+    expect(dailySeries(u, 'events', 'en')).toEqual({ labels: ['Oct 1', 'Oct 2'], values: [2, 0] });
+    expect(dailySeries(u, 'events', 'fr').labels).toEqual(['1 oct.', '2 oct.']);
+    expect(dailySeries(u, 'replay_bytes', 'en').values).toEqual([2, 0]);
   });
   it('tolerates a server that does not send `daily`', () => {
-    expect(dailySeries(base as Usage, 'events')).toEqual({ labels: [], values: [] });
+    expect(dailySeries(base as Usage, 'events', 'en')).toEqual({ labels: [], values: [] });
   });
 });
 
@@ -230,5 +242,44 @@ describe('organization page: first tab from the address', () => {
     expect(tab({ tab: 'ROLES' })).toBe('members');
     expect(tab({ tab: '' })).toBe('members');
     expect(tab({})).toBe('members');
+  });
+});
+
+describe('OrganizationPage invitations', () => {
+  async function setup(link?: string) {
+    const toasts = { show: vi.fn() };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: Workspace, useValue: { org: signal({ id: 'o1', role: 'owner' }), project: signal(null), orgs: signal([]), can: () => true, orgCan: () => true } },
+        { provide: Auth, useValue: { tenancy: () => 'single' } },
+        { provide: OrganizationApi, useValue: { get: () => of({}), members: () => of([]), invitations: () => of([]), invite: () => of({ id: 'i1', link }), resendInvitation: () => of({ link }) } },
+        { provide: SettingsApi, useValue: {} },
+        { provide: Toasts, useValue: toasts },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) } } },
+      ],
+    });
+    TestBed.overrideComponent(OrganizationPage, { set: { template: '', imports: [] } });
+    await TestBed.inject(I18n).ready;
+    const page = TestBed.createComponent(OrganizationPage).componentInstance as any;
+    page.email.set('kim@x.io');
+    return { page, toasts };
+  }
+
+  it('without a mail server the link is shown, nothing claims to have been sent', async () => {
+    const { page, toasts } = await setup('http://localhost/invitation/t');
+    await page.invite(new Event('submit'));
+    expect(page.link()).toEqual({ email: 'kim@x.io', url: 'http://localhost/invitation/t' });
+    page.link.set(null);
+    await page.resend({ id: 'i1', email: 'kim@x.io' });
+    expect(page.link()).toEqual({ email: 'kim@x.io', url: 'http://localhost/invitation/t' });
+    expect(toasts.show).not.toHaveBeenCalled();
+  });
+
+  it('with one, the usual confirmation and no link', async () => {
+    const { page, toasts } = await setup();
+    await page.invite(new Event('submit'));
+    await page.resend({ id: 'i1', email: 'kim@x.io' });
+    expect(page.link()).toBeNull();
+    expect(toasts.show).toHaveBeenCalledTimes(2);
   });
 });

@@ -12,9 +12,11 @@ export class Toasts {
   private readonly t = inject(I18n).t;
   private timers = new Map<number, { t?: ReturnType<typeof setTimeout>; left: number; at: number }>();
 
+  /** The same message again replaces the one on screen (announced again, for another 4s) instead of piling up. */
   show(message: string, tone: ToastItem['tone'] = 'info'): number {
-    const id = ++this.seq;
-    this.items.update((l) => [...l, { id, message, tone, leaving: false }]);
+    const id = ++this.seq, same = (i: ToastItem) => i.message === message && i.tone === tone;
+    for (const i of this.items().filter(same)) { clearTimeout(this.timers.get(i.id)?.t); this.timers.delete(i.id); }
+    this.items.update((l) => [...l.filter((i) => !same(i)), { id, message, tone, leaving: false }]);
     this.timers.set(id, { left: LIFETIME, at: 0 });
     this.resume(id);
     return id;
@@ -58,7 +60,7 @@ export class Toasts {
     </div>
   `,
   styles: `
-    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: calc(var(--sp-4) + var(--bottom-bar)); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
+    .region { position: fixed; z-index: 1000; right: var(--sp-4); bottom: calc(var(--sp-4) + var(--bottom-bar) + var(--offline-bar)); display: grid; gap: var(--sp-2); justify-items: end; pointer-events: none; }
     /* Glass card (--sheet-bg: dense enough for text; opaque under reduced transparency, more contrast or no backdrop-filter) with a bright top edge */
     .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--sp-2); max-width: min(420px, calc(100vw - 2 * var(--sp-4))); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4);
       min-height: 48px; font-weight: 500; background: var(--sheet-bg); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);

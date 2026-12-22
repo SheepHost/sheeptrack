@@ -70,6 +70,22 @@ test('summaries: trends give a headline with its change, funnels a rate and step
   assert.deepEqual(f.rows.map((r) => [r.label, r.value, r.previous]), [['1. view', 100, 80], ['2. buy', 25, 16]]);
 });
 
+test('summaries: a funnel with a breakdown gives one line per group, each compared with the same group whatever its rank was', () => {
+  const g = (breakdown: string, first: number, last: number) => ({ breakdown, conversionRate: last / first, steps: [{ index: 1, event: '$pageview', count: first }, { index: 2, event: 'buy', count: last }] });
+  const f = summarize('funnel', 'Checkout', { groups: [g('Safari', 50, 10), g('(none)', 40, 20), g('Edge', 10, 1)] }, { groups: [g('(none)', 80, 20), g('Safari', 20, 10)] }, fr);
+  assert.equal(f.headline, undefined, 'no figure of one group shown as the total');
+  assert.deepEqual(f.rows.map((r) => [r.label, r.value, r.previous, r.tag]), [['Safari', 0.2, 0.5, '10 sur 50'], ['(aucune)', 0.5, 0.25, '20 sur 40'], ['Edge', 0.1, null, '1 sur 10']]);
+});
+
+test('summaries: page views are named as in the dashboard, lifecycle totals say they add up days', () => {
+  const total = (label: string) => summarize('trends', 't', { series: [{ id: 'A', label, data: [], total: 1 }] }, undefined, fr).headline?.label;
+  assert.deepEqual([total('$pageview'), total('$pageview (unique)'), total('$pageviews'), total('signup')], ['Pages vues', 'Pages vues (unique)', '$pageviews', 'signup']);
+  assert.equal(summarize('funnel', 'f', { groups: [{ conversionRate: 1, steps: [{ index: 1, event: '$pageview', count: 1 }] }] }, undefined, fr).rows[0].label, '1. Page vue');
+  const l = summarize('lifecycle', 'l', { interval: 'day', new: [1], returning: [3, 3], resurrecting: [0], dormant: [1] }, undefined, en);
+  assert.equal(l.headline?.tag, undefined);
+  assert.deepEqual(l.rows.map((r) => [r.value, r.tag]), [6, 0, 1].map((v) => [v, 'sum of the days: a person counts once a day']));
+});
+
 test('summaries: every analysis type gives something readable, odd or empty results never throw', () => {
   const web = { pageviews: 10, visitors: 4, sessions: 5, avgSessionSeconds: 62, bounceRate: 0.5, series: [], pages: [{ value: '/a', pageviews: 7, visitors: 3 }], sources: [{ value: '(direct)', pageviews: 3, visitors: 2 }] };
   const w = summarize('web', 'Site', web, { ...web, pageviews: 5 }, en);
@@ -78,7 +94,7 @@ test('summaries: every analysis type gives something readable, odd or empty resu
   assert.equal(summarize('lifecycle', 'l', { new: [1, 2], returning: [3], resurrecting: [], dormant: [4] }, undefined, en).headline?.value, 3);
   assert.equal(summarize('stickiness', 's', { interval: 'day', totalUsers: 9, buckets: [{ active: 1, users: 6 }, { active: 2, users: 0 }, { active: 3, users: 3 }] }, undefined, en).rows.length, 2);
   assert.equal(summarize('paths', 'p', { sessions: 3, transitions: [{ source: '/a', target: '/b', sessions: 2 }] }, undefined, en).rows[0].label, '/a → /b');
-  assert.equal(summarize('correlation', 'c', { items: [{ kind: 'property', key: 'plan', value: 'pro', oddsRatio: 3.456, correlation: 'success' }] }, undefined, en).rows[0].tag, 'Linked to conversion (odds ratio 3.5)');
+  assert.equal(summarize('correlation', 'c', { items: [{ kind: 'property', key: 'plan', value: 'pro', oddsRatio: 3.456, correlation: 'success' }] }, undefined, en).rows[0].tag, 'Linked to conversion (odds ratio)', 'the figure is the value of the row, written once');
   assert.equal(summarize('attribution', 'a', { conversions: 4, rows: [{ label: 'google', firstTouch: 1, lastTouch: 3 }] }, undefined, en).rows[0].value, 3);
   for (const type of ['trends', 'funnel', 'web', 'retention', 'paths', 'lifecycle', 'stickiness', 'correlation', 'attribution']) {
     for (const bad of [null, undefined, {}, [], 'x', 42, { series: 'no', groups: 3 }]) assert.doesNotThrow(() => summarize(type, 't', bad, undefined, en), `${type} ${JSON.stringify(bad)}`);
@@ -108,7 +124,8 @@ test('the e-mail: everything user-written is escaped, no script or remote image,
   assert.ok(r.text.includes('Unsubscribe from this report: https://sheeptrack.example/api/v1/report-unsubscribe?token=abc'));
   assert.ok(r.text.includes('120'), 'headline value in the text part');
   const fr = renderReport({ ...MODEL, lang: 'fr' });
-  assert.ok(fr.html.includes('lang="fr"') && fr.html.includes('Ouvrir le dashboard') && fr.html.includes('Se désabonner de ce rapport') && fr.subject.includes('rapport'));
+  assert.ok(fr.text.includes('Ouvrir le tableau de bord : https://') && fr.text.includes('Signups : 120'), 'a space before the colon in French');
+  assert.ok(fr.html.includes('lang="fr"') && fr.html.includes('Ouvrir le tableau de bord') && fr.html.includes('Se désabonner de ce rapport') && fr.subject.includes('rapport'));
 });
 
 test('a test mail is marked, has no unsubscribe link, and an empty dashboard has its own message', () => {

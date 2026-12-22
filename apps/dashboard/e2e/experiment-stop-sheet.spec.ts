@@ -60,3 +60,67 @@ test('experiment stop: the sheet stays open after a failure, with the winner kep
   await expect(page.getByRole('dialog', { name: 'Stop the experiment' })).toHaveCount(0);
   expect(stops).toEqual([{ winner: 'variant_b', ship: true }, { winner: 'variant_b', ship: true }]);
 });
+
+test('results that cannot be computed: the experiment stays on screen and can be stopped, the results can be asked for again', async ({ page }) => {
+  let stopped = false, resultsOk = false, failedOnceStopped = 0;
+  await page.route('**/api/v1/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    let body: unknown = {}, status = 200;
+    if (path === '/api/v1/me') body = me;
+    else if (path === '/api/v1/organizations') body = me.organizations;
+    else if (path === '/api/v1/projects') body = [project];
+    else if (path === '/api/v1/organizations/org-1') body = { id: 'org-1', name: 'Test organization', plan: null };
+    else if (path === '/api/v1/projects/project-1/experiments') body = [{ ...exp('A', 'Experiment A'), status: stopped ? 'stopped' : 'running' }];
+    else if (path.endsWith('/experiments/A/results')) {
+      if (resultsOk) body = { status: 'stopped', frozen: true, winner: null, shipped: false, analysis: analysis(['control', 'variant_b']) };
+      else { if (stopped) failedOnceStopped++; status = 503; body = { message: 'The query took too long' }; }
+    }
+    else if (path.endsWith('/experiments/A/stop')) { stopped = true; body = { ...exp('A', 'Experiment A'), status: 'stopped' }; }
+    else if (/\/(cohorts|funnels|retention|paths|events|sessions|dashboards)$/.test(path)) body = [];
+    await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('/experiments/A');
+  await expect(page.getByText('Could not compute the results')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Experiment A' })).toBeVisible();
+  await page.getByRole('button', { name: 'Stop', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Stop the experiment' }).getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Stop for good?' }).getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByText('Experiment stopped', { exact: true })).toBeVisible();
+  await expect(page.getByText('Could not compute the results')).toBeVisible();
+  await expect.poll(() => failedOnceStopped).toBe(1); // the page asks again after the stop: that answer must fail too, or no Retry is left to click
+  resultsOk = true;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByText('Undecided so far')).toBeVisible();
+  await expect(page.getByText('Could not compute the results')).toHaveCount(0);
+});
+
+test('a stopped experiment can be deleted after a confirmation, a running one cannot; a broken split is said above the results', async ({ page }) => {
+  let status = 'running';
+  const deletes: string[] = [];
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request(), path = new URL(req.url()).pathname;
+    let body: unknown = {};
+    if (path === '/api/v1/me') body = me;
+    else if (path === '/api/v1/organizations') body = me.organizations;
+    else if (path === '/api/v1/projects') body = [project];
+    else if (path === '/api/v1/organizations/org-1') body = { id: 'org-1', name: 'Test organization', plan: null };
+    else if (path === '/api/v1/projects/project-1/experiments') body = deletes.length ? [] : [{ ...exp('A', 'Experiment A'), status }];
+    else if (path.endsWith('/experiments/A/results')) body = { status, frozen: status === 'stopped', analysis: { ...analysis(['control', 'variant_b']), sampleRatio: { expected: { control: 0.7, variant_b: 0.3 }, mismatch: true } } };
+    else if (path.endsWith('/experiments/A') && req.method() === 'DELETE') { deletes.push(path); await route.fulfill({ status: 204 }); return; }
+    else if (/\/(cohorts|funnels|retention|paths|events|sessions|dashboards|flags)$/.test(path)) body = [];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  await page.goto('/experiments/A');
+  await expect(page.getByRole('alert')).toContainText('control 50% (70%), variant_b 50% (30%)');
+  await expect(page.getByRole('button', { name: 'Stop', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  status = 'stopped';
+  await page.reload();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete this experiment?' });
+  await expect(dialog).toContainText('Experiment A');
+  expect(deletes).toEqual([]);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page).toHaveURL(/\/experiments\?/);
+  expect(deletes).toEqual(['/api/v1/projects/project-1/experiments/A']);
+});

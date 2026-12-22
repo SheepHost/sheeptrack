@@ -225,10 +225,10 @@ test('firing once: the alert goes out when the value crosses the line, nothing w
   assert.equal(mails.length, 2);
   // e-mail: each person in their own language, the link to the project in both
   const toA = mails.find((m) => m.to === A.email)!, toC = mails.find((m) => m.to === C.email)!;
-  assert.match(toA.subject, /^\[SheepTrack\] Alerte: Purchases spike/);
+  assert.match(toA.subject, /^\[SheepTrack\] Alerte : Purchases spike/);
   assert.match(toC.subject, /^\[SheepTrack\] Alert: Purchases spike/);
   assert.ok(toA.text.includes(`${config.publicUrl}/alerts?org=${A.orgId}&project=${pid}`));
-  assert.match(toA.text, /Valeur actuelle: 7/);
+  assert.match(toA.text, /Valeur actuelle : 7/);
   assert.match(toC.text, /Current value: 7/);
   // webhook: signed, with the details
   const hook = sent('/hook')[0];
@@ -468,7 +468,7 @@ test('"send a test" per channel: tries the form before it is saved, tells why it
   assert.deepEqual((await send({ channel: 'email', alertId: rule.id })).json, { ok: true });
   assert.equal(JSON.parse(sent('/hook')[0].body).type, 'alert.test');
   assert.ok(verify(sent('/hook')[0], rule.webhookSecret!), 'a test of a saved rule is signed with its own secret');
-  assert.match(mails[0].subject, /Test: Tested/);
+  assert.match(mails[0].subject, /Test : Tested/);
   assert.match(mails[0].text, /test/i);
   assert.equal(JSON.stringify(await get(pid, rule.id)), JSON.stringify(before), 'a test changes nothing on the rule');
   // before saving: the address of the body

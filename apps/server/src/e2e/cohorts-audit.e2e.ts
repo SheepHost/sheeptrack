@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { signup, start, type Harness } from './harness.js';
+import { Client, signup, start, type Harness } from './harness.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>;
@@ -129,4 +129,26 @@ test('cohort writes are audited, and a refused update leaves the cohort as it wa
   assert.deepEqual((await audit('cohort.members', st.id)).map((r) => r.metadata.count), [2]);
   assert.equal((await A.client.req('DELETE', api(`/cohorts/${c.id}`))).status, 204);
   assert.equal((await audit('cohort.delete', c.id)).length, 1);
+});
+
+test('a static cohort takes its documented 100,000 ids; the caller is checked before a large body is read', async () => {
+  const ids = Array.from({ length: 100_000 }, (_, i) => `visitor-${String(i).padStart(24, '0')}`); // 3.6 MB of JSON: over the 1 MB of the other routes
+  const made = await A.client.req('POST', api('/cohorts'), { name: 'Everyone', kind: 'static', distinctIds: ids });
+  assert.equal(made.status, 201, made.text.slice(0, 300));
+  const total = async () => (await A.client.req('GET', api(`/cohorts/${made.json.id}/members?limit=1`))).json.total;
+  assert.equal(await total(), 100_000);
+  const put = await A.client.req('PUT', api(`/cohorts/${made.json.id}/members`), { csv: ['distinct_id', ...ids.slice(0, 60_000)].join('\n') });
+  assert.equal(put.status, 200, put.text.slice(0, 300));
+  assert.equal(await total(), 60_000);
+
+  const list = api(`/cohorts/${made.json.id}/members`);
+  const tooLarge = await A.client.req('PUT', list, { csv: 'x'.repeat(13_000_000) });
+  assert.equal(tooLarge.status, 413, tooLarge.text.slice(0, 300));
+  assert.equal((await A.client.req('PUT', list, { distinctIds: ['a\u0000b'] })).status, 400, 'text that cannot be stored');
+  const notJson = { 'content-type': 'application/json' }, broken = Buffer.from('{"csv": "' + 'x'.repeat(2_000_000));
+  assert.equal((await A.client.req('PUT', list, broken, notJson)).status, 400, 'read once the caller is known');
+  assert.equal((await new Client(h.base).req('PUT', list, broken, notJson)).status, 401, 'refused before the body is read: it would be a 400');
+  assert.equal((await new Client(h.base).req('POST', api('/cohorts'), broken, notJson)).status, 401);
+  assert.equal((await A.client.req('PATCH', api(`/cohorts/${made.json.id}`), { name: 'x'.repeat(2_000_000) })).status, 413, 'the other cohort routes keep the 1 MB limit');
+  assert.equal(await total(), 60_000, 'nothing refused was stored');
 });

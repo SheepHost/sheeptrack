@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import type { ExperimentGoal } from '../analytics/sql/cohort.js';
 import { QueryError, type PropFilter } from '../analytics/sql/common.js';
@@ -11,6 +11,8 @@ import type { CreateExperimentDto, GoalDto, StopExperimentDto, UpdateExperimentD
 import { analyze, type Arm, type ExperimentAnalysis } from './stats.js';
 
 interface StoredGoal extends GoalDto { alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }
+/** `results` of an experiment just stopped, until they are computed: what computing them later needs. Frozen results have an `analysis`. */
+interface PendingResults { winner: string | null; shipped: boolean; variants: unknown }
 type FlagLite = { id: string; key: string; environment: string; variants: unknown };
 
 const variantKeys = (flag: { variants: unknown }): string[] =>
@@ -32,6 +34,7 @@ function storedGoal(g: GoalDto | undefined, f: { alpha?: number; mde?: number; h
 
 @Injectable()
 export class ExperimentsService {
+  private readonly log = new Logger('Experiments');
   constructor(private readonly prisma: PrismaService, private readonly analytics: AnalyticsService, private readonly audit: AuditService, private readonly ingest: IngestService) {}
 
   private async load(orgId: string, projectId: string, id: string) {
@@ -103,9 +106,19 @@ export class ExperimentsService {
   /** Per-variant results: live while running, frozen once stopped. */
   async results(orgId: string, projectId: string, id: string): Promise<{ status: string; frozen: boolean } & Record<string, unknown>> {
     const e = await this.load(orgId, projectId, id);
-    if (e.status === 'stopped' && e.results) return { status: e.status, frozen: true, ...(e.results as object) };
+    if (e.status === 'stopped' && e.results) {
+      const frozen = 'analysis' in (e.results as object) ? e.results : (await this.freeze(orgId, projectId, e)).results;
+      return { status: e.status, frozen: true, ...(frozen as object) };
+    }
     if (!e.flag || !e.startedAt) return { status: e.status, frozen: false, analysis: null, note: e.flag ? 'Not started' : 'Flag deleted' };
     return { status: e.status, frozen: false, ...(await this.compute(orgId, projectId, e)) };
+  }
+
+  /** Computes and stores the results of a stopped experiment, on the variants its flag had when it was stopped (a shipped winner changes them). */
+  private async freeze(orgId: string, projectId: string, e: Awaited<ReturnType<ExperimentsService['load']>>) {
+    const { variants, ...kept } = e.results as unknown as PendingResults;
+    const computed = await this.compute(orgId, projectId, e.flag ? { ...e, flag: { ...e.flag, variants: variants as typeof e.flag.variants } } : e);
+    return this.prisma.withOrg(orgId, (tx) => tx.experiment.update({ where: { id: e.id }, data: { results: { ...computed, ...kept } as unknown as object } }));
   }
 
   private async compute(orgId: string, projectId: string, e: Awaited<ReturnType<ExperimentsService['load']>>) {
@@ -127,7 +140,11 @@ export class ExperimentsService {
     return { flagKey: flag.key, from: e.startedAt, to, computedAt: new Date(), analysis };
   }
 
-  /** Stops the experiment, freezes the results and (optionally) ships the winning variant on the flag. */
+  /**
+   * Stops the experiment, (optionally) ships the winning variant on the flag, then freezes the results. In that order: results that
+   * cannot be computed (a query that is too long, a busy analytics engine) must not keep an experiment running. They are then computed
+   * the next time they are read.
+   */
   async stop(orgId: string, projectId: string, id: string, d: StopExperimentDto, actor?: Principal) {
     const e = await this.load(orgId, projectId, id);
     if (e.status !== 'running') throw new ConflictException('Not running');
@@ -135,19 +152,19 @@ export class ExperimentsService {
     if (d.winner && !e.flag) throw new BadRequestException('The experiment flag was deleted: there is no variant to ship');
     if (d.winner && !keys.includes(d.winner)) throw new BadRequestException(`winner must be one of: ${keys.join(', ')}`);
     const endedAt = new Date();
-    const frozen = await this.compute(orgId, projectId, { ...e, endedAt });
     const ship = !!d.winner && d.ship !== false && !!e.flag;
+    const pending: PendingResults = { winner: d.winner ?? null, shipped: ship, variants: e.flag?.variants ?? null };
     const out = await this.prisma.withOrg(orgId, async (tx) => {
       // The experiment first, conditional on its status: a second concurrent stop waits here for the first to commit, then finds the
       // experiment stopped and says "Not running" (before, it got as far as the flag's version lock and failed with "the flag changed",
       // for an experiment that was in fact stopped). The throw rolls the transaction back, so the flag below is written once only.
-      const { count: stopped } = await tx.experiment.updateMany({ where: { id, status: 'running' }, data: { status: 'stopped', endedAt, results: { ...frozen, winner: d.winner ?? null, shipped: ship } as unknown as object } });
+      const { count: stopped } = await tx.experiment.updateMany({ where: { id, status: 'running' }, data: { status: 'stopped', endedAt, results: pending as unknown as object } });
       if (!stopped) throw new ConflictException('Not running');
       if (ship) {
-        // Re-read the flag here: the analysis above can take seconds, and a rule edited meanwhile must not be overwritten with a stale copy.
+        // Re-read the flag here: a rule edited since the read above must not be overwritten with a stale copy.
         const flag = await tx.featureFlag.findUnique({ where: { id: e.flag!.id } });
         if (!flag) throw new ConflictException('The experiment flag was deleted');
-        // The frozen results were computed on the variants read at the start. Shipping a winner chosen on those onto a flag whose
+        // The results are those of the variants read at the start. Shipping a winner chosen on those onto a flag whose
         // variants have changed since would publish something the results do not describe: refuse, nothing is stopped (rolled back).
         const now = variantKeys(flag);
         if ([...now].sort((a, b) => Number(a > b) - Number(a < b)).join('\u0000') !== [...keys].sort((a, b) => Number(a > b) - Number(a < b)).join('\u0000')) throw new ConflictException('The variants of the flag changed while the experiment was stopping, retry');
@@ -175,7 +192,10 @@ export class ExperimentsService {
     });
     if (ship) this.ingest.invalidate(projectId); // SDKs get the shipped variant at once
     await this.audit.log(orgId, actor, 'experiment.stop', id, { winner: d.winner ?? null, shipped: ship });
-    return out;
+    return this.freeze(orgId, projectId, { ...e, status: 'stopped', endedAt, results: out.results }).catch((err: unknown) => {
+      this.log.warn(`Results of experiment ${id} not computed at stop, left for the next read: ${(err as Error).message}`);
+      return out;
+    });
   }
 }
 

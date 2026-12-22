@@ -1,10 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, signal, untracked } from '@angular/core';
-import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, ConfirmSheet, EmptyState, Input, Skeleton, Toasts, Toggle } from '../../ui';
 import { OrganizationApi, S3ExportInput, S3ExportView } from './organization.api';
+import { PremiumGate } from './premium-gate';
 
 const POLL_MS = 2000;
 /** A run started by hand is followed for at most this many polls (a day of events can take minutes). */
@@ -27,7 +27,7 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
 /** Organization > Export: send the daily event files to the organization's own S3-compatible bucket (admins only, `s3_export` module). */
 @Component({
   selector: 'st-organization-s3-export',
-  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, RouterLink, Skeleton, Toggle],
+  imports: [Badge, Button, ConfirmSheet, EmptyState, Input, PremiumGate, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (failed()) {
@@ -36,11 +36,7 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
       <st-skeleton [loading]="!state()" [lines]="6">
         @if (state(); as s) {
           @if (!hasModule() && !s.configured) {
-            <section class="card gate stack" role="region" [attr.aria-label]="t('premium.module.s3_export')">
-              <div class="row"><st-badge tone="primary">{{ t('premium.badge') }}</st-badge><h2>{{ t('premium.module.s3_export') }}</h2></div>
-              <p class="muted">{{ t('premium.module.s3_export.hint') }}</p>
-              <p><a class="cta" [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a></p>
-            </section>
+            <st-premium-gate module="s3_export" [missing]="true" />
           } @else {
             <section class="stack card">
               <h2>{{ t('org.s3.title') }}</h2>
@@ -53,7 +49,7 @@ export const s3ReasonKey = (reason: string | null | undefined): string =>
                 @else if (s.running) { <st-badge tone="primary">{{ t('org.s3.statusRunning') }}</st-badge> }
                 @else { <st-badge tone="success">{{ t('org.s3.statusActive') }}</st-badge> }
                 @if (s.configured) {
-                  <span class="muted small">{{ s.cursorDate ? t('org.s3.through', { date: s.cursorDate }) : t('org.s3.since', { date: s.startDate ?? '' }) }}</span>
+                  <span class="muted small">{{ s.cursorDate ? t('org.s3.through', { date: day(s.cursorDate) }) : t('org.s3.since', { date: day(s.startDate) }) }}</span>
                   @if (s.lastSuccessAt) { <span class="muted small">{{ t('org.s3.lastSuccess', { date: i18n.date(s.lastSuccessAt) }) }}</span> }
                 }
               </div>
@@ -128,6 +124,8 @@ export class OrganizationS3Export {
   protected readonly busy = signal<'save' | 'test' | 'run' | 'remove' | null>(null);
   protected readonly removing = signal(false);
   protected readonly reasonKey = s3ReasonKey;
+  /** A day as the server sends it (2026-12-07), written in the page language. */
+  protected day(d: string | null | undefined): string { return d ? new Date(`${d}T00:00:00`).toLocaleDateString(this.i18n.lang(), { dateStyle: 'medium' }) : ''; }
   private poll: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
@@ -239,11 +237,16 @@ export class OrganizationS3Export {
     const id = this.orgId();
     if (this.busy()) return;
     this.busy.set('run');
+    const lastRun = this.state()?.lastRunAt ?? null;
     try {
-      await firstValueFrom(this.api.runS3Export(id));
+      const { started } = await firstValueFrom(this.api.runS3Export(id));
       if (!this.current(id)) return;
       await this.refresh(id);
-      this.follow(id, 0);
+      this.follow(id, 0, () => {
+        // The server only dates a run that had a finished day to export.
+        const s = this.state();
+        if (started && !s?.lastError && (s?.lastRunAt ?? null) === lastRun) this.toasts.show(this.t('org.s3.nothing'), 'info');
+      });
     } catch (err) { if (this.current(id)) this.toasts.show(this.t(s3SaveErrorKey(err)), 'error'); }
     finally { this.busy.set(null); }
   }
@@ -253,13 +256,16 @@ export class OrganizationS3Export {
     if (this.current(id)) this.state.set(v);
   }
 
-  /** While a run is going, re-read the status every couple of seconds (bounded), then stop. */
-  private follow(id: string, n: number): void {
+  /** While a run is going, re-read the status every couple of seconds (bounded), then stop; `done` is called when it has ended. */
+  private follow(id: string, n: number, done?: () => void): void {
     clearTimeout(this.poll);
     this.poll = setTimeout(async () => {
       if (!this.current(id)) return;
-      try { await this.refresh(id); } catch { /* next poll */ }
-      if (this.current(id) && this.state()?.running && n < MAX_POLLS) this.follow(id, n + 1);
+      let read = true;
+      try { await this.refresh(id); } catch { read = false; /* next poll */ }
+      if (!this.current(id)) return;
+      if (this.state()?.running) { if (n < MAX_POLLS) this.follow(id, n + 1, done); }
+      else if (read) done?.();
     }, POLL_MS);
   }
 

@@ -267,7 +267,7 @@ When the category is granted (and the fresh configuration is loaded), the script
 | Attribute | On | Effect |
 |---|---|---|
 | `data-pt-event="name"` | A clickable element (or an ancestor of it) | Each click sends an event named `name` (cut to 100 characters) with the `selector`, besides the `$autocapture`. The element counts as clickable for dead-click detection. |
-| `data-pt-mask` | Any element | Its text is masked in the replay. |
+| `data-pt-mask` | Any element | Its text is masked in the replay, with the labels of the `<input>` buttons in it. |
 | `data-pt-block` | Any element | Not recorded in the replay, and clicks inside it are not captured at all. |
 | `data-pt-category="analytics"` | `<script type="text/plain">` | The script runs only once that consent category is granted. |
 | `data-pt-consent-open` | A link or button | A click reopens the banner and replaces the floating "Manage my cookies" button. |
@@ -282,7 +282,7 @@ Event names starting with `$` belong to the SDK and the server. Do not send your
 
 | Event | Sent when | Properties |
 |---|---|---|
-| `$pageview` | `init`, then each URL change (History API, `popstate`). The same cleaned URL twice in a row is sent once. | The [standard properties](#event-properties). `referrer` is the previous page of the app, or `document.referrer` on the first one. `$replay`: whether the session is recorded (`on`) or why not (`disabled`, `no_consent`, `no_banner`, `not_sampled`, `trigger_not_met`, `paused`, `script_blocked` when the recorder script could not load or start); also sent on the next event after it changes. Absent until the project configuration has loaded. |
+| `$pageview` | `init`, then each URL change (History API, `popstate`). The same cleaned URL twice in a row is sent once. | The [standard properties](#event-properties). `referrer` is the previous page of the app, or `document.referrer` on the first one. `$replay`: whether the session is recorded (`on`) or why not (`disabled`, `no_consent`, `no_banner`, `out_of_region` when the banner is only shown in the EU and the visitor is elsewhere, `not_sampled`, `trigger_not_met`, `paused`, `script_blocked` when the recorder script could not load or start); also sent on the next event after it changes. Absent until the project configuration has loaded. |
 | `$autocapture` | Each trusted click (not on a `data-pt-block` element). Never records text. | `selector` (4 levels, tag + `#id` or first plain class, 120 characters), `x`, `y` (document coordinates), `doc_w`, `doc_h`, `tag`, `pt_event` (the `data-pt-event` name). |
 | `$rageclick` | 3 clicks within 1 s and 30 px of each other. | `selector`, `x`, `y`, `doc_w`, `doc_h`, `count`. |
 | `$deadclick` | A click on a link, button, `summary`, `[role=button]` or `[data-pt-event]` that changes nothing in the DOM and navigates nowhere within 1 s. Links that open another tab or download, `mailto:`, `tel:` and `#` links are skipped. | `selector`, `x`, `y`, `doc_w`, `doc_h`. |

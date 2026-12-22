@@ -10,15 +10,16 @@ import { deniedText } from '../observe/denied';
 import { Badge, Button, Column, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toasts, Toggle } from '../../ui';
 import { canWriteFlag } from './flag.model';
 import { HelpLink } from '../help/help-link';
+import { ProjectGate } from '../observe/project-gate';
 
 const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30 * 864e5 };
 
 @Component({
   selector: 'st-flags-page',
-  imports: [HelpLink, Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toggle],
+  imports: [ProjectGate, HelpLink, Badge, Button, ConfirmSheet, EmptyState, Icon, Input, SegmentedControl, Select, Table, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="page">
+    <st-project-gate><div class="page">
       <div class="page-head">
         <h1>{{ t('flags.title') }}</h1><st-help-link view="flags" />
         @if ((loading() || allRows().length) && ws.can('manage_flags')) { <button st-button variant="primary" type="button" (click)="create()"><st-icon [icon]="plus" [size]="16" /> {{ t('flags.new') }}</button> }
@@ -33,7 +34,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
       }
       @if (truncated()) { <p class="notice small" role="status">{{ t('flags.truncated', { n: allRows().length }) }}</p> }
       @if (restricted()) { <p class="notice small" role="status" data-test="capability-notice"><st-icon [icon]="lock" [size]="14" /> {{ denied() }}</p> }
-      @else if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t('flags.prodLocked') }}</p> }
+      @else if (lockedRows()) { <p class="notice small" role="status"><st-icon [icon]="lock" [size]="14" /> {{ t(viewer() ? 'flags.viewerLocked' : 'flags.prodLocked') }}</p> }
 
       @if (failed()) {
         <st-empty-state [title]="t('flags.loadError')" [description]="t('flags.loadErrorHint')"><button st-button type="button" (click)="load()">{{ t('flags.retry') }}</button></st-empty-state>
@@ -52,13 +53,13 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
                 @case ('active') {
                   <span class="stop" (click)="$event.stopPropagation()">
                     <st-toggle [label]="t('flags.toggleLabel', { key: row.key })" [checked]="row.active" [intercept]="true" [busy]="pending().has(row.id)"
-                      [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : restricted() ? denied() : t('flags.prodLockedRow')" (requested)="request(row, $event)" />
+                      [disabled]="!canWrite(row)" [title]="canWrite(row) ? '' : lockedText()" (requested)="request(row, $event)" />
                   </span>
-                  @if (!canWrite(row)) { <st-icon [icon]="lock" [size]="14" [label]="restricted() ? denied() : t('flags.prodLockedRow')" /> }
+                  @if (!canWrite(row)) { <st-icon [icon]="lock" [size]="14" [label]="lockedText()" /> }
                   @if (row.active && !row.effectiveActive) { <st-badge tone="warning">{{ t('flags.blocked') }}</st-badge> }
                   @if (row.scheduleOn || row.scheduleOff) { <st-badge>{{ t('flags.scheduled') }}</st-badge> }
                 }
-                @case ('rolloutPercent') { <span class="num">{{ row.rolloutPercent }} %</span> }
+                @case ('rolloutPercent') { <span class="num">{{ row.rolloutPercent }}{{ i18n.pctSign() }}</span> }
                 @case ('updatedAt') { <span class="small muted" [title]="i18n.date(row.updatedAt)">{{ i18n.recent(row.updatedAt) }}</span> }
               }
             </span>
@@ -66,7 +67,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
           <button empty-action st-button type="button" (click)="reset()">{{ t('flags.clear') }}</button>
         </st-table>
       }
-    </div>
+    </div></st-project-gate>
     <st-confirm-sheet [(open)]="confirm" [title]="t('flags.prodToggleTitle', { state: confirmNext() ? t('flags.on') : t('flags.off') })"
       [message]="t('flags.prodToggleMsg', { key: confirmRow()?.key ?? '' })" [confirmLabel]="confirmNext() ? t('flags.turnOn') : t('flags.turnOff')" (confirmed)="applyToggle()" />
   `,
@@ -82,7 +83,7 @@ const SINCE: Record<string, number> = { '24h': 864e5, '7d': 7 * 864e5, '30d': 30
     .cell { display: inline-flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; transition: opacity var(--dur-fast) var(--ease); }
     .cell.pending { opacity: 0.7; }
     .key { display: grid; }
-    .key strong { white-space: nowrap; }
+    .key strong { overflow-wrap: anywhere; min-width: min(12ch, 30vw); }
   `,
 })
 export class FlagsPage {
@@ -126,6 +127,9 @@ export class FlagsPage {
       (!q || r.key.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)) && (s === 'all' || r.active === (s === 'on')) &&
       (!env || r.environment === env) && (!since || Date.now() - new Date(r.updatedAt).getTime() < since));
   });
+  /** A role that cannot change any flag, whatever its environment. */
+  protected readonly viewer = computed(() => !canWriteFlag(this.ws.role(), 'dev'));
+  protected readonly lockedText = computed(() => (this.restricted() ? this.denied() : this.t(this.viewer() ? 'flags.viewerLocked' : 'flags.prodLockedRow')));
   /** The built-in role could change flags, but the custom role took manage_flags away. */
   protected readonly restricted = computed(() => canWriteFlag(this.ws.role(), 'dev') && !this.ws.can('manage_flags'));
   protected readonly denied = computed(() => deniedText(this.t, this.ws.restriction(), 'manage_flags'));

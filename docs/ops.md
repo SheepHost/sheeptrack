@@ -541,11 +541,13 @@ Restoring a single organization is not tooled in v1 (backups are global).
 
 ## Organization deletion / support access
 
+- Owners export and delete their organization in Organization, Data (deletion only on a multi-organization instance); the operator can also schedule a deletion in Administration, Organizations. These routes only accept the session of a signed-in owner (an API key gets a 403).
 - Request: `POST /api/v1/organizations/:orgId/deletion` (owner); can be canceled (`DELETE`) until the grace period has elapsed. Do the export beforehand
-  (`POST .../export`, download `GET .../exports/:id`): exports are deleted with the organization.
+  (`POST .../export`, list `GET .../exports`, download `GET .../exports/:id`): exports are deleted with the organization.
+  `POST .../export` answers once the archive is written. A proxy that cuts long requests does not stop the export: the archive then shows up in the list.
   An export leaves out rows already past their project's retention (events, sessions, replay chunks, heatmaps, consent receipts), as the daily job would delete them. It reads page by page and holds no long transaction, so a big organization takes as long as it needs; it is not one snapshot.
   An archive is a copy: erasing a person or letting retention run later does not change an archive already made.
-- Support access: the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
+- Support access (no dashboard screen for the owner yet): the owner grants it (`POST .../support-access`, 1 to 168 h), the operator uses `POST /api/v1/operator/support/impersonate`.
   `GET /api/v1/me` returns `support: { expiresAt }` during a support session (banner to be displayed by the dashboard).
 
 ## PostgreSQL settings for analytics (NFR-05, details in docs/perf.md)
@@ -737,5 +739,5 @@ Because the instance URL is read at request time, moving to another domain only 
 ## Logs and response headers
 
 - Every log line is filtered before it is written (`apps/server/src/core/redact.ts`): e-mail addresses, JWTs, `Bearer` credentials, `sk_`/`pk_` keys, secrets in query strings (`token`, `code`, `state`, `key`...), IPv4/IPv6 addresses and long random tokens are replaced by `[email]`, `[jwt]`, `[key]`, `[ip]`, `[token]` or `[redacted]`. Request logs hold the method, the path (no query string, share-link token masked) and the status, never headers or client IPs.
-- Without `SMTP_URL` the mailer logs the subject and a masked recipient (`a***@example.com`). The body, which holds the reset and invite links, is logged only when `PUBLIC_URL` is plain http (local development), never on an https instance.
+- Without `SMTP_URL` the mailer logs the subject and a masked recipient (`a***@example.com`). The body, which holds the reset and invite links, is printed only when `PUBLIC_URL` is plain http (local development), never on an https instance. The link of an invitation is then returned to the person who invites and shown once in the dashboard; the login pages say that no e-mail can be sent (`mailConfigured` in `GET /api/v1/auth/config`).
 - Every response carries `Content-Security-Policy: frame-ancestors 'self'; base-uri 'self'; object-src 'none'` (the replay player has its own stricter policy), `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy` (camera, microphone, geolocation, payment, usb off) and, when `PUBLIC_URL` is https, `Strict-Transport-Security: max-age=15552000`.

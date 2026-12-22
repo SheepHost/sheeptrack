@@ -10,7 +10,7 @@ import { Badge, Button, EmptyState, Input } from '../../ui';
 import { AnimationGate, mergeLive, parseLiveEvent, propsSummary } from './events.logic';
 import { ProjectGate } from '../observe/project-gate';
 
-interface Row { id: string; e: EventRow; fresh: boolean }
+interface Row { id: string; ts: string; e: EventRow; fresh: boolean }
 
 /**
  * Live feed (FR-ANA-02) over Server-Sent Events. A new row slides in over 150 ms and is highlighted for 1.2 s,
@@ -57,8 +57,9 @@ interface Row { id: string; e: EventRow; fresh: boolean }
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
-    .feed { list-style: none; margin: 0; padding: 0; overflow: hidden; }
-    li { position: relative; display: grid; grid-template-columns: 5.5rem auto 14ch minmax(0, 1fr); gap: var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-4); min-height: var(--hit); border-bottom: 1px solid var(--border); font-size: var(--fs-13); }
+    /* the rows share the columns of the list (subgrid), so the names and users line up whatever their length */
+    .feed { list-style: none; margin: 0; padding: 0; overflow: hidden; display: grid; grid-template-columns: auto fit-content(18rem) 14ch minmax(0, 1fr); }
+    li { position: relative; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-4); min-height: var(--hit); border-bottom: 1px solid var(--border); font-size: var(--fs-13); }
     li:last-child { border-bottom: 0; }
     li.fresh { animation: slide-in var(--dur-fast) var(--ease) backwards; }
     /* the highlight is an overlay whose opacity fades out: only opacity and transform ever animate */
@@ -66,7 +67,8 @@ interface Row { id: string; e: EventRow; fresh: boolean }
     .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .props { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     @keyframes slide-in { from { opacity: 0; transform: translateY(calc(var(--shift-sm) * -1)); } }
     @keyframes flash { from { opacity: 1; } to { opacity: 0; } }
-    @media (max-width: 720px) { li { grid-template-columns: auto minmax(0, 1fr); } .time, .props { grid-column: 1 / -1; } }
+    li > st-badge { justify-self: start; min-width: 0; }
+    @media (max-width: 720px) { .feed { display: block; } li { grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-3); } .time, .props { grid-column: 1 / -1; } }
   `,
 })
 export class EventsLivePage {
@@ -102,7 +104,7 @@ export class EventsLivePage {
       if (!e) return;
       // the backlog sent on connection (30 events) just appears; only what arrives afterwards animates
       const now = performance.now(), fresh = this.gate.allow(now, document.hidden) && now - this.openedAt > 1500;
-      this.rows.update((r) => mergeLive(r, { id: e.id, e, fresh }));
+      this.rows.update((r) => mergeLive(r, { id: e.id, ts: e.ts, e, fresh }));
       this.status.set('live');
     });
     // The browser reconnects by itself unless the server answered with an error status (e.g. 401): then readyState is CLOSED.

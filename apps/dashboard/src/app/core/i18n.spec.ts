@@ -55,6 +55,16 @@ describe('I18n', () => {
     expect(i18n.t('prefs.language')).toBe(labels[target]);
   });
 
+  it('French percentages take a space before the sign and days are "j"', () => {
+    TestBed.configureTestingModule({});
+    const settings = TestBed.inject(Settings), before = settings.value().lang;
+    try {
+      settings.set({ lang: 'fr' });
+      const { duration, pct } = TestBed.inject(I18n);
+      expect(pct(0.1234)).toBe('12,3\u00a0%');
+      expect(duration(400_000)).toBe('4,6 j');
+    } finally { settings.set({ lang: before }); }
+  });
   it('formats durations and percentages', () => {
     TestBed.configureTestingModule({});
     const { duration, pct } = TestBed.inject(I18n);
@@ -63,7 +73,7 @@ describe('I18n', () => {
     expect(duration(59.6)).toMatch(/^1[.,]0 min$/);
     expect(duration(59.4)).toBe('59 s');
     expect(duration(7200)).toMatch(/^2[.,]0 h$/);
-    expect(pct(0.1234)).toMatch(/^12[.,]3%$/);
+    expect(pct(0.1234)).toMatch(/^(12\.3%|12,3\u00a0%)$/);
     expect(pct(null)).toBe('-');
   });
 

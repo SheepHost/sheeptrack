@@ -13,11 +13,18 @@ export function normalizeDraft(d: FunnelDraft): FunnelDraft {
     ...(s['optional'] === true ? { optional: true } : {}),
     ...(Array.isArray(s['properties']) ? { properties: sanitizeFilters(s['properties']) } : {}),
   }));
-  return { ...d, steps: steps.length ? steps : DEFAULT_DRAFT.steps, windowUnit: oneOf(d.windowUnit, ['minute', 'hour', 'day'], 'day'), order: oneOf(d.order, ['strict', 'loose'], 'strict') };
+  const windowUnit = oneOf(d.windowUnit, ['minute', 'hour', 'day'], 'day'), value = Number(d.windowValue);
+  return { ...d, steps: steps.length ? steps : DEFAULT_DRAFT.steps, windowUnit, windowValue: Number.isNaN(value) ? DEFAULT_DRAFT.windowValue : clampWindow(value, windowUnit), order: oneOf(d.order, ['strict', 'loose'], 'strict') };
 }
 
 export const DEFAULT_DRAFT: FunnelDraft = { steps: [{ event: '$pageview' }, { event: '' }], windowValue: 14, windowUnit: 'day', order: 'strict', breakdown: '', compare: false };
 const MAX_WINDOW = 90 * 86400;
+/** Longest window in this unit: 90 days, 2160 hours, 129600 minutes. */
+export const maxWindow = (unit: WindowUnit): number => MAX_WINDOW / UNIT_SECONDS[unit];
+/** The window the server will use, so the field and the summary never show another one: at least 1 when it is not positive, 90 days at most. */
+export const clampWindow = (v: number, unit: WindowUnit): number => (v > 0 ? Math.min(v, maxWindow(unit)) : 1);
+/** The steps whose filters are open, after the list changed: `to` gives the new index of a step, null when it is gone. */
+export const moveOpen = (open: ReadonlySet<number>, to: (i: number) => number | null): Set<number> => new Set([...open].map(to).filter((i) => i !== null));
 
 /** A page-view step is narrowed by URL with its first `url contains` filter, edited right in the step row. */
 const isUrl = (f: PropFilter) => f.key === 'url' && f.op === 'contains';

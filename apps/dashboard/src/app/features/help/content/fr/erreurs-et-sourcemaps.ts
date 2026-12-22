@@ -24,9 +24,9 @@ Le SDK web capture les erreurs non gérées et les promesses rejetées, 20 par c
       body: `[Erreurs](/errors) liste les problèmes, 25 par page. Par défaut, vous voyez ceux à traiter (Ouvertes et en régression).
 
 - **Statut** : Ouvertes (ouvertes + régressions), Résolues, Ignorées, Toutes.
-- **Trier par** : Dernière occurrence, Première occurrence, Occurrences.
+- **Trier par** : Dernière occurrence, Première occurrence, Occurrences (total).
 - **Rechercher** : texte contenu dans le titre (\`Type: message\`).
-- La période en haut de page filtre sur la dernière occurrence ; le filtre « Version de l'app » ne garde que les problèmes vus sur cette version.
+- La période en haut de page garde les problèmes actifs pendant la période : apparus avant sa fin, et revus depuis son début. Le nombre d'occurrences reste le total depuis la première ; le filtre « Version de l'app » ne garde que les problèmes vus sur cette version.
 
 Ouvrez un problème pour voir ses dernières occurrences (30 au plus : date, utilisateur, version, message, pile, page) et les sessions concernées. « Voir le replay » ouvre la session au moment de l'erreur, pour les sessions enregistrées.
 

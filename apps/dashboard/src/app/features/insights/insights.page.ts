@@ -13,14 +13,16 @@ import { SaveWidget } from '../analytics-shared/save-widget';
 import { SeriesChart } from '../analytics-shared/series-chart';
 import { HelpLink } from '../help/help-link';
 import { personalDataGuard } from '../analytics-shared/personal-data';
-import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
+import { DEFAULT_DRAFT, InsightDraft, normalizeDraft, LETTERS, NEEDS_PROPERTY, seriesLabel, trendsError, widgetParams, SeriesDraft, annotationIndex, buildQuery, emptySeries, toChartSeries } from './insights.logic';
+import { everReceived } from '../observe/ever-received';
+import { NotInstalled } from '../observe/not-installed';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
 
 /** Trends / insights query builder: series, formula, aggregates, breakdown, interval, comparison; saved as a dashboard widget. */
 @Component({
   selector: 'st-insights-page',
-  imports: [ProjectGate, HelpLink, AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
+  imports: [NotInstalled, ProjectGate, HelpLink, AnalysisState, EventInput, PropFilters, Button, Icon, IconButton, Select, SegmentedControl, SeriesChart, Table, SaveWidget, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -64,17 +66,19 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
         @if (pdNotice(); as n) { <p class="muted small" role="status" data-test="personal-data-notice">{{ n }}</p> }
       </section>
 
-      @if (!query()) {
+      @if (received() === false) {
+        <st-not-installed />
+      } @else if (!query()) {
         <p class="muted">{{ t('insights.needSeries') }}</p>
       } @else {
-        <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="chartSeries().length === 0" (retry)="a.reload()">
+        <st-analysis-state [loading]="a.loading()" [error]="error()" [hasData]="!!res()" [empty]="chartSeries().length === 0" (retry)="a.reload()">
           <section class="card">
             <st-series-chart [label]="t('insights.title')" [labels]="labels()" [series]="chartSeries()" [kind]="draft().chart" [loading]="a.loading()" [annotations]="notes()" />
           </section>
           <st-table [columns]="cols()" [rows]="totals()" [caption]="t('ana.table')" csvName="insights" />
         </st-analysis-state>
       }
-      <st-save-widget [(open)]="saveOpen" type="trends" [params]="query()" [defaultTitle]="defaultTitle()" />
+      <st-save-widget [(open)]="saveOpen" type="trends" [params]="toSave()" [defaultTitle]="defaultTitle()" />
     </div></st-project-gate>
   `,
   styles: [`
@@ -112,12 +116,16 @@ export class InsightsPage {
 
   /** Breakdown and property filters need view_personal_data (custom roles): hidden and left out of the query without it. */
   protected readonly pd = personalDataGuard(this.ws, this.t);
-  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
-  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value()))));
+  protected readonly query = computed(() => this.pd.apply(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
+  protected readonly toSave = computed(() => widgetParams(this.query(), this.draft().chart));
+  protected readonly pdNotice = computed(() => this.pd.notice(buildQuery(this.draft(), toQueryFilters(this.filters.value(), this.ws.project()?.timezone))));
   protected readonly a = runAnalysis<TrendsResult>('trends', (f) => this.pd.apply(buildQuery(this.draft(), f)));
+  protected readonly error = computed(() => trendsError(this.t, this.a.error()));
   protected readonly res = this.a.data;
+  /** Asked only when the chart has nothing to show (a trend without data is a flat line at 0). */
+  protected readonly received = everReceived(() => !this.query() || (!!this.res() && this.chartSeries().every((s) => s.values.every((v) => !v))));
   protected readonly labels = computed(() => (this.res()?.buckets ?? []).map((b) => bucketLabel(b, this.res()!.interval, this.i18n.lang())));
-  protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous')) : []));
+  protected readonly chartSeries = computed(() => (this.res() ? toChartSeries(this.res()!, this.t('ana.previous'), { t: this.t, series: this.query()?.series }) : []));
   protected readonly notes = computed(() => {
     const b = this.res()?.buckets ?? [];
     return this.annotations().flatMap((n) => { const i = annotationIndex(b, n.ts, this.ws.project()?.timezone, this.res()?.interval); return i === null ? [] : [{ index: i, text: n.text }]; });
@@ -129,7 +137,7 @@ export class InsightsPage {
     const total = s.total === undefined ? sum : s.total;
     return { name: s.name, total: total === null ? '-' : this.i18n.number(Math.round(total * 100) / 100) };
   }));
-  protected readonly defaultTitle = computed(() => this.draft().series.map((s) => s.event).filter(Boolean).join(' / '));
+  protected readonly defaultTitle = computed(() => this.draft().series.filter((s) => s.event.trim()).map((s) => seriesLabel(this.t, { ...s, event: s.event.trim(), property: this.needsProp(s) ? s.property.trim() : undefined })).join(' / '));
 
   constructor() {
     effect(() => {

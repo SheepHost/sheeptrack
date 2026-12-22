@@ -17,7 +17,7 @@ import { Settings } from '../core/settings';
     <span class="sr-only">{{ label() }}: {{ final() }}{{ suffix() }}</span>
     @if (rounded(); as d) {
       <!-- written out, never colour alone: "+8% vs prev. period" -->
-      <span class="delta num" [class.up]="d > 0 !== invert()" [class.down]="d > 0 === invert()"><b>{{ d > 0 ? '+' : '' }}{{ d }}%</b> {{ deltaLabel() || t('stat.vsPrev') }}</span>
+      <span class="delta num" [class.up]="d > 0 !== invert()" [class.down]="d > 0 === invert()"><b>{{ d > 0 ? '+' : '' }}{{ d }}{{ i18n.pctSign() }}</b> {{ deltaLabel() || t('stat.vsPrev') }}</span>
     } @else if (rounded() === 0) {
       <span class="delta flat">{{ t('stat.stable') }}</span>
     }
@@ -45,7 +45,7 @@ export class Stat {
   readonly invert = input(false);
   /** The metric needs attention (errors above normal): the number turns red. The only red on a KPI. */
   readonly alert = input(false);
-  private readonly i18n = inject(I18n);
+  protected readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   /** Whole percent; -0 becomes 0 ("stable"), and a value that is not a finite number shows no delta. */
   protected readonly rounded = computed(() => { const d = this.delta(); return d === null || !Number.isFinite(d) ? null : Math.round(d) || 0; });

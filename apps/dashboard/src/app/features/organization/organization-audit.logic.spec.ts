@@ -18,6 +18,13 @@ describe('toFilters', () => {
     const r = toFilters({ actor: ' user:a ', action: 'member.*', q: ' bill ', from: '2026-12-01', to: '2026-12-01' });
     expect(r).toEqual({ filters: { actor: 'user:a', action: 'member.*', q: 'bill', from: new Date(2026, 11, 1).toISOString(), to: new Date(2026, 11, 2).toISOString() } });
   });
+  it('finds a member by the e-mail the list shows, and leaves anything else as typed', () => {
+    const members = [{ userId: 'u1', email: 'Ada@example.com' }];
+    const actor = (v: string) => (toFilters({ ...EMPTY_AUDIT_FORM, actor: v }, members) as { filters: { actor: string } }).filters.actor;
+    expect(actor(' ada@example.com ')).toBe('user:u1');
+    expect(actor('bob@example.com')).toBe('bob@example.com');
+    expect(actor('apikey:k1')).toBe('apikey:k1');
+  });
   it('accepts an open range, refuses a reversed one', () => {
     expect(toFilters(EMPTY_AUDIT_FORM)).toEqual({ filters: { actor: '', action: '', q: '', from: undefined, to: undefined } });
     expect(toFilters({ ...EMPTY_AUDIT_FORM, from: '2026-12-02' })).toHaveProperty('filters');

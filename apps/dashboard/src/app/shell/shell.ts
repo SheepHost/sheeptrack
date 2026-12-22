@@ -5,7 +5,7 @@ import { filter, map } from 'rxjs';
 import { Activity, Bell, BookOpen, Bug, Building2, ChartLine, CircleUser, Contrast, Ellipsis, Flag, FlaskConical, Flame, Funnel, House, LayoutDashboard, ListFilter, LogOut, Play, Repeat, Route, Search, Settings as SettingsIcon, ShieldCheck, ShieldUser, SlidersHorizontal, TrendingUp, Users, X } from 'lucide-angular';
 import { Connectivity } from '../core/api';
 import { Auth } from '../core/auth';
-import { GlobalFilters, RangeKey } from '../core/filters';
+import { GlobalFilters, MAX_DAYS, RangeKey, limitRange } from '../core/filters';
 import { I18n } from '../core/i18n';
 import { LanguageSync } from '../core/language-sync';
 import { githubOf } from '../core/models';
@@ -61,8 +61,10 @@ const CONSENT = '/settings/consent';
               <span class="err small" role="alert">{{ t('workspace.switchFailed') }}</span>
               <button st-button variant="secondary" size="sm" type="button" (click)="ws.retry()">{{ t('ana.retry') }}</button>
             }
+            <span class="projbox">
             @if (projInitial(); as pi) { <span class="pj" aria-hidden="true">{{ pi }}</span> }
             <st-select #proj class="proj" [class.has-pj]="!!projInitial()" [chip]="true" [options]="projectOptions()" [value]="filters.value().project ?? ''" (valueChange)="pickProject($event, proj)" [label]="t('filters.project')" [hideLabel]="true" />
+            </span>
             @if (gh(); as g) {
               <button class="cap ghchip" type="button" popovertarget="st-github" [attr.aria-label]="t('github.chipLabel', { repo: g.repo })" [title]="g.repo">
                 <st-icon [icon]="icons.github" [size]="16" /> <span class="lbl">{{ g.repo }}</span>
@@ -75,7 +77,7 @@ const CONSENT = '/settings/consent';
               </div>
             }
             @if (analysisView()) {
-              <st-date-range [chip]="true" [value]="range()" (valueChange)="setRange($event)" />
+              @if (analysisView() !== 'env') { <st-date-range [chip]="true" [zone]="ws.project()?.timezone" [value]="range()" (valueChange)="setRange($event)" /> }
               <!-- the visible word hides on narrow screens; the sr-only copy keeps the button's name there -->
               <button class="cap more" type="button" popovertarget="st-filters" [attr.aria-label]="moreCount() ? t('filters.moreLabel', { n: moreCount() }) : null">
                 <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl" aria-hidden="true">{{ t('filters.more') }}</span><span class="sr-only">{{ t('filters.more') }}</span>
@@ -83,16 +85,18 @@ const CONSENT = '/settings/consent';
               </button>
               <div id="st-filters" class="pop stack" popover role="group" [attr.aria-label]="t('filters.more')">
                 <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" />
-                <label class="ver"><span>{{ t('filters.version') }}</span>
-                  <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
-                </label>
+                @if (analysisView() !== 'env') {
+                  <label class="ver"><span>{{ t('filters.version') }}</span>
+                    <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
+                  </label>
+                }
               </div>
             }
           </ng-container>
           </st-toolbar>
           <div class="acts">
             <button class="cap search" type="button" (click)="cmds.open.set(true)" [attr.aria-label]="t('palette.open')">
-              <st-icon [icon]="icons.search" [size]="16" /> <span class="ph">{{ t('palette.placeholder') }}</span> <kbd>Ctrl K</kbd>
+              <st-icon [icon]="icons.search" [size]="16" /> <span class="ph">{{ t('palette.open') }}</span> <kbd>Ctrl K</kbd>
             </button>
             <a class="cap icon help" routerLink="/help" [queryParams]="filters.params()" [attr.aria-label]="t('nav.help')" [title]="t('nav.help')"><st-icon [icon]="icons.help" [size]="18" /></a>
             <button class="cap icon theme" type="button" (click)="toggleTheme()" [attr.aria-label]="themeLabel()" [title]="themeLabel()"><st-icon [icon]="icons.theme" [size]="18" /></button>
@@ -110,6 +114,9 @@ const CONSENT = '/settings/consent';
             <span>{{ missText(m) }}</span>
             <button st-button variant="ghost" size="sm" type="button" (click)="ws.clearMiss()">{{ t('common.close') }}</button>
           </div>
+        }
+        @if (analysisView() === true && filters.value().range === 'custom' && (shortened() || filters.value().clamped)) {
+          <div class="row small miss" role="status" data-test="period-shortened"><span>{{ t('filters.tooLong', { n: maxDays }) }}</span></div>
         }
         <st-quota-banner />
         @if (tabs(); as tb) {
@@ -135,7 +142,7 @@ const CONSENT = '/settings/consent';
     .body { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-items: start; flex: 1; min-width: 0; padding-left: var(--sp-3); }
     st-sidebar { margin-block: var(--sp-3); }
     .main { min-width: 0; }
-    main { outline: none; }
+    main { outline: none; padding-bottom: var(--offline-bar); }
     .brand { display: flex; align-items: center; gap: var(--sp-2); text-decoration: none; color: var(--text); }
     .brand:hover { text-decoration: none; }
     .brand strong { font-size: var(--fs-17); font-weight: 650; letter-spacing: -0.02em; } /* wordmark, docs/brand/BRAND.md */
@@ -166,8 +173,12 @@ const CONSENT = '/settings/consent';
     .search { flex: 0 1 13rem; min-width: 44px; font-weight: 500; color: var(--glass-text-2); text-align: start; }
     .search .ph { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     kbd { flex: none; font: 600 11px/1 var(--font-ui); padding: 5px 7px; border-radius: 7px; background: var(--hover); color: var(--glass-text-2); }
+    /* A long name is cut in its capsule; the initial and the select never part. */
+    .projbox { display: flex; align-items: center; gap: var(--sp-2); max-width: min(18rem, 100%); }
+    .appbar ::ng-deep st-select.proj { flex: 0 1 auto; grid-template-columns: minmax(0, 1fr); }
+    .appbar ::ng-deep st-select.proj select { max-width: 100%; }
     /* Project initial: a small accent square drawn over the project capsule (the select itself stays the control). */
-    .pj { position: relative; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; margin-left: 10px; margin-right: calc(-1 * (24px + 10px + var(--sp-2)));
+    .pj { position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: 10px; margin-right: calc(-1 * (24px + 10px + var(--sp-2)));
       border-radius: 8px; background: var(--primary); color: var(--on-primary); font-size: var(--fs-12); font-weight: 700; pointer-events: none; }
     .appbar ::ng-deep st-select.proj.has-pj.chip .wrap > select { padding-left: 43px; }
     @media (prefers-contrast: more) { .cap { box-shadow: inset 0 0 0 1px var(--border-strong); } }
@@ -200,9 +211,9 @@ const CONSENT = '/settings/consent';
     @supports (anchor-name: --a) { .pop { right: auto; } }
     .ghpop { position-anchor: --st-github; }
     .ver { display: grid; gap: var(--sp-2); } .ver span { font-size: var(--fs-13); font-weight: 560; }
-    .ver input { min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
+    .ver input { width: 100%; min-width: 0; min-height: var(--hit); padding: 0 var(--sp-3); background: var(--control-bg); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
 
-    .miss { max-width: 1120px; margin: var(--sp-2) auto 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
+    .miss { margin: var(--sp-2) max(var(--sp-5), calc((100% - 1120px) / 2 + var(--sp-5))) 0; padding: var(--sp-2) var(--sp-4); background: var(--surface-2); border-radius: var(--r-control); }
     .miss span { flex: 1 1 16rem; }
     .tabs { max-width: 1120px; margin-inline: auto; padding-inline: var(--sp-5); }
     .err { color: var(--danger-text); }
@@ -234,6 +245,7 @@ const CONSENT = '/settings/consent';
       .pop { left: auto; right: var(--sp-3); position-try-fallbacks: none; }
       .drawer-x { display: grid; }
       .tabs { padding-inline: var(--sp-4); }
+      .miss { margin-inline: var(--sp-4); }
       /* Bottom navigation: a floating glass capsule with the four places people go to most, plus "More" for the full drawer.
          68px tall with its bottom margin, the height of --bottom-bar. */
       .quick { display: flex; position: fixed; inset: auto var(--sp-3) calc(var(--sp-2) + env(safe-area-inset-bottom)) var(--sp-3); z-index: 35; justify-content: space-around;
@@ -244,7 +256,7 @@ const CONSENT = '/settings/consent';
         font-size: var(--fs-12); line-height: var(--lh-12); font-weight: 600; text-decoration: none; cursor: pointer; }
       .quick .pi { display: grid; place-items: center; width: 56px; height: 30px; border-radius: var(--r-pill); transition: background-color var(--dur-instant) var(--ease); }
       .quick .on { color: var(--text); } .quick .on .pi { background: var(--primary-tint); color: var(--primary-text); }
-      main { padding-bottom: 80px; }
+      main { padding-bottom: calc(80px + var(--offline-bar)); }
     }
     @media (max-width: 400px) { .appbar > .brand strong { display: none; } }
   `,
@@ -288,7 +300,8 @@ export class Shell {
       // A custom role that took replays or personal data away hides those views (the server refuses them anyway).
       n('trends', TrendingUp, A), n('funnels', Funnel, A), n('retention', Repeat, A), n('paths', Route, A), ...(this.ws.can('view_personal_data') ? [n('events', Activity, A)] : []),
       ...(this.ws.can('view_replays') ? [n('sessions', Play, A)] : []), n('heatmaps', Flame, A), n('errors', Bug, A),
-      n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P), n('alerts', Bell, P),
+      n('flags', Flag, P), n('experiments', FlaskConical, P), n('cohorts', Users, P), n('dashboards', LayoutDashboard, P),
+      ...(this.ws.canWrite() ? [n('alerts', Bell, P)] : []), // members and above: the server refuses alerts to viewers
       // Settings > Consent has its own entry under "Piloter": Settings is not highlighted there.
       { ...n('settings', SettingsIcon, '', true), except: [CONSENT] }, n('organization', Building2, '', true),
       ...(this.auth.isOperator() ? [n('admin', ShieldUser, '', true)] : []), n('help', BookOpen, ''),
@@ -340,15 +353,17 @@ export class Shell {
   protected toggleTheme(): void { this.settings.set({ theme: this.shownDark() ? 'light' : 'dark' }); }
   protected closeGithub(): void { (document.getElementById('st-github') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
   protected closeMenu(): void { (document.getElementById('st-account') as HTMLElement & { hidePopover?: () => void } | null)?.hidePopover?.(); }
-  /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts). */
+  /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts); 'env': the environment only (live feed). */
   protected readonly analysisView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.flagged(this.router.routerState.snapshot.root))),
     { initialValue: this.flagged(this.router.routerState.snapshot.root) });
-  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version ? 1 : 0));
+  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version && this.analysisView() !== 'env' ? 1 : 0));
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
+  /** Creating a project needs the admin role (same rule as the Projects page). */
+  private readonly canCreate = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
   protected readonly projectOptions = computed(() => {
     const org = this.filters.value().org;
     const list: Option[] = this.ws.projects().filter((p) => !org || p.organizationId === org).map((p) => ({ value: p.id, label: p.name }));
-    return [...(list.length ? list : [{ value: '', label: this.t('filters.noProject') }]), { value: NEW, label: `+ ${this.t('projects.new')}` }, { value: MANAGE, label: this.t('projects.manage') }];
+    return [...(list.length ? list : [{ value: '', label: this.t('filters.noProject') }]), ...(this.canCreate() ? [{ value: NEW, label: `+ ${this.t('projects.new')}` }] : []), { value: MANAGE, label: this.t('projects.manage') }];
   });
   protected readonly envOptions = computed(() => [{ value: '', label: this.t('filters.envAll') }, { value: 'prod', label: 'prod' }, { value: 'dev', label: 'dev' }]);
   protected readonly range = computed<DateRange>(() => { const f = this.filters.value(); return { range: f.range, from: f.from, to: f.to }; });
@@ -359,6 +374,10 @@ export class Shell {
     effect(() => {
       const hit = net.capabilityDenied();
       if (hit) untracked(() => toasts.show(this.ws.restriction()?.inactive ? this.t('capability.inactive') : this.t('capability.denied', { action: this.t('capability.' + hit.capability) }), 'error'));
+    });
+    // No organization left: every other screen needs one, so lead to the page that creates it. The account and the help stay reachable.
+    effect(() => {
+      if (this.ws.noOrg() && !['/organization', '/account', '/help', '/admin'].some((p) => isUnder(this.url(), p))) untracked(() => void this.router.navigate(['/organization'], { replaceUrl: true }));
     });
     inject(LanguageSync); // the language of the e-mails the server sends follows the one chosen here
     if (typeof matchMedia === 'function') {
@@ -460,10 +479,19 @@ export class Shell {
     ];
   }
 
-  private flagged(r: ActivatedRouteSnapshot): boolean {
-    for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) if (x.data['filters']) return true;
-    return false;
+  /** The deepest route that says something wins: a child may show fewer filters than its section. */
+  private flagged(r: ActivatedRouteSnapshot): boolean | 'env' {
+    let out: boolean | 'env' = false;
+    for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) out = x.data['filters'] ?? out;
+    return out;
   }
 
-  protected setRange(r: DateRange): void { void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to }); }
+  protected readonly maxDays = MAX_DAYS;
+  /** The last edit of the custom dates made the period too long, and its other bound was moved. */
+  protected readonly shortened = signal(false);
+  protected setRange(r: DateRange): void {
+    const cut = r.range === 'custom' ? limitRange(r, this.filters.value()) : null;
+    this.shortened.set(!!cut);
+    void this.filters.set({ range: r.range as RangeKey, from: r.from, to: r.to, ...cut });
+  }
 }

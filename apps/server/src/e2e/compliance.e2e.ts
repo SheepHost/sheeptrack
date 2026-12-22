@@ -68,6 +68,7 @@ test('GDPR: access then erasure removes every row and blob of the person and of 
   const keyAnon = await seedChunk(A, `s_${randomUUID()}`, anon);
   const keyUser = await seedChunk(A, `s_${randomUUID()}`, user);
   const keyOther = await seedChunk(A, `s_${randomUUID()}`, other);
+  for (const id of [user, other]) await q(`INSERT INTO share_links (organization_id, project_id, token_hash, target_kind, target_id) SELECT $1, $2, gen_random_uuid()::text, 'replay', id FROM sessions WHERE project_id = $2 AND distinct_id = $3`, [A.orgId, pid, id]);
 
   const base = `/api/v1/projects/${pid}/persons/${encodeURIComponent(user)}`;
   const exp = await A.client.req('GET', `${base}/export`);
@@ -91,6 +92,7 @@ test('GDPR: access then erasure removes every row and blob of the person and of 
   assert.equal(await count('identity_links', 'project_id=$1', [pid]), 0);
   assert.equal(await count('cohort_members', 'cohort_id=$1 AND distinct_id=$2', [cohort, user]), 0);
   assert.equal(await count('replay_chunks', 'project_id=$1 AND session_id IN (SELECT id FROM sessions WHERE distinct_id=$2)', [pid, other]), 1);
+  assert.equal(await count('share_links', 'project_id=$1 AND revoked_at IS NULL', [pid]), 1, 'only the link to the other person is still open');
   assert.equal(await blob(keyAnon), false);
   assert.equal(await blob(keyUser), false);
   assert.equal(await blob(keyOther), true, 'bystander untouched');
@@ -355,6 +357,15 @@ test('organization export, then deletion only after the grace period (rows and b
   assert.equal(archive.tables.events.length, 1);
   assert.equal(archive.projects[0].id, A.project.id);
   assert.ok(!JSON.stringify(archive).includes('key_hash'), 'no secrets in the archive');
+
+  const listed = await A.client.req('GET', `${orgPath}/exports`);
+  assert.deepEqual(listed.json.map((x: { id: string; bytes: number }) => [x.id, x.bytes]), [[exp.json.id, exp.json.bytes]]);
+  assert.ok(Math.abs(Date.now() - Date.parse(listed.json[0].createdAt)) < 300_000);
+  const stranger = await newOrg('orgdel-stranger');
+  assert.deepEqual((await stranger.client.req('GET', `/api/v1/organizations/${stranger.orgId}/exports`)).json, [], 'only its own archives');
+  assert.ok([403, 404].includes((await stranger.client.req('GET', `${orgPath}/exports`)).status));
+  const status = (await A.client.req('GET', `${orgPath}/deletion`)).json;
+  assert.deepEqual([status.pending, typeof status.graceDays], [false, 'number']);
 
   const req = await A.client.req('POST', `${orgPath}/deletion`, { graceDays: 1 });
   assert.equal(req.status, 200, req.text);

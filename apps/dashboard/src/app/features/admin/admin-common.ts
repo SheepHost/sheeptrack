@@ -17,6 +17,7 @@ export function errorText(t: T, e: unknown, fallback = 'admin.err.generic'): str
   if (p.kind === 'missing') return t('admin.err.missing');
   if (p.kind === 'conflict' && typeof n === 'number') return t('admin.err.planInUse', { n });
   if (p.kind === 'conflict' && p.body['subscriptionActive']) return t('admin.err.subscriptionActive');
+  if (p.kind === 'conflict' && p.body['error'] === 'price_registered') return t('admin.err.priceRegistered');
   if ((p.kind === 'conflict' || p.kind === 'invalid') && p.message) return p.message;
   return t(fallback);
 }
@@ -103,7 +104,7 @@ export class AdminJournal {
     if (!last || this.busy()) return;
     this.busy.set(true); this.failed.set(false);
     try {
-      const page = await firstValueFrom(this.api.journal(last.ts));
+      const page = await firstValueFrom(this.api.journal(last.id));
       const seen = new Set(this.items().map((e) => e.id));
       if (!page.nextBefore) this.exhausted.set(true);
       this.older.emit(page.items.filter((e) => !seen.has(e.id)));

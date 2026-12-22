@@ -180,7 +180,7 @@ export async function trends(fork: Fork, s: Scope, q: TrendsSpec): Promise<Trend
   }
   const [cur, previous] = await Promise.all([
     period(fork, s, q, q.filters),
-    q.compare ? period(fork, s, q, previousPeriod(q.filters)) : undefined,
+    q.compare ? period(fork, s, q, previousPeriod(q.filters, s.tz)) : undefined,
   ]);
   return { interval: q.interval, ...cur, ...(previous ? { previous } : {}) };
 }
