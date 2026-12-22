@@ -38,6 +38,23 @@ Measured apart, on a project of 1.19 M events over 30 days with 5,847 purchases 
 Purchases are read through the `(project_id, name, ts)` index, for the period only. The touches of a buyer are found with index walks of one row
 (`LIMIT 1`, one per raw id) instead of a join over every page view. The overview asks for revenue in its own request, so its other figures do not wait for it.
 
+### Problems met before a funnel drop (December 2026)
+
+Project of 1.7 M events over 30 days, of which 474,000 `$network`, 38,000 `$error` and 19,000 `$rageclick`. Median of 5 runs in ms, on a machine busy
+with other work (load average near 30, PostgreSQL held to 2 CPUs), so compare the two columns with each other and not with the tables above:
+
+| Step (people who dropped) | List of dropped users | Problems they met |
+|---|---|---|
+| Strict, step 2 (81) | 4383 | 3657 |
+| Strict, step 3 (5,314) | 6449 | 7342 |
+| Strict, step 4 (10,956) | 7332 | 10379 |
+| Loose, step 2 (57) | 3429 | 5795 |
+| Loose, step 3 (3,459) | 3553 | 6627 |
+| Loose, step 4 (9,135) | 7972 | 5408 |
+
+Most of the time goes to the funnel itself, which both compute. The sessions are read by `(project_id, session_id, ts)`, one index walk per person,
+for the 2,000 latest drops at most and one day on each side of the last event: about 320 ms of the plan at that limit.
+
 Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative time across its queries); see "Remaining work".
 
 ## What changed

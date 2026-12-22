@@ -6,6 +6,7 @@ import type { EventRow, FrustrationRow, HeatmapDevice, HeatmapRow, ListSpec, Pag
 import type { DroppedUser, FunnelResult, FunnelSpec } from './sql/funnel.js';
 import type { LifecycleResult, LifecycleSpec, StickinessResult, StickinessSpec } from './sql/lifecycle.js';
 import type { PathsResult, PathsSpec } from './sql/paths.js';
+import type { DropErrors } from './sql/funnel-errors.js';
 import type { RevenueOutcomes, RevenuePreview, RevenueResult, RevenueSpec, RevenueSuggestions } from './sql/revenue.js';
 import type { RetentionResult, RetentionSpec } from './sql/retention.js';
 import type { TrendsResult, TrendsSpec } from './sql/trends.js';
@@ -26,6 +27,8 @@ export abstract class EventStore {
 
   abstract trends(s: Scope, q: TrendsSpec): Promise<TrendsResult>;
   abstract funnel(s: Scope, q: FunnelSpec): Promise<FunnelResult>;
+  /** Errors, failed requests and rage clicks met by those users. `requests: false` leaves out the addresses of the requests. */
+  abstract funnelDropErrors(s: Scope, q: FunnelSpec, step: number, requests: boolean): Promise<DropErrors>;
   abstract funnelDropped(s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }>;
   abstract retention(s: Scope, q: RetentionSpec): Promise<RetentionResult>;
   abstract paths(s: Scope, q: PathsSpec): Promise<PathsResult>;

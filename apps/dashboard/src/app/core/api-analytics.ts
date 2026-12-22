@@ -43,6 +43,11 @@ export interface FunnelStep { index: number; event: string; optional: boolean; c
 export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number; medianConversionSeconds: number | null; /** Purchases of the people who reached the last step; absent when revenue is not set up. */ revenue?: Revenue }
 export interface FunnelResult { order: 'strict' | 'loose'; windowSeconds: number; groups: FunnelGroup[]; previous?: { groups: FunnelGroup[] } }
 export interface DroppedUser { distinctId: string; sessionId: string | null; lastEventAt: string }
+/** What the people who dropped at a step met in the session where they stopped; every figure counts people among `examined`. */
+export interface DropErrors {
+  total: number; examined: number; withoutSession: number; affected: number; errors: number; failedRequests: number; rageClicks: number;
+  topErrors: { issueId: string | null; title: string; users: number }[]; topRequests: { method: string; host: string | null; path: string; status: number; users: number }[];
+}
 export interface DroppedResult { total: number; users: DroppedUser[] }
 export interface TrendSeries { id: string; label: string; breakdown?: string; /** null: an empty bucket (an average of nothing) */ data: (number | null)[]; total: number | null }
 export interface TrendsResult { interval: Interval; buckets: string[]; series: TrendSeries[]; formula?: TrendSeries; previous?: { buckets: string[]; series: TrendSeries[]; formula?: TrendSeries } }
@@ -108,6 +113,7 @@ export class AnalyticsApi {
   private p = (project: string, path: string) => apiUrl(`/projects/${seg(project)}${path}`);
 
   run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${seg(type)}`), body); }
+  dropErrors(project: string, body: object) { return this.http.post<DropErrors>(this.p(project, '/analytics/funnel/dropped/errors'), body); }
   dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
   revenuePreview(project: string, body: RevenueSetting) { return this.http.post<RevenuePreview>(this.p(project, '/analytics/revenue/preview'), body); }
   revenueSuggestions(project: string, event?: string) { return this.http.get<RevenueSuggestions>(this.p(project, '/analytics/revenue/suggestions'), { params: event ? { event } : {} }); }

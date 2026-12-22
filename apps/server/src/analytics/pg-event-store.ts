@@ -12,6 +12,7 @@ import type { Run, Scope } from './sql/common.js';
 import * as corr from './sql/correlation.js';
 import * as ev from './sql/events.js';
 import * as fun from './sql/funnel.js';
+import { funnelDropErrors } from './sql/funnel-errors.js';
 import * as life from './sql/lifecycle.js';
 import * as paths from './sql/paths.js';
 import * as ret from './sql/retention.js';
@@ -109,6 +110,7 @@ export class PgEventStore extends EventStore {
   trends: EventStore['trends'] = (s, q) => trends.trends((fn) => this.run(s, fn), s, q);
   funnel: EventStore['funnel'] = (s, q) => fun.funnel((fn) => this.run(s, fn), s, q);
   funnelDropped: EventStore['funnelDropped'] = (s, q, step, limit, offset) => this.run(s, (r) => fun.funnelDropped(r, s, q, step, limit, offset));
+  funnelDropErrors: EventStore['funnelDropErrors'] = (s, q, step, requests) => this.run(s, (r) => funnelDropErrors(r, s, q, step, requests));
   retention: EventStore['retention'] = (s, q) => this.run(s, (r) => ret.retention(r, s, q));
   paths: EventStore['paths'] = (s, q) => paths.paths((fn) => this.run(s, fn), s, q);
   lifecycle: EventStore['lifecycle'] = (s, q) => this.run(s, (r) => life.lifecycle(r, s, q));

@@ -10,6 +10,7 @@ import * as D from './dto.js';
 import { EventStore } from './event-store.js';
 import { QueryError, type Filters, type PropFilter, type Scope } from './sql/common.js';
 import { lagSince } from './sql/funnel.js';
+import type { DropErrors } from './sql/funnel-errors.js';
 import type { RevenuePreview, RevenueResult, RevenueSpec, RevenueSuggestions } from './sql/revenue.js';
 
 /** Analysis types a dashboard widget can reference, with the DTO validating their parameters. */
@@ -92,6 +93,24 @@ export class AnalyticsService {
   async revenueSuggestions(projectId: string, event?: string): Promise<RevenueSuggestions> {
     const s = await this.scope(projectId);
     return this.store.revenueSuggestions(s, resolveFilters({ lastDays: 30 }, s.tz), event);
+  }
+
+  /**
+   * What the people who dropped at a step met in the session where they stopped. Counts only, so open to a role without
+   * view_personal_data, under the same limits as the funnel itself; that role does not get the addresses of the failed requests.
+   */
+  async funnelDropErrors(projectId: string, { step, ...q }: D.FunnelDropErrorsQueryDto): Promise<DropErrors> {
+    const tenant = TenantContext.get(), hidden = personalDataHidden(tenant);
+    const use = hidden ? personalDataUse(q) : null;
+    if (use) throw personalDataRefusal(use, tenant);
+    const s = await this.scope(projectId);
+    if (hidden) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
+    try {
+      return await this.store.funnelDropErrors(s, { ...q, filters: resolveFilters(q.filters, s.tz) }, step, !hidden);
+    } catch (e) {
+      if (e instanceof QueryError) throw new BadRequestException(e.message);
+      throw e;
+    }
   }
 
   /**

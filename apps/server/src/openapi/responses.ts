@@ -213,6 +213,11 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   }, ['formula', 'previous']),
   FunnelResult: obj({ order: en('strict', 'loose'), windowSeconds: int, groups: arr(funnelGroup), previous: obj({ groups: arr(funnelGroup) }) }, ['previous']),
   FunnelDroppedResult: obj({ total: int, users: arr(obj({ distinctId: str, sessionId: nul(str), lastEventAt: dt })) }),
+  FunnelDropErrorsResult: obj({
+    total: int, examined: int, withoutSession: int, affected: int, errors: int, failedRequests: int, rageClicks: int,
+    topErrors: arr(obj({ issueId: nul(str), title: str, users: int })),
+    topRequests: arr(obj({ method: str, host: nul(str), path: str, status: int, users: int })),
+  }),
   RetentionResult: obj({
     period: en('day', 'week'), periods: int,
     cohorts: arr(obj({ date: str, size: int, retained: arr(nul(int)), rates: arr(nul(num)) })), averageRates: arr(nul(num)),
@@ -271,6 +276,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   analyticsTrends: json(ref('TrendsResult')),
   analyticsFunnel: json(ref('FunnelResult')),
   analyticsDropped: json(ref('FunnelDroppedResult')),
+  analyticsDropErrors: json(ref('FunnelDropErrorsResult')),
   analyticsRetention: json(ref('RetentionResult')),
   analyticsPaths: json(ref('PathsResult')),
   analyticsLifecycle: json(ref('LifecycleResult')),

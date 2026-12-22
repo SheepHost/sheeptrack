@@ -218,6 +218,7 @@ test('events and analyses', async () => {
   await call('analyticsFunnel', { body: { steps, compare: true } });
   await call('analyticsFunnel', { body: { steps, breakdown: { property: 'url' } } });
   await call('analyticsDropped', { body: { steps, step: 3 } });
+  await call('analyticsDropErrors', { body: { steps, step: 3 } });
   await call('analyticsRetention', { body: { startEvent: '$pageview', returnEvent: '$pageview', period: 'day' } });
   await call('analyticsPaths', { body: {} });
   await call('analyticsLifecycle', { body: { interval: 'day' } });

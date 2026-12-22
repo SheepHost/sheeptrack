@@ -113,4 +113,9 @@ export class AnalyticsController {
       throw e;
     }
   }
+
+  /** Errors, failed requests and rage clicks met by the people who dropped at a step. Counts only: names are in funnel/dropped. */
+  @NoCapability()
+  @Post('analytics/funnel/dropped/errors')
+  dropErrors(@Param('projectId') pid: string, @Body() q: D.FunnelDropErrorsQueryDto) { return this.svc.funnelDropErrors(pid, q); }
 }

@@ -75,11 +75,13 @@ export class FunnelQueryDto extends WithFilters {
   @ApiPropertyOptional({ type: BreakdownDto, description: 'Breakdown by the property of the first step event' }) @IsOptional() @ValidateNested() @Type(() => BreakdownDto) breakdown?: BreakdownDto;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() compare?: boolean;
 }
-export class FunnelDroppedQueryDto extends FunnelQueryDto {
+export class FunnelDropErrorsQueryDto extends FunnelQueryDto {
   @ApiProperty({ description: '1-based step users did not reach (2..n)' }) @IsInt() @Min(2) @Max(10) step: number;
+  @ApiPropertyOptional({ description: 'With a breakdown: only the users of this breakdown value (the group shown in the funnel result)' }) @IsOptional() @IsString() @MaxLength(500) breakdownValue?: string;
+}
+export class FunnelDroppedQueryDto extends FunnelDropErrorsQueryDto {
   @ApiPropertyOptional({ default: 100 }) @IsOptional() @IsInt() @Min(1) @Max(1000) limit?: number;
   @ApiPropertyOptional({ default: 0, maximum: 100000 }) @IsOptional() @IsInt() @Min(0) @Max(100_000) offset?: number;
-  @ApiPropertyOptional({ description: 'With a breakdown: only the users of this breakdown value (the group shown in the funnel result)' }) @IsOptional() @IsString() @MaxLength(500) breakdownValue?: string;
 }
 export class CorrelationQueryDto extends WithFilters {
   @ApiProperty({ type: [StepDto] }) @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps: StepDto[];

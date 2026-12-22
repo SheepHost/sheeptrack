@@ -59,6 +59,10 @@ Once it is set:
 
 `amounts` has one entry per currency; amounts in different currencies are never added together, and `currency: null` holds those whose currency could not be read. An amount is a JSON number or a string that is only a number (`"19.90"`); anything else is left out. Negative amounts are refunds: they are deducted, and do not make a buyer. Dashboard widgets, share links and scheduled reports do not carry revenue. Over MCP, amounts of fewer than 5 buyers or in several currencies are null.
 
+### Problems met before a funnel drop
+
+`POST /analytics/funnel/dropped/errors` takes the body of `funnel/dropped` without `limit` and `offset`: the funnel, `step`, and `breakdownValue` when there is a breakdown. It answers with counts of people, never with who they are, so it needs no `view_personal_data`: `total` (people who dropped at the step), `examined` (the 2,000 latest at most), `withoutSession`, `affected` (at least one problem), then `errors`, `failedRequests` and `rageClicks`. A person counts when the problem is in the session of their last funnel event, at most a day before or after it. `topErrors` and `topRequests` hold the three most frequent. A failed request has a status of 0 (no answer) or 400 and above; `host` is null for the site's own hosts. Errors marked as ignored are left out. `topRequests` is empty for a role without `view_personal_data`, since an address may contain a name, and such a role is refused breakdowns and property filters as in `POST /analytics/funnel`.
+
 ### Size limits of an analysis
 
 `filters.lastDays: n` covers today and the `n - 1` days before, from midnight in the project's time zone up to now; `lastDays: 1` is the last 24 hours. `compare: true` answers with the same days shifted back, up to the same time of day while the period is still running. A period is at most 400 days.

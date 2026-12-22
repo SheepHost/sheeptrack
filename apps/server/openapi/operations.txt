@@ -57,6 +57,7 @@ POST /api/v1/projects/{projectId}/analytics/attribution analyticsAttribution [an
 POST /api/v1/projects/{projectId}/analytics/correlation analyticsCorrelation [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/funnel analyticsFunnel [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/funnel/dropped analyticsDropped [analytics:read|read]
+POST /api/v1/projects/{projectId}/analytics/funnel/dropped/errors analyticsDropErrors [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/lifecycle analyticsLifecycle [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/paths analyticsPaths [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/retention analyticsRetention [analytics:read|read]

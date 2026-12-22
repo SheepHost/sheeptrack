@@ -276,28 +276,33 @@ export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<
 /** ` AND <bd> = value` when the list is narrowed to one breakdown group (only meaningful with a breakdown); nothing otherwise. */
 const inGroup = (q: FunnelSpec, bd: Sql): Sql => (q.breakdown && q.breakdownValue !== undefined ? sql` AND ${bd} = ${q.breakdownValue}::text` : sql``);
 
-/** Users who reached step `step - 1` but not `step` (1-based), with the session of their last funnel event (UC2: replay link). */
-export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }> {
+/** `WITH ..., last`: one row (uid, session_id, ts) per user who reached step `step - 1` but not `step` (1-based), taken from their last funnel event. */
+export function droppedCtes(s: Scope, q: FunnelSpec, step: number): Sql {
   checkSteps(q.steps);
   if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new QueryError('step must be between 2 and the number of steps');
   if (q.steps[step - 1].optional) throw new QueryError('Users cannot drop at an optional step');
-  await avoidNestedLoops(run);
   const pre = q.order === 'loose'
     ? sql`WITH ${seCte(s, q, false, true, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)}${inGroup(q, sql`bd`)})`
     : sql`WITH ${seCte(s, q, false, true, true)}, ${strictChain(q, false).ctes}, dropped AS (
         SELECT p.uid FROM ${raw(`s${step - 1}`)} p LEFT JOIN ${raw(`s${step}`)} c ON c.uid = p.uid WHERE c.uid IS NULL${inGroup(q, sql`p.bd`)})`;
   // The user's last event in the order of the strict chain, (ts, id): without the id, two events of the same instant in two sessions
   // would make the returned session depend on the plan.
-  const lastCte = sql`last AS (
+  return sql`${pre}, last AS (
       SELECT DISTINCT ON (x.uid) x.uid, x.session_id, x.ts FROM se x JOIN dropped d ON d.uid = x.uid WHERE x.step < ${step}::int
       ORDER BY x.uid, x.ts DESC, x.eid DESC)`;
+}
+
+/** Users who dropped at `step`, with the session of their last funnel event (UC2: replay link). */
+export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }> {
+  const ctes = droppedCtes(s, q, step);
+  await avoidNestedLoops(run);
   const rows = await run<{ uid: string; session_id: string | null; ts: Date; total: bigint }>(sql`
-    ${pre}, ${lastCte}
+    ${ctes}
     SELECT uid, session_id, ts, count(*) OVER () AS total FROM last ORDER BY ts DESC, uid LIMIT ${limit}::int OFFSET ${offset}::int`);
   let total = rows.length ? num(rows[0].total) : 0;
   // An offset past the last row returns nothing, so the window count is lost: ask for the total on its own (pagination needs it).
   if (!rows.length && offset > 0) {
-    const [c] = await run<{ total: bigint }>(sql`${pre}, ${lastCte} SELECT count(*) AS total FROM last`);
+    const [c] = await run<{ total: bigint }>(sql`${ctes} SELECT count(*) AS total FROM last`);
     total = c ? num(c.total) : 0;
   }
   return { total, users: rows.map((r) => ({ distinctId: r.uid, sessionId: r.session_id, lastEventAt: new Date(r.ts).toISOString() })) };
