@@ -21,6 +21,17 @@ class Host {
 describe('analysis()', () => {
   beforeEach(() => TestBed.configureTestingModule({}));
 
+  it('tells an item that does not exist from a failure to retry, and forgets it with the next request', () => {
+    const f = TestBed.createComponent(Host), h = f.componentInstance;
+    flush();
+    h.calls[0].error(new HttpErrorResponse({ status: 404 }));
+    expect(h.a.missing()).toBe(true);
+    h.req.set({ p: 'b' }); flush();
+    expect(h.a.missing()).toBe(false);
+    h.calls[1].error(new HttpErrorResponse({ status: 500 }));
+    expect(h.a.missing()).toBe(false);
+  });
+
   it('keeps the result when the same request fails (Retry does not flash empty), drops it when another request fails', () => {
     const f = TestBed.createComponent(Host), h = f.componentInstance;
     flush();

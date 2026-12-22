@@ -77,10 +77,18 @@ test('invitation resend: new token and expiry, old link dead, roles and throttle
     const newToken = tokenOf(sent[1]);
     assert.notEqual(newToken, oldToken);
     const guest = { password: 'another long password' };
+    // The page of the link: organization, address and state, without a session; a replaced link answers like an unknown one.
+    const page = await new Client(h.base).req('GET', `/api/v1/invitations/${newToken}`);
+    assert.deepEqual([page.status, page.json], [200, { organization: (await owner.client.req('GET', '/api/v1/organizations')).json[0].name, email: inv.email, state: 'open' }]);
+    assert.equal((await new Client(h.base).req('GET', `/api/v1/invitations/${oldToken}`)).status, 404);
+    // No mail server here: the link comes back to the person who invites (see MailerService.configured).
+    assert.ok(r.json.link.endsWith(`/invitation/${newToken}`));
     assert.equal((await new Client(h.base).req('POST', '/api/v1/invitations/accept', { token: oldToken, ...guest })).status, 404, 'old link is dead');
     assert.equal((await new Client(h.base).req('POST', '/api/v1/invitations/accept', { token: newToken, ...guest })).status, 200);
+    assert.equal((await new Client(h.base).req('GET', `/api/v1/invitations/${newToken}`)).json.state, 'accepted');
     const audit = await owner.client.req('GET', `/api/v1/organizations/${owner.orgId}/audit`);
     assert.ok(audit.json.some((a: { action: string }) => a.action === 'invitation.resend'));
+    assert.ok(!JSON.stringify(audit.json).includes('/invitation/'), 'no link in the audit log');
     assert.equal((await owner.client.req('POST', `${base}/${inv.id}/resend`)).status, 404, 'accepted: nothing to resend');
 
     // a stranger cannot resend; throttled per invitation

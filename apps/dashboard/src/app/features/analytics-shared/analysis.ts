@@ -11,6 +11,8 @@ export interface Analysis<T> {
   data: WritableSignal<T | null>;
   loading: WritableSignal<boolean>;
   error: WritableSignal<string | null>;
+  /** The failure is a 404: the item was deleted or is out of reach, retrying would not help. */
+  missing: WritableSignal<boolean>;
   reload(): void;
 }
 
@@ -28,18 +30,18 @@ export function errorMessage(e: unknown, fallback?: string): string {
  * so it should build anything that depends on the clock (a "last hour" range) when it is called, not cache it.
  */
 export function analysis<R, T>(request: () => R | null, call: (r: R) => Observable<T>, debounceMs = 250): Analysis<T> {
-  const data = signal<T | null>(null), loading = signal(false), error = signal<string | null>(null);
+  const data = signal<T | null>(null), loading = signal(false), error = signal<string | null>(null), missing = signal(false);
   let sub: Subscription | undefined, timer: ReturnType<typeof setTimeout> | undefined, key: string | null = null;
   const fire = (r: R | null) => {
     sub?.unsubscribe();
-    if (r === null) { key = null; data.set(null); error.set(null); loading.set(false); return; }
+    if (r === null) { key = null; data.set(null); error.set(null); missing.set(false); loading.set(false); return; }
     const k = JSON.stringify(r);
-    loading.set(true); error.set(null);
+    loading.set(true); error.set(null); missing.set(false);
     let obs: Observable<T>;
     try { obs = call(r); } catch (e) { if (k !== key) { key = null; data.set(null); } error.set(errorMessage(e)); loading.set(false); return; } // e.g. an id the API choke point refuses
     sub = obs.subscribe({
       next: (v) => { key = k; data.set(v); loading.set(false); },
-      error: (e) => { if (k !== key) { key = null; data.set(null); } error.set(errorMessage(e)); loading.set(false); },
+      error: (e) => { if (k !== key) { key = null; data.set(null); } missing.set(e instanceof HttpErrorResponse && e.status === 404); error.set(errorMessage(e)); loading.set(false); },
     });
   };
   let first = true;
@@ -51,7 +53,7 @@ export function analysis<R, T>(request: () => R | null, call: (r: R) => Observab
     });
   });
   inject(DestroyRef).onDestroy(() => { clearTimeout(timer); sub?.unsubscribe(); });
-  return { data, loading, error, reload: () => untracked(() => fire(request())) };
+  return { data, loading, error, missing, reload: () => untracked(() => fire(request())) };
 }
 
 /**

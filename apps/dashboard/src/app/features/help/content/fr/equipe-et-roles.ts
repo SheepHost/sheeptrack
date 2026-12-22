@@ -57,11 +57,12 @@ Exemple : une personne membre de l'organisation peut être administratrice du pr
 - 1. Saisissez l'adresse e-mail et choisissez le rôle.
 - 2. Cliquez sur **Envoyer l'invitation**.
 
-La personne reçoit un lien **à usage unique, valable 7 jours**. Si l'instance n'a pas de serveur d'e-mail configuré (\`SMTP_URL\`), le lien est écrit dans les journaux du serveur : récupérez-le là et transmettez-le vous-même.
+La personne reçoit un lien **à usage unique, valable 7 jours**. Si l'instance n'a pas de serveur d'e-mail configuré (\`SMTP_URL\`), rien n'est envoyé : le dashboard affiche le lien une seule fois, juste après l'invitation ou le renvoi. Copiez-le et transmettez-le vous-même.
 
-Quand la personne ouvre le lien :
+Quand la personne ouvre le lien, la page indique l'organisation qui l'invite et l'adresse invitée :
 - sans compte, elle choisit un mot de passe (10 caractères au minimum) et rejoint l'organisation ;
-- avec un compte, elle se connecte d'abord, avec **la même adresse e-mail que l'invitation** ; sinon le dashboard répond que l'invitation est destinée à une autre adresse.
+- avec un compte, elle se connecte d'abord, avec **la même adresse e-mail que l'invitation** ; sinon le dashboard propose de se déconnecter ;
+- si son organisation impose le SSO, la page propose **Continuer avec le SSO** puis revient à l'invitation.
 
 Seul un propriétaire peut inviter un propriétaire.`,
     },

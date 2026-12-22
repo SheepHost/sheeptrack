@@ -1,7 +1,7 @@
 # Installing on Dokploy
 
 Goal: a working `https://analytics.example.com` instance in under 15 minutes.
-Reference: the specification's "Deployment and operations" section (lines 1946-2023) and SEC-12.
+Reference: the "Deployment and operations" section of [specification.md](specification.md) and SEC-12.
 
 ## 1. Object storage (O5)
 
@@ -43,7 +43,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `PLAYER_ORIGIN` | no | absolute URL of a **second domain** serving the same app (e.g. `https://player.analytics.example.com`). Without it, the replay stays blank (see below). |
 | `TENANCY_MODE` | no | `single` (default) or `multi` |
 | `SIGNUP_ENABLED` | no | open sign-up, `multi` only |
-| `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (without SMTP, the logs contain only the recipient and the subject; the link is written there only outside production, i.e. `NODE_ENV` ≠ `production`) |
+| `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (the logs hold only the subject and a masked recipient; the message itself is printed there only while `PUBLIC_URL` is plain http). In `single`, you can do without: the link of an invitation is then shown once to the person who invites, to pass on by hand, but a forgotten password cannot be reset by e-mail |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
 | `EXPORT_CONCURRENCY` | no | data exports running at the same time (default 2); each holds a database connection for up to 10 minutes |
@@ -100,7 +100,7 @@ Nothing authenticates the person who creates the first account, so whoever compl
 
 - Sign-up is closed unless `SIGNUP_ENABLED=true` (the default is `false`), so with the defaults nobody can create any account, the first one included. Set `SIGNUP_ENABLED=true`, redeploy, create your account, then decide whether to keep sign-up open.
 - Every sign-up creates its own organization, with the new user as owner. Sign-ups are limited per IP address (`SIGNUP_RATE_PER_HOUR`) and throwaway e-mail domains are refused.
-- With `REQUIRE_EMAIL_VERIFICATION=true` (the default) the account cannot sign in until the e-mail link is clicked, so configure `SMTP_URL` first. In production the link is not written to the logs.
+- With `REQUIRE_EMAIL_VERIFICATION=true` (the default) the account cannot sign in until the e-mail link is clicked, so configure `SMTP_URL` first. On an https instance the link is not written to the logs.
 - To get the operator screens (plans, organizations, support), put your address in `OPERATOR_EMAILS`. It only counts once the e-mail is verified.
 
 ## 5. Backup and restore
@@ -117,11 +117,17 @@ docker exec <db-container> pg_dump -U postgres -Fc sheeptrack > sheeptrack-$(dat
 
 Replay blobs live in the S3 bucket: back them up with the same policy (RPO 24 h, RTO 2 h).
 
-Restore (to be tested every quarter):
+Restore (to be tested every quarter). Stop the app first, then restore into an empty database: `pg_restore --clean` over the live one fails on the objects that depend on each other.
 
 ```bash
-docker exec -i <db-container> pg_restore -U postgres -d sheeptrack --clean --if-exists < sheeptrack-YYYY-MM-DD.dump
+docker stop <app-container>
+docker exec <db-container> dropdb -U postgres --force sheeptrack
+docker exec <db-container> createdb -U postgres sheeptrack
+docker exec -i <db-container> pg_restore -U postgres -d sheeptrack --exit-on-error < sheeptrack-YYYY-MM-DD.dump
+docker start <app-container>
 ```
+
+This replaces the current data: keep a dump of it first. At startup the app applies the missing migrations and sets the passwords of its roles again. On a new PostgreSQL server, create the roles first (docs/ops.md "Restoring a backup").
 
 ## 5 bis. Paid modules and license key
 
@@ -134,6 +140,9 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
 | `extended_replay` | Per-project replay retention from 91 to 730 days (the base maximum is 90). Without the module the base duration applies |
+| `alerts` | Alerts on a metric or on new errors, by e-mail, Slack or webhook (code in `ee/`, see docs/ops.md "Alerts") |
+| `scheduled_reports` | A dashboard sent by e-mail every week or every month (code in `ee/`, needs `SMTP_URL`, see docs/ops.md "Scheduled reports") |
+| `custom_roles` | Roles with chosen permissions, per organization or per project (code in `ee/`, see docs/ops.md "Custom roles") |
 | `scim` | SCIM 2.0 provisioning of members and groups from Okta or Microsoft Entra ID (code in `ee/`, see docs/ops.md "SCIM provisioning"). Without the module, SCIM requests are refused and members already provisioned stay |
 | `custom_domain` | The SDK sends to a subdomain of the customer's site (`stats.client.com`, CNAME to the instance), so ad blockers drop fewer events. Mainly for a shared (hosted) instance: a self-hosted one already runs on your own domain. Needs `CUSTOM_DOMAIN_CNAME_TARGET` (default: the host of `PUBLIC_URL`) and either the `DOKPLOY_*` variables, so the server registers each verified host in Dokploy with a Let's Encrypt certificate, or an operator who adds them by hand (*Administration > Domains*). See docs/ops.md "Custom tracking domains" |
 
@@ -167,7 +176,7 @@ The production compose builds the image from the repository (`build:` in `deploy
 
 CI also publishes multi-architecture images to `ghcr.io/<owner>/sheeptrack` on each `v*` tag, tagged `X.Y.Z` and `X.Y` (there is no `latest` tag), and the `deploy` job summary prints the digest. The compose does not use them. To run one instead, replace the `build:` block of the `app` service with `image: ghcr.io/<owner>/sheeptrack:X.Y.Z` (or `@sha256:<digest>`) in your own copy of the compose.
 
-**Rolling back.** Migrations are not guaranteed to be additive: some drop columns (for example `20261207000000_two_plans`), and they are never reversed. Redeploying older code against a newer schema can fail. To go back safely, redeploy the previous ref and restore the dump taken in step 1 (section 5). Without a dump, only roll back across releases whose notes say the schema did not change.
+**Rolling back.** Migrations are not guaranteed to be additive: some drop columns (for example `20261207000000_two_plans`), and they are never reversed. Redeploying older code against a newer schema can fail. To go back safely, stop the app, restore the dump taken in step 1 (section 5, without the last command), then redeploy the previous ref. Without a dump, only roll back across releases whose notes say the schema did not change.
 
 ## 7. Monitoring
 

@@ -57,7 +57,7 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
   return next(r).pipe(
     tap({ next: (e) => e.type === HttpEventType.Response && net.offline.set(false) }),
     catchError((e: HttpErrorResponse) => {
-      if (e.status === 0) net.offline.set(true);
+      net.offline.set(e.status === 0); // any answer, even an error, means the connection is back
       // Under /auth a 401 is an answer (wrong password, TOTP needed, and also "Invalid TOTP code" on the authenticated verify/disable calls): it must not sign the user out.
       if (e.status === 401 && !req.url.includes('/auth/')) net.unauthorized.update((n) => n + 1);
       if (e.status === 402 && e.error?.error === 'module_required' && typeof e.error.module === 'string') net.moduleRequired.update((p) => ({ module: e.error.module, n: (p?.n ?? 0) + 1 }));
@@ -71,13 +71,15 @@ export const apiInterceptor: HttpInterceptorFn = (req, next) => {
 @Injectable({ providedIn: 'root' })
 export class PendingLogin { creds: { email: string; password: string } | null = null; }
 
+export interface InvitationInfo { organization: string; email: string; state: 'open' | 'accepted' | 'expired' }
+
 @Injectable({ providedIn: 'root' })
 export class AuthApi {
   private readonly http = inject(HttpClient);
   config() { return this.http.get<AuthConfig>(apiUrl('/auth/config')); }
   /** A 401 with `totpRequired: true` means: call again with the TOTP code. */
   login(email: string, password: string, totp?: string) { return this.http.post<Me>(apiUrl('/auth/login'), { email, password, ...(totp ? { totp } : {}) }); }
-  signup(b: { email: string; password: string; name?: string; organizationName?: string }) { return this.http.post<Me | VerificationRequired>(apiUrl('/auth/signup'), b); }
+  signup(b: { email: string; password: string; name?: string; organizationName?: string; language?: 'fr' | 'en' }) { return this.http.post<Me | VerificationRequired>(apiUrl('/auth/signup'), b); }
   logout() { return this.http.post<void>(apiUrl('/auth/logout'), {}); }
   me() { return this.http.get<Me>(apiUrl('/me')); }
   /** Tells the server the language of the e-mails this person receives. */
@@ -91,10 +93,14 @@ export class AuthApi {
   totpDisable(code: string) { return this.http.post<{ totpEnabled: boolean }>(apiUrl('/auth/totp/disable'), { code }); }
   /** 401 = wrong password/e-mail/code (or `totpRequired`), 409 `last_owner` = `organizations` lists what blocks the deletion. */
   deleteAccount(b: { password?: string; code?: string; email?: string; deleteOwnedOrganizations?: boolean }) { return this.http.post<void>(apiUrl('/auth/delete-account'), b); }
-  acceptInvitation(b: { token: string; password?: string; name?: string }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
+  /** What the link holds, readable without a session. 404 = unknown, revoked or replaced link. */
+  invitation(token: string) { return this.http.get<InvitationInfo>(apiUrl(`/invitations/${seg(token)}`)); }
+  acceptInvitation(b: { token: string; password?: string; name?: string; language?: 'fr' | 'en' }) { return this.http.post<Me>(apiUrl('/invitations/accept'), b); }
   /** Full-page redirect: the server performs the OIDC dance and sets the session cookie. */
-  oidcUrl() { return apiUrl('/auth/oidc/login'); }
-  /** Explicit link of the IdP identity to the signed-in account: returns the IdP URL to navigate to (the callback redirects to `/`). */
+  oidcUrl(redirect = '/') { return apiUrl(`/auth/oidc/login${redirect === '/' ? '' : `?${new URLSearchParams({ redirect })}`}`); }
+  /** Same, through the provider of the organization that owns the domain of this address. */
+  ssoUrl(email: string, redirect = '/') { return apiUrl(`/auth/sso/login?${new URLSearchParams({ email, ...(redirect === '/' ? {} : { redirect }) })}`); }
+  /** Explicit link of the IdP identity to the signed-in account: returns the IdP URL to navigate to (the callback redirects to `/account?sso=<result>`). */
   oidcLink() { return this.http.post<{ url: string }>(apiUrl('/me/oidc/link'), {}); }
 }
 

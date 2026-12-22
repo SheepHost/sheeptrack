@@ -52,7 +52,7 @@ const flagProps: Record<string, S> = {
 
 const cohortProps: Record<string, S> = {
   id: str, projectId: str, organizationId: str, name: str, kind: en('dynamic', 'static'),
-  definition: free, lastComputedAt: nul(dt), createdAt: dt,
+  definition: free, lastComputedAt: nul(dt), createdAt: dt, memberCount: int,
 };
 
 const experimentProps: Record<string, S> = {
@@ -121,7 +121,6 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   FlagEvaluation: obj({ enabled: bool, variant: str, payload: {} }, ['variant', 'payload']),
 
   Cohort: obj(cohortProps),
-  CohortListItem: obj({ ...cohortProps, memberCount: int }),
   CohortMembers: obj({ total: int, members: arr(str) }),
 
   Dashboard: obj({ id: str, projectId: str, organizationId: str, name: str, widgets: arr(free), createdBy: nul(str), createdAt: dt, updatedAt: dt }),
@@ -270,7 +269,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   flagsHistory: json(arr(ref('FlagHistoryEntry')), 'The 200 latest versions, newest first'),
   flagsEvaluate: json(ref('FlagEvaluation')),
 
-  cohortsList: json(arr(ref('CohortListItem'))),
+  cohortsList: json(arr(ref('Cohort'))),
   cohortsGet: json(ref('Cohort')),
   cohortsCreate: json(ref('Cohort')),
   cohortsUpdate: json(ref('Cohort')),

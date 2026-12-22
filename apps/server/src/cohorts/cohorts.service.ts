@@ -68,9 +68,11 @@ export class CohortsService {
   }
 
   async get(orgId: string, projectId: string, id: string) {
-    const c = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findFirst({ where: { id, projectId } }));
-    if (!c) throw new NotFoundException();
-    return c;
+    return this.prisma.withOrg(orgId, async (tx) => {
+      const c = await tx.cohort.findFirst({ where: { id, projectId } });
+      if (!c) throw new NotFoundException();
+      return { ...c, memberCount: await tx.cohortMember.count({ where: { cohortId: id } }) };
+    });
   }
 
   async create(orgId: string, projectId: string, d: { name: string; kind: 'dynamic' | 'static'; definition?: CohortDefinitionDto; distinctIds?: string[] }, actor?: Principal) {

@@ -41,7 +41,7 @@ Turning TOTP on or off signs out your other devices; the one you are using stays
 
 The password is at least 10 characters long. After too many attempts, sign-in answers "Too many attempts. Try again later.": the limit is 10 attempts per address and 30 per IP address over 15 minutes.
 
-If the organization requires SSO for your domain, password sign-in is refused. See the guide "Organization SSO".`,
+If the organization requires SSO for your domain, password sign-in is refused and the page shows **Continue with SSO**, which leads to your organization's provider. See the guide "Organization SSO".`,
     },
     {
       id: 'email',
@@ -49,9 +49,9 @@ If the organization requires SSO for your domain, password sign-in is refused. S
       body: `On a multi-organization instance with open sign-up, an account must confirm its address before the first sign-in.
 
 - After sign-up, the page says "Check your inbox": a link was sent.
-- The link is **single-use** and valid for **48 hours**. Open it to activate the account: you are signed in afterwards.
+- The link is **single-use** and valid for **48 hours**. Open it to activate the account, then sign in.
 - Link expired, already used or lost: **Send a new link**. The old link stops working. Requests are limited (3 per hour per address, 5 per hour per IP address), and the answer is the same whether the address exists or not.
-- With no email server configured, the link is written in the server logs.
+- With no email server configured, no link can be sent, neither to confirm an address nor to reset a forgotten password: the page says so. Contact the person who runs the instance.
 
 On a single-organization instance, the address counts as verified as soon as the account is created. An account created by invitation or through SSO is also verified from the start.`,
     },
@@ -63,7 +63,7 @@ On a single-organization instance, the address counts as verified as soon as the
 - If no account exists for your address, one is created at the first SSO sign-in, provided sign-up is allowed and the provider confirms your email.
 - If an account already exists with **a password or a TOTP**, SSO refuses to attach itself to it. Sign in with your password, then link the identity yourself.
 
-To link it: [My account](/account), **SSO identity** block, **Link my SSO identity**. You go through the provider and come back to the dashboard. An identity already linked to another account is refused. This block only shows if the instance has an SSO provider.
+To link it: [My account](/account), **SSO identity** block, **Link my SSO identity**. You go through the provider and come back to the dashboard. The page confirms the link, and the block then shows "Linked". An identity already linked to another account is refused. This block only shows if the instance has an SSO provider or if an identity is already linked.
 
 If your account has TOTP, SSO sign-in also asks for the 6-digit code after the provider step: you have 5 minutes to enter it.`,
     },

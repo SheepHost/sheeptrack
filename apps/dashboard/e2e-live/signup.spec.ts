@@ -41,7 +41,7 @@ test.describe('sign-up without e-mail verification', () => {
 test.describe('sign-up with e-mail verification', () => {
   test.use({ baseURL: VERIFY_URL });
 
-  test('waits for the link, then the link signs the user in', async ({ page }) => {
+  test('waits for the link, which confirms the address, then signs in', async ({ page }) => {
     const email = uniqueEmail('verify');
     await signUpThroughUi(page, email);
     await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
@@ -57,6 +57,9 @@ test.describe('sign-up with e-mail verification', () => {
     const mail = await waitForMail(email, /Confirm your SheepTrack e-mail address/);
     expect(new URL(linkIn(mail)).pathname).toBe('/verify-email');
     await page.goto(linkIn(mail));
+    // The link confirms the address and opens no session.
+    await expect(page.getByText('Your address is confirmed. You can now sign in.')).toBeVisible();
+    await logInThroughUi(page, email);
     await expect(page).toHaveURL(/\/(projects|overview|$)/, { timeout: 20_000 });
     await page.getByRole('button', { name: 'Account' }).first().click();
     await expect(page.getByText(email)).toBeVisible();
@@ -85,7 +88,7 @@ test.describe('sign-up with e-mail verification', () => {
     await stale.close();
 
     await page.goto(linkIn(newMail));
-    await expect(page).toHaveURL(/\/(projects|overview|$)/, { timeout: 20_000 });
+    await expect(page.getByText('Your address is confirmed. You can now sign in.')).toBeVisible();
   });
 
   test('an invalid link shows an error and a way back', async ({ page }) => {

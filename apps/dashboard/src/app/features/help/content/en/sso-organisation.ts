@@ -56,7 +56,9 @@ While the record is not visible, the answer is "TXT record not found yet": try a
     {
       id: 'comportement',
       title: 'What happens at sign-in',
-      body: `A user opens \`/api/v1/auth/sso/login?email=first.last@example.com\`. If the address belongs to a verified domain of an organization with an active SSO, they are sent to the provider. No dashboard button launches this address for now: tell your teams about it.
+      body: `When SSO is enforced on the domain, the sign-in page and the invitation page show **Continue with SSO** as soon as password sign-in is refused. Otherwise, give your teams the direct address: \`/api/v1/auth/sso/login?email=first.last@example.com\` (add \`&redirect=/path\` to open a given page afterwards).
+
+If the address belongs to a verified domain of an organization with an active SSO, they are sent to the provider. If the sign-in does not complete, they come back to the sign-in page, which explains why.
 
 On return, the server requires that:
 - the provider confirms the email (\`email_verified\`);

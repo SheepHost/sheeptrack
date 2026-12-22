@@ -8,6 +8,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { warnOnUnsaved } from '../../core/unsaved';
 import { Workspace } from '../../core/workspace';
+import { Gone } from '../analytics-shared/gone';
 import { deniedText } from '../observe/denied';
 import { BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, Icon, Input, SegmentedControl, Select, Skeleton, Toasts, Toggle } from '../../ui';
 import { FlagHistory } from './flag-history';
@@ -17,11 +18,12 @@ import { patchAt, removeAt } from '../../core/list';
 
 @Component({
   selector: 'st-flag-editor-page',
-  imports: [BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, FlagHistory, FlagRules, Icon, Input, SegmentedControl, Select, Skeleton, Toggle],
+  imports: [BackLink, Badge, Button, ConfirmSheet, DetailHead, EmptyState, FlagHistory, FlagRules, Gone, Icon, Input, SegmentedControl, Select, Skeleton, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
       <st-back-link link="/flags" [query]="filters.params()" [label]="t('flags.title')" />
+      @if (missing()) { <st-gone link="/flags" [query]="filters.params()" /> } @else {
       <st-detail-head>
         <h1>{{ isNew() ? t('flags.new') : form().key }}</h1>
         @if (!isNew()) { <div dh-actions><st-segmented [label]="t('flags.title')" [options]="tabs()" [(value)]="tab" /></div> }
@@ -141,6 +143,7 @@ import { patchAt, removeAt } from '../../core/list';
           </div>
         }
       </st-skeleton>
+      }
     </div>
     <st-confirm-sheet [(open)]="confirmSave" [title]="t('flags.prodSaveTitle')" [message]="t('flags.prodSaveMsg', { key: form().key })" [confirmLabel]="t('flags.save')" [requireText]="form().key" (confirmed)="submit()" />
     <st-confirm-sheet [(open)]="del" [title]="t('flags.deleteTitle')" [message]="t('flags.deleteMsg', { key: form().key })" [danger]="true" [confirmLabel]="t('flags.delete')" [requireText]="form().key" (confirmed)="remove()" />
@@ -188,6 +191,8 @@ export class FlagEditorPage {
   protected readonly errors = signal<FormErrors>({});
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
+  /** The flag does not exist (any more). */
+  protected readonly missing = signal(false);
   protected readonly saving = signal(false);
   protected readonly tab = signal('edit');
   protected readonly cohorts = signal<CohortLite[]>([]);
@@ -223,14 +228,14 @@ export class FlagEditorPage {
     const p = this.project();
     if (!p) return;
     const gen = ++this.gen, id = this.id();
-    this.loading.set(true); this.failed.set(false); this.errors.set({}); this.result.set(null);
+    this.loading.set(true); this.failed.set(false); this.missing.set(false); this.errors.set({}); this.result.set(null);
     try {
       const [siblings, cohorts] = await Promise.all([this.api.listAll(p, {}).then((r) => r.rows), firstValueFrom(this.api.cohorts(p)).catch(() => [] as CohortLite[])]);
       if (gen !== this.gen) return;
       this.siblings.set(siblings); this.cohorts.set(cohorts);
       if (id === 'new') this.reset(emptyForm(this.filters.value().env === 'prod' ? 'prod' : 'dev'), null);
       else { const r = await firstValueFrom(this.api.get(p, id)); if (gen !== this.gen) return; this.reset(rowToForm(r), r); }
-    } catch { if (gen === this.gen) this.failed.set(true); } finally { if (gen === this.gen) this.loading.set(false); }
+    } catch (e) { if (gen === this.gen) (e instanceof HttpErrorResponse && e.status === 404 ? this.missing : this.failed).set(true); } finally { if (gen === this.gen) this.loading.set(false); }
   }
 
   private reset(f: FlagForm, r: FlagRow | null): void { this.form.set(f); this.baseline = JSON.stringify(f); this.row.set(r); }

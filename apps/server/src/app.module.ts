@@ -2,11 +2,10 @@ import { Module, ValidationPipe, type DynamicModule, type Type } from '@nestjs/c
 import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
-import type { IncomingMessage } from 'node:http';
 import { config } from './config.js';
 import { CoreModule } from './core/core.module.js';
 import { DbErrorFilter } from './core/db-errors.filter.js';
-import { redactLogArgs, redactPath } from './core/redact.js';
+import { logSerializers, redactLogArgs } from './core/redact.js';
 import { TooManyRequestsFilter } from './core/too-many-requests.js';
 import { UnstorableTextInterceptor } from './core/text.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -42,11 +41,7 @@ import { GithubModule } from './github/github.module.js';
         level: config.logLevel,
         // Every string of every log line goes through redactText: no emails, tokens, keys, JWTs or IPs, whoever logs them.
         hooks: { logMethod(args, method) { method.apply(this, redactLogArgs(args)); } },
-        // No headers, query strings or client IPs in logs (keys, cookies, SEC-04); the share-link token in the path is masked.
-        serializers: {
-          req: (r: IncomingMessage & { id?: unknown }) => ({ id: r.id, method: r.method, url: redactPath(r.url) }),
-          res: (r: { statusCode: number }) => ({ statusCode: r.statusCode }),
-        },
+        serializers: logSerializers,
         autoLogging: { ignore: (r) => r.url === '/healthz' || r.url === '/readyz' || r.url === '/metrics' },
       },
     }),

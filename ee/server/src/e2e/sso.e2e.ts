@@ -157,11 +157,13 @@ test('enforced SSO: password login, invitation sign-up and old sessions refused;
   denied.delete(owner.orgId);
 });
 
-test('the SSO login route: unknown address 404, no address 404, overlong address 404', async () => {
+test('the SSO login route: an unknown, missing or overlong address goes back to the login page with a code', async () => {
   const c = new Client(h.base);
-  assert.equal((await c.req('GET', `/api/v1/auth/sso/login?email=nobody@nowhere-${randomUUID()}.example`)).status, 404);
-  assert.equal((await c.req('GET', '/api/v1/auth/sso/login')).status, 404);
-  assert.equal((await c.req('GET', `/api/v1/auth/sso/login?email=${'a'.repeat(260)}@x.example`)).status, 404);
+  for (const query of [`?email=nobody@nowhere-${randomUUID()}.example`, '', `?email=${'a'.repeat(260)}@x.example`]) {
+    const r = await c.req('GET', `/api/v1/auth/sso/login${query}`);
+    assert.equal(r.status, 302, r.text);
+    assert.equal(r.headers.get('location'), '/login?sso=no_org_sso');
+  }
 });
 
 test('an operator plan with features.sso = false refuses the whole setup even with the module (403), login and removal stay open', async () => {
@@ -265,6 +267,22 @@ test('seat check, first SSO sign-in: a free seat lets a new user join, a full or
   assert.equal(await membershipOf(org.orgId, late), 'member');
   assert.equal(await memberCount(org.orgId), 4);
   assert.equal((await q('SELECT count(*)::int AS n FROM users WHERE email=$1', [late])).rows[0].n, 1, 'same account');
+});
+
+test('organization SSO comes back to the page that asked for it (this site only), and a refusal keeps it', async () => {
+  const org = await ssoOrg('back', null);
+  const trip = async (redirect: string, as: string) => {
+    const client = fromNewAddress();
+    const out = await client.req('GET', `/api/v1/auth/sso/login?email=${enc(as)}&redirect=${enc(redirect)}`);
+    assert.equal(out.status, 302, out.text);
+    return client;
+  };
+  const email = org.newcomer();
+  assert.equal((await comeBack(await trip('/invitation/tok', email), email)).headers.get('location'), '/invitation/tok');
+  for (const bad of ['//evil.example', '/\\evil.example', 'https://evil.example']) assert.equal((await comeBack(await trip(bad, email), email)).headers.get('location'), '/', bad);
+  // The provider answers for an address outside the verified domain.
+  assert.equal((await comeBack(await trip('/flags', email), 'someone@elsewhere.example')).headers.get('location'), '/login?sso=unverified_domain&redirect=%2Fflags');
+  assert.equal((await comeBack(fromNewAddress(), email)).headers.get('location'), '/login?sso=expired', 'no state cookie');
 });
 
 test('seat check, first SSO sign-in: a pending invitation holds its seat, and gives it back when it is revoked', async () => {

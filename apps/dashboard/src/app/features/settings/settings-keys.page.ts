@@ -25,6 +25,7 @@ import { SettingsPublicKey } from './settings-public-key';
           <div><div class="row tight"><h2>{{ t('settings.keys') }}</h2><st-help-link view="settings/keys" /></div><p class="muted small">{{ t('keys.hint') }}</p></div>
           @if (canEdit()) { <button st-button variant="primary" type="button" (click)="openCreate()">{{ t('keys.new') }}</button> }
         </header>
+        @if (!canEdit()) { <p class="muted" role="status">{{ t('keys.forbidden') }}</p> } @else {
         @if (error()) { <p class="err" role="alert">{{ error() }} <button st-button size="sm" type="button" (click)="load()">{{ t('offline.retry') }}</button></p> }
         <st-table [columns]="columns()" [rows]="keys()" [loading]="loading()" [caption]="t('settings.keys')" [emptyTitle]="t('keys.empty')" [emptyHelp]="'projets-et-cles'" [emptyText]="t('keys.emptyText')" [stack]="true">
           <ng-template #stCell let-row let-col="col">
@@ -45,6 +46,7 @@ import { SettingsPublicKey } from './settings-public-key';
             }
           </ng-template>
         </st-table>
+        }
         </section>
       }
     </div>
@@ -131,7 +133,7 @@ export class SettingsKeysPage {
     { key: 'actions', label: '' },
   ]);
 
-  constructor() { effect(() => { if (this.ws.project()) untracked(() => void this.load()); }); }
+  constructor() { effect(() => { if (this.ws.project() && this.canEdit()) untracked(() => void this.load()); }); }
 
   protected cellText(k: ApiKey, key: string): string {
     if (key === 'lastUsedAt') return k.lastUsedAt ? this.i18n.date(k.lastUsedAt) : this.t('keys.never');

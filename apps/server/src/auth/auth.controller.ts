@@ -1,15 +1,15 @@
-import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Put, Req, Res } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, HttpCode, Logger, NotFoundException, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config } from '../config.js';
 import { PrismaService } from '../core/prisma.service.js';
+import { safePath } from '../core/safe-path.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
 import { DeleteAccountDto, EmailDto, LanguageDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
 import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
-import { TOTP_PATH, finishOidc, finishOidcLogin, setOidcState, takeOidcState } from './oidc-flow.js';
-import type { User } from '../generated/prisma/client.js';
+import { OidcRefusal, TOTP_PATH, finishOidc, finishOidcLogin, oidcStep, setOidcState, takeOidcState, type OidcExtra } from './oidc-flow.js';
 
 @ApiTags('auth')
 @Controller('api/v1')
@@ -21,7 +21,7 @@ export class AuthController {
   @Public()
   @Get('auth/config')
   async authConfig() {
-    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, playerOrigin: config.playerOrigin ?? null };
+    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, mailConfigured: this.auth.mailConfigured, playerOrigin: config.playerOrigin ?? null };
   }
 
   /** Multi mode with verification: no session at sign-up. The e-mail link only confirms the address; the user signs in afterwards (201 status kept for the SPA). */
@@ -145,10 +145,13 @@ export class AuthController {
   // ---- OIDC: instance-wide provider (FR-PRJ-06) ----
   @Public()
   @Get('auth/oidc/login')
-  async oidcLogin(@Res() res: Response) {
-    const { url, checks } = await this.oidc.start();
-    await this.setState(res, checks, {});
-    res.redirect(url);
+  async oidcLogin(@Query('redirect') redirect: string | undefined, @Res() res: Response) {
+    await oidcStep(res, this.log, async (flow) => {
+      flow.redirect = safePath(redirect);
+      const { url, checks } = await this.oidc.start();
+      await this.setState(res, checks, { redirect });
+      res.redirect(url);
+    });
   }
 
   /** Explicit link of the OIDC identity to the signed-in account (session + CSRF checked by the guard). */
@@ -166,33 +169,14 @@ export class AuthController {
   @Public()
   @Get('auth/oidc/callback')
   async oidcCallback(@Req() req: Request, @Res() res: Response) {
-    const state = await this.takeState(req, res);
-    if (state.sso) throw new ForbiddenException('OIDC flow expired');
-    const info = await this.finish(req, state);
-
-    if (state.link) return this.completeLink(req, res, state.link, info);
-    if (info.email) await this.auth.assertNoSsoEnforced(normalizeEmail(info.email)); // before any JIT sign-up
-
-    let user = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
-    if (!user && info.email) {
-      const byEmail = await this.prisma.user.findUnique({ where: { email: normalizeEmail(info.email) } });
-      if (byEmail) {
-        // Never auto-link an account that holds a password or TOTP: the owner links explicitly from a signed-in session.
-        if (!implicitLinkAllowed(byEmail) || !canAutoLink(info, config.oidc?.issuer)) {
-          throw new ForbiddenException('An account already exists for this e-mail: log in with your password, then link your SSO identity in your profile');
-        }
-        user = await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } });
-      }
-    }
-    let orgId: string | undefined;
-    if (!user) {
-      if (!info.email || !info.emailVerified || !(await this.auth.signupAllowed())) throw new ForbiddenException('No account for this identity; ask for an invitation');
-      const created = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } });
-      if (!created) throw new ForbiddenException('An account already exists for this e-mail: log in with your password, then link your SSO identity in your profile');
-      ({ user, orgId } = created);
-    }
-    await this.auth.assertNoSsoEnforced(user.email); // the instance IdP is not the organization's SSO
-    await this.finishLogin(res, user, orgId ?? (await this.auth.defaultOrg(user.id)));
+    await oidcStep(res, this.log, async (flow) => {
+      const state = await this.takeState(req, res);
+      if (state.sso) throw new OidcRefusal('expired', 'OIDC flow expired');
+      Object.assign(flow, { link: state.link, redirect: state.redirect });
+      const info = await this.finish(req, state);
+      if (state.link) return this.completeLink(req, res, state.link, info);
+      return this.completeLogin(res, info, state.redirect);
+    });
   }
 
   /** Second factor of an OIDC login for accounts with TOTP enabled. */
@@ -248,18 +232,39 @@ export class AuthController {
     if (t.principal?.support) throw new ForbiddenException('Not available during a support session');
   }
 
-  private setState(res: Response, checks: OidcChecks, extra: { sso?: string; link?: string }) { return setOidcState(this.auth, res, checks, extra); }
+  private setState(res: Response, checks: OidcChecks, extra: OidcExtra) { return setOidcState(this.auth, res, checks, extra); }
   private takeState(req: Request, res: Response) { return takeOidcState(this.auth, req, res); }
   private finish(req: Request, checks: OidcChecks) { return finishOidc(this.oidc, this.log, req, checks); }
 
-  private async completeLink(req: Request, res: Response, userId: string, info: { issuer: string; subject: string }) {
-    const p = await this.auth.authenticate(req);
-    if (!p || p.kind !== 'user' || p.id !== userId || p.support) throw new ForbiddenException('Sign in again to link your identity');
-    const taken = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
-    if (taken && taken.id !== userId) throw new ForbiddenException('This identity is already linked to another account');
-    await this.prisma.user.update({ where: { id: userId }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject } });
-    res.redirect('/');
+  private async completeLogin(res: Response, info: Awaited<ReturnType<OidcService['finish']>>, redirect?: string) {
+    if (info.email) await this.auth.assertNoSsoEnforced(normalizeEmail(info.email)); // before any JIT sign-up
+
+    let user = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
+    if (!user && info.email) {
+      const byEmail = await this.prisma.user.findUnique({ where: { email: normalizeEmail(info.email) } });
+      if (byEmail) {
+        // Never auto-link an account that holds a password or TOTP: the owner links explicitly from a signed-in session.
+        if (!implicitLinkAllowed(byEmail) || !canAutoLink(info, config.oidc?.issuer)) throw new OidcRefusal('account_exists', 'An account already exists for this e-mail');
+        user = await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } });
+      }
+    }
+    let orgId: string | undefined;
+    if (!user) {
+      if (!info.email || !info.emailVerified || !(await this.auth.signupAllowed())) throw new OidcRefusal('no_account', 'No account for this identity');
+      const created = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } });
+      if (!created) throw new OidcRefusal('account_exists', 'An account already exists for this e-mail');
+      ({ user, orgId } = created);
+    }
+    await this.auth.assertNoSsoEnforced(user.email); // the instance IdP is not the organization's SSO
+    await finishOidcLogin(this.auth, this.prisma, res, user, orgId ?? (await this.auth.defaultOrg(user.id)), redirect);
   }
 
-  private finishLogin(res: Response, user: User, orgId?: string) { return finishOidcLogin(this.auth, this.prisma, res, user, orgId); }
+  private async completeLink(req: Request, res: Response, userId: string, info: { issuer: string; subject: string }) {
+    const p = await this.auth.authenticate(req);
+    if (!p || p.kind !== 'user' || p.id !== userId || p.support) throw new OidcRefusal('expired', 'Sign in again to link your identity');
+    const taken = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
+    if (taken && taken.id !== userId) throw new OidcRefusal('already_linked', 'This identity is already linked to another account');
+    await this.prisma.user.update({ where: { id: userId }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject } });
+    res.redirect('/account?sso=linked');
+  }
 }
