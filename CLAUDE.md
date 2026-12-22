@@ -19,7 +19,7 @@ SheepTrack is a self-hostable product analytics tool: event ingestion, session r
 | `packages/action` | GitHub Action that uploads source maps with the CLI (MIT, not published to npm). See `docs/github-action.md` |
 | `sdks/android` | Kotlin SDK (`sheeptrack`, `sheeptrack-compose`) and `sample` app (MIT), Gradle |
 | `ee/` | Commercial modules (`ee/server` = `@sheeptrack/ee-server`, `ee/tools` = licence-key issuing). See `ee/README.md` |
-| `deploy/` | `Dockerfile`, production compose (Dokploy), dev compose (Postgres + RustFS), k6 load scripts |
+| `deploy/` | `Dockerfile`, production compose (Dokploy), `selfhost/` (one server without Dokploy), dev compose (Postgres + RustFS), k6 load scripts |
 | `docs/` | `ARCHITECTURE.md`, `install.md`, `ops.md`, `api.md`, `perf.md`, privacy templates, brand |
 
 Workspace: `pnpm-workspace.yaml` covers `apps/*`, `packages/*`, `ee/*`. Android is not a pnpm package.

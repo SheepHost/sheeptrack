@@ -1,4 +1,4 @@
-// Dev/test only: creates S3_BUCKET if missing (production buckets are provisioned by the operator).
+// Creates S3_BUCKET if missing: dev, tests and deploy/selfhost (on Dokploy the operator provisions the bucket).
 import { CreateBucketCommand, HeadBucketCommand, S3Client } from '@aws-sdk/client-s3';
 
 const e = process.env;

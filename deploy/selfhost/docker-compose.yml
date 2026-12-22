@@ -1,0 +1,121 @@
+# SheepTrack on one server, without Dokploy: app, PostgreSQL 17, RustFS (S3) and Caddy (automatic HTTPS).
+# Guide: docs/self-hosting.md. Create the .env file of this folder with ./setup.sh before the first start.
+# (Dokploy and Traefik installs use deploy/docker-compose.yml instead.)
+name: sheeptrack-selfhost
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  app: &app
+    # Built from this repository. To run a published image instead, set SHEEPTRACK_IMAGE in .env (docs/self-hosting.md).
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    image: ${SHEEPTRACK_IMAGE:-sheeptrack:selfhost}
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db: { condition: service_healthy }
+      bucket: { condition: service_completed_successfully }
+    # Any other variable of docs/install.md (SMTP_URL, SHEEPTRACK_LICENSE_KEY, TENANCY_MODE...) goes in .env.app.
+    env_file: [{ path: .env.app, required: false }]
+    environment: &env
+      DATABASE_URL: postgresql://sheeptrack_app:${APP_DB_PASSWORD:?run ./setup.sh first}@db:5432/sheeptrack
+      DATABASE_MIGRATE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?run ./setup.sh first}@db:5432/sheeptrack
+      DATABASE_BACKUP_URL: postgresql://sheeptrack_backup:${BACKUP_DB_PASSWORD:?run ./setup.sh first}@db:5432/sheeptrack
+      S3_ENDPOINT: http://s3:9000
+      S3_REGION: us-east-1
+      S3_BUCKET: sheeptrack
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run ./setup.sh first}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?run ./setup.sh first}
+      JWT_SECRET: ${JWT_SECRET:?run ./setup.sh first}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./setup.sh first}
+      PUBLIC_URL: ${PUBLIC_URL:-https://${DOMAIN:?run ./setup.sh first}}
+      # The replay player needs its own origin (second domain), or replays stay blank.
+      PLAYER_ORIGIN: ${PLAYER_ORIGIN:-https://${PLAYER_DOMAIN:?run ./setup.sh first}}
+      # Only Caddy may set X-Forwarded-For.
+      TRUST_PROXY: ${PROXY_IP:-10.231.57.2}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    networks: [front, internal]
+
+  # Creates the S3 bucket, then exits.
+  bucket:
+    <<: *app
+    restart: "no"
+    depends_on:
+      s3: { condition: service_healthy }
+    entrypoint: ["node", "scripts/s3-init.mjs"]
+    networks: [internal]
+
+  db:
+    image: postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./setup.sh first}
+      POSTGRES_DB: sheeptrack
+    volumes: [db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d sheeptrack"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    networks: [internal]
+
+  s3:
+    image: rustfs/rustfs:latest@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?run ./setup.sh first}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?run ./setup.sh first}
+    volumes: [s3-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9000/health || curl -fs http://localhost:9000/health"]
+      interval: 5s
+      retries: 30
+    networks: [internal]
+
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      app: { condition: service_started }
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?run ./setup.sh first}
+      PLAYER_DOMAIN: ${PLAYER_DOMAIN:?run ./setup.sh first}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      front:
+        ipv4_address: ${PROXY_IP:-10.231.57.2}
+
+networks:
+  # Fixed, so that the app trusts Caddy alone. Chosen outside the ranges Docker hands out by itself (172.17 to 172.31 and
+  # 192.168), which could otherwise take it first. Change PROXY_SUBNET, PROXY_IP and PROXY_IP_RANGE together if your server uses it already.
+  front:
+    ipam:
+      config:
+        - subnet: ${PROXY_SUBNET:-10.231.57.0/24}
+          # The other containers take their address here, so that none takes the one of Caddy.
+          ip_range: ${PROXY_IP_RANGE:-10.231.57.128/25}
+  # The database and the object storage have no access to or from outside.
+  internal:
+    internal: true
+
+volumes:
+  db-data:
+  s3-data:
+  caddy-data:
+  caddy-config:

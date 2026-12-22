@@ -1,6 +1,7 @@
 # Installing on Dokploy
 
 Goal: a working `https://analytics.example.com` instance in under 15 minutes.
+Without Dokploy, on a plain server with Docker, follow [self-hosting.md](self-hosting.md) instead. It also gives the memory and disk to plan for.
 Reference: the "Deployment and operations" section of [specification.md](specification.md) and SEC-12.
 
 ## 1. Object storage (O5)
