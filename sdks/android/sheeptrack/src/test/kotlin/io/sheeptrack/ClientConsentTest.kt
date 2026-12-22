@@ -34,8 +34,10 @@ class ClientConsentTest {
         assertFalse(s.client.allowed("replay")); assertFalse(s.client.allowed("personalization")); assertFalse(s.client.allowed("marketing"))
         assertFalse(s.client.persistent()) // nothing may be written for it
         assertTrue(s.client.consentState().categories.getValue("analytics")) // and it says so, the receipt keeps the refusal
-        s.send("exempt-event")
-        assertEquals(listOf("exempt-event"), backend.events().map { it.getString("event") })
+        s.send("exempt-event") // strict: a custom event is dropped
+        s.send("\$screen")
+        assertEquals(listOf("\$screen"), backend.events().map { it.getString("event") })
+        assertTrue(backend.events().all { it.getJSONObject("props").optBoolean("\$strict") })
         assertTrue(backend.events().all { it.getString("distinct_id").startsWith("anon_") && !it.has("identified") })
         assertFalse(File(s.dir, "state.json").exists()); assertEquals(emptyList<String>(), s.queued().filter { it != OfflineQueue.CONSENT_PATH })
     }
@@ -141,7 +143,7 @@ class ClientConsentTest {
 
         val exempt = sdk(ClientHarness.config(exempt = true))
         exempt.client.applyChoice(emptyMap(), "api"); exempt.idle()
-        exempt.client.emit("anonymous")
+        exempt.client.emit("\$screen")
         Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(), IllegalStateException("boom"))
         assertFalse(File(exempt.dir, "crash").exists()) // nothing is written for the exempt measurement
         assertTrue(exempt.queued().none { it == "/i/v1/events" })
@@ -204,8 +206,9 @@ class ClientConsentTest {
         val s = sdk(ClientHarness.config(exempt = true))
         s.client.applyChoice(mapOf("personalization" to true), "api"); s.idle() // personalization granted, analytics refused
         s.client.identify("user-3", emptyMap())
-        s.send("anon-only")
+        s.send("\$screen")
         val ev = backend.events()
+        assertEquals(1, ev.size) // not vacuous: the screen went out
         assertTrue(ev.toString(), ev.none { it.getString("event") == "\$identify" })
         assertTrue(ev.all { it.getString("distinct_id").startsWith("anon_") && !it.has("identified") })
     }
@@ -398,4 +401,78 @@ class ClientConsentTest {
         assertTrue((err["message"] as String).length <= 500); assertTrue((err["stack"] as String).length <= 4000)
     }
     private fun s0() = sdk(ClientHarness.config(enabled = false))
+
+    // ---- strict exempt measurement --------------------------------------------------------------------------------
+
+    @Test fun strictMeasurementSendsOnlyScreensMarkedAndNoFlagCall() {
+        backend.flagDefs = """{"flags":[{"key":"f","enabled":true,"rollout":100,"groups":[{"conditions":[],"rollout":100}]}]}"""
+        val s = sdk(ClientHarness.config(exempt = true)); s.idle()
+        assertTrue(s.client.strict())
+        s.send("signup"); s.client.emit("\$error", mapOf("message" to "x")); s.send("\$screen", mapOf("name" to "Home"))
+        assertEquals(listOf("\$screen"), backend.events().map { it.getString("event") })
+        assertTrue(backend.events().single().getJSONObject("props").getBoolean("\$strict"))
+        assertNull("flags give the caller's default", s.client.evaluate("f"))
+        s.client.reloadFlags(); s.idle()
+        assertEquals("no flag call at all", 0, backend.hitCount("/i/v1/flags/definitions"))
+        assertFalse(backend.events().any { it.getString("event") == "\$feature_flag_called" })
+        // Accepted: the full measurement, flags fetched and evaluated, custom events go out unmarked.
+        s.client.applyChoice(all, "banner"); s.idle()
+        assertFalse(s.client.strict())
+        assertTrue(backend.hitCount("/i/v1/flags/definitions") >= 1)
+        backend.requests.clear()
+        s.send("signup")
+        val e = backend.events().single { it.getString("event") == "signup" }
+        assertFalse(e.getJSONObject("props").has("\$strict"))
+        // Withdrawn: strict again, flags back to their default.
+        s.client.applyChoice(emptyMap(), "banner"); s.idle()
+        assertTrue(s.client.strict()); assertNull(s.client.evaluate("f"))
+    }
+
+    @Test fun eventsKeptBeforeTheConfigAreCutToStrictOnceItArrives() {
+        backend.config = ClientHarness.config(exempt = true)
+        backend.configGate = java.util.concurrent.CountDownLatch(1)
+        val s = Sdk(tmp, backend, config = null) // nothing cached: the config comes from the network, later
+        s.client.emit("signup"); s.client.emit("\$screen", mapOf("name" to "Home"))
+        backend.configGate!!.countDown()
+        s.idle(); s.client.flush(); s.idle()
+        assertEquals(listOf("\$screen"), backend.events().map { it.getString("event") })
+        assertTrue(backend.events().single().getJSONObject("props").getBoolean("\$strict"))
+    }
+
+    @Test fun optOutStopsTheExemptMeasurementTooAndOutlivesANewVersionNotTheValidity() {
+        val s = sdk(ClientHarness.config(exempt = true)); s.idle()
+        s.send("\$screen")
+        assertEquals(1, backend.events().size)
+        s.client.applyChoice(emptyMap(), "api", refuseExempt = true); s.idle()
+        assertFalse(s.client.allowed("analytics")); assertFalse(s.client.strict())
+        backend.requests.clear()
+        s.send("\$screen")
+        assertEquals("nothing at all", 0, backend.events().size)
+        assertTrue(File(s.dir, "exempt_refused").exists())
+        // A new banner version: the refusal still holds (a fresh SDK reading the same files).
+        val v2 = ClientHarness.config(exempt = true, version = 2)
+        val s2 = Sdk(tmp, backend, v2, seed = { d -> File(s.dir, "exempt_refused").copyTo(File(d, "exempt_refused")) })
+        assertFalse(s2.client.allowed("analytics"))
+        // Past the validity (180 days): the exempt measurement is back.
+        val old = (System.currentTimeMillis() - 181L * 86_400_000L).toString()
+        val s3 = Sdk(tmp, backend, v2, seed = { d -> File(d, "exempt_refused").writeText(old) })
+        assertTrue(s3.client.strict())
+        // Accepting clears it for good.
+        s2.client.applyChoice(all, "api"); s2.idle()
+        assertTrue(s2.client.allowed("analytics")); assertFalse(File(s2.dir, "exempt_refused").exists())
+        s2.client.applyChoice(emptyMap(), "api"); s2.idle()
+        assertTrue("a plain refusal keeps the exempt measurement", s2.client.strict())
+    }
+
+    @Test fun aProjectWithoutBannerFollowsItsMeasurementSettings() {
+        val noBanner = ClientHarness.config(exempt = false).apply { put("consent", JSONObject.NULL); put("measurement", JSONObject("""{"exempt_analytics":true,"respect_gpc":true,"validity_days":30}""")) }
+        val s = sdk(noBanner); s.idle()
+        assertTrue(s.client.strict())
+        s.send("signup"); s.send("\$screen")
+        assertEquals(listOf("\$screen"), backend.events().map { it.getString("event") })
+        // Without exempt measurement and without a banner: unchanged, the SDK waits for a choice made by the app.
+        val off = ClientHarness.config().apply { put("consent", JSONObject.NULL); put("measurement", JSONObject("""{"exempt_analytics":false,"respect_gpc":true,"validity_days":30}""")) }
+        val s2 = sdk(off); s2.idle()
+        assertFalse(s2.client.allowed("analytics")); assertFalse(s2.client.strict())
+    }
 }

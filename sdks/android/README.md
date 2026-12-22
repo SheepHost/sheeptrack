@@ -55,11 +55,13 @@ Permissions added by the manifest merger: `INTERNET`, `ACCESS_NETWORK_STATE`. Ev
   network/429/5xx, never on other 4xx.
 - **Session**: new one after 30 min of inactivity (`Options.sessionTimeoutMs`); `$session_end` is emitted for the old one.
 - **Consent**: nothing is collected before the remote config is known (strict by default). Without a valid choice, or after a refusal, only the exempt
-  anonymous mode (if enabled by the project) runs, in memory: it needs no consent, so a refusal does not stop it (Android has no GPC/DNT signal). Nothing is written to disk (ids, session, event queue, crashes)
+  anonymous mode (if enabled by the project) runs, in memory, and sends only `$screen` events marked `$strict` (no custom events, errors,
+  replay or flag calls): it needs no consent, so a refusal does not stop it, but `consent.optOut()` does (Android has no GPC/DNT signal). Nothing is written to disk (ids, session, event queue, crashes)
   without the `analytics` choice; replay needs `replay` and `analytics`. Withdrawal deletes the persistent id/session and purges the queues, and
   a `withdraw` proof is sent to `POST /i/v1/consent`. A choice is valid for `validity_days` and for one config `version`.
-  Unlike the web SDK, a project with no published banner (`consent` null in the config) collects **nothing** on Android: there is
-  no cookieless fallback, publish a banner (or enable the exempt mode) to measure.
+  Unlike the web SDK, a project with no published consent configuration collects **nothing** on Android: there is no cookieless
+  fallback, publish a banner (or enable the exempt mode) to measure. A project whose banner is switched off follows its `measurement`
+  settings: the strict exempt mode if enabled, otherwise nothing until the app records a choice.
 - **Flags**: rules from `GET /i/v1/flags/definitions` are cached on disk and evaluated locally (port of `packages/protocol/src/flags.ts`,
   verified against `test-vectors/flags.json`), against the event context, `$platform` and the user's traits (traits win, as on the web and the
   server). `server_only` flags are evaluated by `POST /i/v1/flags`. A value is kept for the session; definitions are fetched again when the app

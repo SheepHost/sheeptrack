@@ -77,6 +77,7 @@ npx @sheeptrack/cli sourcemaps upload --release 1.0+1 --file app/build/outputs/m
 
 - \`SheepTrack.consent.show(activity)\` opens the native consent sheet. \`SheepTrack.consent.isValid\` tells whether a valid choice already exists.
 - \`consent.acceptAll()\`, \`consent.rejectAll()\` and \`consent.set(mapOf("analytics" to true))\` record a choice without showing the sheet. Categories not listed are refused.
+- With the exempt measurement, until the person accepts audience measurement, the SDK sends only screen views (\`$screen\`): no custom events, errors, replay or flag calls (flags return their default). \`consent.optOut()\` stops that measurement too; the sheet offers the same choice through a small link.
 
 Replay captures screen images (2 per second during interaction, scaled to half size). Before sending, the SDK blacks out:
 
