@@ -1,6 +1,6 @@
 // Pure helpers for experiments: creation payload, chart scales, duration.
 import { parseDecimal } from '../../core/forms';
-import type { ExperimentAnalysis, ExperimentEstimateRequest, FlagVariant, NewExperiment } from '../../core/api-product';
+import type { ExperimentAnalysis, ExperimentEstimateRequest, FlagRow, FlagVariant, FlagWrite, NewExperiment } from '../../core/api-product';
 
 export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string; /** Current rate typed by hand (%), only when the goal has no history; not saved. */ baseline: string }
 export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10', baseline: '' });
@@ -104,4 +104,35 @@ export const isMultivariate = (v: FlagVariant[] | null | undefined): boolean => 
 export function clipLabel(s: string, max = 12): string {
   const chars = Array.from(s);
   return chars.length <= max ? s : `${chars.slice(0, Math.max(1, max - 1)).join('')}…`;
+}
+
+/** Key of the two-version copy of a flag, within the 100 characters a key may have. */
+export const copyKey = (key: string, n = 1): string => {
+  const suffix = `-ab${n > 1 ? n : ''}`;
+  return key.slice(0, 100 - suffix.length) + suffix;
+};
+
+/**
+ * A two-version copy of an on/off (or single-version) flag, to run an experiment on it. An on/off flag cannot be compared as it is:
+ * "off" is recorded the same way whether the draw, the targeting or a switched-off flag said no, so it is no control group. In the copy
+ * everyone targeted gets a version, and the old rollout percentage becomes the share of the new one.
+ */
+export function experimentCopy(f: FlagRow, taken: string[]): FlagWrite & { key: string; environment: FlagRow['environment'] } {
+  let n = 1;
+  while (taken.includes(copyKey(f.key, n))) n++;
+  const only = f.variants?.[0]?.key;
+  const variant = only && only !== 'control' ? only : 'variant';
+  const share = f.rolloutPercent > 0 && f.rolloutPercent < 100 ? f.rolloutPercent : 50;
+  const reaches = f.filters.some((g) => (g.rollout_percent ?? 0) > 0);
+  // People a group left out stay out; its other percentages and forced version would skew the draw.
+  const filters = f.filters.map((g) => {
+    const out = (g.rollout_percent ?? f.rolloutPercent) === 0 && (g.rollout_percent === 0 || reaches);
+    return { conditions: g.conditions, ...(out ? { rollout_percent: 0 } : {}) };
+  });
+  const payload = f.payloads?.[only ?? 'true'];
+  return {
+    key: copyKey(f.key, n), environment: f.environment, name: `${f.name || f.key} (A/B)`.slice(0, 200), active: true, rolloutPercent: 100,
+    variants: [{ key: 'control', weight: Math.round((100 - share) * 100) / 100 }, { key: variant, weight: share }],
+    filters, ...(payload !== undefined ? { payloads: { [variant]: payload } } : {}), ...(f.dependsOn ? { dependsOn: f.dependsOn } : {}),
+  };
 }

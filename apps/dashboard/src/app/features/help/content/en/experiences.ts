@@ -22,7 +22,7 @@ const guide: Guide = {
       body: `Open [Experiments](/experiments), then **New experiment**.
 
 - 1. **Name** of the experiment.
-- 2. **Multivariate flag**: the list only shows flags with at least two variants. The "Split" line reminds you of the weights set in the flag; you change them in the flag, not here.
+- 2. **Multivariate flag**: the list only shows flags with at least two variants (see below for an on/off flag). The "Split" line reminds you of the weights set in the flag; you change them in the flag, not here.
 - 3. **Goal**:
 - **Event**: the name of an event, for example \`purchase\`.
 - **Funnel**: 2 to 10 steps, one event per line. A user converts by going through the steps in order after their exposure.
@@ -35,6 +35,20 @@ const guide: Guide = {
 The experiment is created as a **Draft**. **Start** moves it to **Running** and sets the start date: only exposures from that moment count. Any member role or higher can create and start an experiment. The **Delete** button removes a draft or a stopped experiment, with its results; a running one must be stopped first.
 
 Example: the flag \`buy-button\` has two variants, \`control\` and \`green\`. The goal is the \`purchase\` event, the duration 14 days, the minimum effect 10%.`,
+    },
+    {
+      id: 'flag-simple',
+      title: 'Test an on/off flag',
+      body: `A flag that is only on or off cannot be compared as it is. When someone does not see the new thing, the SDK records the same whether the random draw, the targeting or a switched-off flag decided it. People left out by the targeting would wrongly count in the control group.
+
+In **New experiment**, open **A flag is missing from the list?**, choose the flag and click **Create the two-version flag**. The copy is named \`flag-name-ab\`:
+
+- everyone targeted enters the test;
+- the rollout percentage of the old flag becomes the share of the new version (50/50 if it was 0 or 100);
+- the targeting conditions are kept, excluded groups (0%) stay excluded, other per-group percentages are removed;
+- the original flag does not change.
+
+One change remains in the code: replace the reading of the old flag with \`getVariant('flag-name-ab') === 'variant'\` (same name on web and Android). Copying a production flag is reserved for owners and administrators.`,
     },
     {
       id: 'resultats',

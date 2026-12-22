@@ -22,7 +22,7 @@ const guide: Guide = {
       body: `Ouvrez [Expériences](/experiments) puis **Nouvelle expérience**.
 
 - 1. **Nom** de l'expérience.
-- 2. **Flag multivarié** : la liste n'affiche que les flags avec au moins deux variantes. Le champ « Répartition » rappelle les poids définis dans le flag ; ils se règlent dans le flag, pas ici.
+- 2. **Flag multivarié** : la liste n'affiche que les flags avec au moins deux variantes (voir ci-dessous pour un flag activé ou désactivé). Le champ « Répartition » rappelle les poids définis dans le flag ; ils se règlent dans le flag, pas ici.
 - 3. **Objectif** :
 - **Événement** : le nom d'un événement, par exemple \`purchase\`.
 - **Entonnoir** : de 2 à 10 étapes, un événement par ligne. L'utilisateur convertit s'il suit les étapes dans l'ordre après son exposition.
@@ -35,6 +35,20 @@ const guide: Guide = {
 L'expérience est créée en **Brouillon**. **Démarrer** la passe **En cours** et fixe la date de départ : seules les expositions à partir de cet instant comptent. Tout rôle membre ou supérieur peut créer et démarrer une expérience. Le bouton **Supprimer** efface un brouillon ou une expérience terminée, avec ses résultats ; une expérience en cours doit d'abord être arrêtée.
 
 Exemple : le flag \`bouton-achat\` a deux variantes, \`control\` et \`vert\`. L'objectif est l'événement \`purchase\`, la durée 14 jours, l'effet minimal 10 %.`,
+    },
+    {
+      id: 'flag-simple',
+      title: 'Tester un flag activé ou désactivé',
+      body: `Un flag qui est seulement activé ou désactivé ne peut pas être comparé tel quel. Quand quelqu'un ne voit pas la nouveauté, le SDK enregistre la même chose que la raison soit le tirage au sort, le ciblage ou un flag coupé. Les personnes exclues par le ciblage compteraient à tort dans le groupe témoin.
+
+Dans **Nouvelle expérience**, ouvrez **Un flag manque dans la liste ?**, choisissez le flag et cliquez sur **Créer la version à deux variantes**. La copie s'appelle \`nom-du-flag-ab\` :
+
+- tout le public visé entre dans le test ;
+- le pourcentage de déploiement de l'ancien flag devient la part de la nouvelle version (50/50 s'il était à 0 ou à 100) ;
+- les conditions de ciblage sont reprises, les groupes exclus (0 %) le restent, les autres pourcentages par groupe sont retirés ;
+- le flag d'origine ne change pas.
+
+Il reste un changement dans le code : remplacez la lecture de l'ancien flag par \`getVariant('nom-du-flag-ab') === 'variant'\` (même nom sur le web et sur Android). La copie d'un flag de production est réservée aux propriétaires et administrateurs.`,
     },
     {
       id: 'resultats',
