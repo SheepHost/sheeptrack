@@ -230,6 +230,7 @@ export const inviteErrorKey = (err: unknown): string => {
     .code { margin: var(--sp-3) 0 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
     .scroll { overflow-x: auto; } .card { min-width: 0; }
     /* Nine sections do not fit a phone or a narrow tablet: a list names them all, where a strip would hide most of them. */
+    .wide st-segmented { grid-auto-columns: auto; } /* columns sized to their labels: equal ones pushed "Plan" out of a 1440px screen in English */
     .narrow { display: none; } @media (max-width: 900px) { .wide { display: none; } .narrow { display: block; justify-self: stretch; } }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }

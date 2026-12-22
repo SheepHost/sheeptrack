@@ -61,6 +61,8 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
               <p class="small muted">{{ t('consent.gpcHint') }}</p>
               <div class="row"><st-toggle [label]="t('consent.exempt')" [checked]="cc.settings.exempt_analytics" (checkedChange)="setSettings({ exempt_analytics: $event })" /> <span>{{ t('consent.exempt') }}</span></div>
               <p class="small muted">{{ t('consent.exemptHint') }}</p>
+              <details class="exempt small"><summary>{{ t('consent.exempt.more') }}</summary>
+                <ul><li>{{ t('consent.exempt.measured') }}</li><li>{{ t('consent.exempt.waits') }}</li><li>{{ t('consent.exempt.stops') }}</li><li>{{ t('consent.exempt.duties') }}</li></ul></details>
               @if (!cc.settings.enabled && !cc.settings.exempt_analytics) { <p class="warn small" role="status">{{ t('consent.offNoExempt') }}</p> }
               @if (cc.settings.exempt_analytics && longRetention(); as days) {
                 <p class="warn small" role="status" data-testid="exempt-retention">{{ t('consent.exemptRetention', { days, max: exemptMax }) }}
@@ -150,6 +152,7 @@ const FALLBACK = { primary: '#007c80', background: '#ffffff', text: '#000000' };
     <st-confirm-sheet [(open)]="confirmPublish" [title]="t('consent.publishTitle')" [message]="t('consent.publishMsg', { v: state()?.working?.version ?? 0 })" [confirmLabel]="t('consent.publish')" (confirmed)="publish()" />
   `,
   styles: `
+    .exempt summary { cursor: pointer; display: flex; align-items: center; min-height: var(--hit); font-weight: 560; } .exempt ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--sp-2); color: var(--text-2); max-width: 70ch; }
     /* Two columns follow the width the editor really has (sidebar included), not the viewport */
     :host { display: block; container-type: inline-size; } :host([hidden]) { display: none; }
     .layout { display: grid; gap: var(--sp-5); grid-template-columns: minmax(0, 1fr); align-items: start; }
