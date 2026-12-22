@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
+import type { RevenueSetting } from './api-analytics';
 import { Me } from './models';
 
 export type Env = 'prod' | 'dev';
@@ -72,7 +73,7 @@ export class FlagsApi {
 }
 
 // ---------- experiments ----------
-export interface ExperimentGoal { kind: 'event' | 'funnel'; event?: string; steps?: { event: string }[]; windowSeconds?: number; alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }
+export interface ExperimentGoal { kind: 'event' | 'funnel' | 'revenue'; event?: string; /** `revenue` goal: the project's setting when the experiment was created, in the one currency it compares. */ revenue?: RevenueSetting & { currency: string }; steps?: { event: string }[]; windowSeconds?: number; alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }
 export interface Experiment {
   id: string; projectId: string; flagId: string | null; name: string; goal: ExperimentGoal; status: 'draft' | 'running' | 'stopped';
   startedAt: string | null; endedAt: string | null; createdAt: string; flag?: { id: string; key: string; environment: Env; variants?: FlagVariant[] | null } | null;
@@ -85,8 +86,19 @@ export interface ExperimentAnalysis {
   /** `mismatch`: the exposures do not follow the weights of the flag, the results cannot be trusted. */
   sampleRatio?: { expected: Record<string, number>; mismatch: boolean } | null;
 }
-export interface ExperimentResults { status: string; frozen: boolean; analysis: ExperimentAnalysis | null; flagKey?: string; from?: string; to?: string; winner?: string | null; shipped?: boolean; note?: string }
-export interface NewExperiment { name: string; flagId: string; goal: { kind: 'event' | 'funnel'; event?: string; steps?: { event: string }[] }; hypothesis?: string; durationDays?: number; mde?: number; alpha?: number }
+/** Welch's t-test on the revenue per exposed person; `ci` is the interval of `diff`. */
+export interface RevenueComparison {
+  diff: number; relativeLift: number | null; t: number; df: number; pValue: number; ci: [number, number]; relativeCi: [number, number] | null;
+  /** False: fewer than `minBuyersPerVariant` buyers on one side, never significant. */ reliable: boolean; significant: boolean;
+}
+export interface RevenueVariantResult { variant: string; exposed: number; buyers: number; revenue: number; perUser: number; stdDev: number; comparison: RevenueComparison | null }
+export interface RevenueAnalysis {
+  currency: string; control: string; alpha: number; alphaPerComparison: number; variants: RevenueVariantResult[]; mde: number; minSampleSizePerVariant: number | null; sampleSizeReached: boolean;
+  minBuyersPerVariant: number; significant: boolean; reliable: boolean; sampleRatio: { expected: Record<string, number>; mismatch: boolean } | null; leader: string | null;
+  otherCurrencies: { currency: string | null; purchases: number }[];
+}
+export interface ExperimentResults { status: string; frozen: boolean; analysis: ExperimentAnalysis | null; /** Set in place of `analysis` when the goal is revenue. */ revenue?: RevenueAnalysis | null; flagKey?: string; from?: string; to?: string; winner?: string | null; shipped?: boolean; note?: string }
+export interface NewExperiment { name: string; flagId: string; goal: { kind: 'event' | 'funnel' | 'revenue'; event?: string; steps?: { event: string }[]; currency?: string }; hypothesis?: string; durationDays?: number; mde?: number; alpha?: number }
 
 @Injectable({ providedIn: 'root' })
 export class ExperimentsApi {

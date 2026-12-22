@@ -26,9 +26,21 @@ export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdow
 export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
 export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
 
+// ---------- revenue ----------
+/** Project setting: which event is a purchase, where its amount is, and its currency (one code, or the property that holds it). */
+export interface RevenueSetting { event: string; amountProperty: string; currency?: string; currencyProperty?: string }
+/** `currency` null: amounts sent without a readable currency. */
+export interface Money { currency: string | null; amount: number }
+/** One amount per currency, refunds deducted. */
+export interface Revenue { buyers: number; purchases: number; amounts: Money[] }
+export interface RankedRevenue extends Revenue { value: string }
+export interface RevenueResult extends Revenue { configured: boolean; sources: RankedRevenue[]; campaigns: RankedRevenue[] }
+export interface RevenuePreview extends Revenue { events: number; refunds: number; ignored: number }
+export interface RevenueSuggestions { events: { name: string; count: number }[]; amounts: { key: string; count: number; likely: boolean }[]; currencies: { key: string; codes: string[] }[] }
+
 // ---------- results ----------
 export interface FunnelStep { index: number; event: string; optional: boolean; count: number; reached: number; conversionFromPrevious: number | null; conversionFromFirst: number; dropOff: number; medianSecondsFromFirst: number | null }
-export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number; medianConversionSeconds: number | null }
+export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number; medianConversionSeconds: number | null; /** Purchases of the people who reached the last step; absent when revenue is not set up. */ revenue?: Revenue }
 export interface FunnelResult { order: 'strict' | 'loose'; windowSeconds: number; groups: FunnelGroup[]; previous?: { groups: FunnelGroup[] } }
 export interface DroppedUser { distinctId: string; sessionId: string | null; lastEventAt: string }
 export interface DroppedResult { total: number; users: DroppedUser[] }
@@ -44,7 +56,7 @@ export interface StickinessResult { interval: string; periodLength: number; tota
 export interface CorrelationItem { kind: 'property' | 'event'; key: string; value?: string; successWith: number; successWithout: number; failureWith: number; failureWithout: number; oddsRatio: number | null; correlation: 'success' | 'failure' }
 /** `propertiesWithheld`: the member's custom role hides personal data, so only event items came back. */
 export interface CorrelationResult { successUsers: number; failureUsers: number; items: CorrelationItem[]; propertiesWithheld?: boolean }
-export interface AttributionResult { conversions: number; rows: { label: string; firstTouch: number; lastTouch: number }[] }
+export interface AttributionResult { conversions: number; rows: { label: string; firstTouch: number; lastTouch: number; /** Absent when revenue is not set up. */ revenue?: { first: Revenue; last: Revenue } }[] }
 
 export interface Cohort { id: string; name: string; kind: 'dynamic' | 'static'; definition: CohortDefinition | null; lastComputedAt: string | null; createdAt: string; memberCount?: number }
 export interface CohortRule { type: 'person' | 'event'; key?: string; op?: PropOp | 'gt' | 'gte' | 'eq' | 'lte' | 'lt'; value?: unknown; event?: string; countOp?: 'gte' | 'gt' | 'eq' | 'lte' | 'lt'; count?: number; days?: number; properties?: PropFilter[] }
@@ -97,6 +109,8 @@ export class AnalyticsApi {
 
   run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${seg(type)}`), body); }
   dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
+  revenuePreview(project: string, body: RevenueSetting) { return this.http.post<RevenuePreview>(this.p(project, '/analytics/revenue/preview'), body); }
+  revenueSuggestions(project: string, event?: string) { return this.http.get<RevenueSuggestions>(this.p(project, '/analytics/revenue/suggestions'), { params: event ? { event } : {} }); }
   /** Event names for autocompletion, cached per project. A failure gives no suggestions this time but is not cached: the next call asks again. */
   eventNames(project: string): Promise<string[]> {
     const hit = this.names.get(project);

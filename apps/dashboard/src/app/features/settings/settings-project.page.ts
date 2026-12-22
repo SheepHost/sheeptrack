@@ -15,6 +15,7 @@ import { Textarea } from './textarea';
 import { SettingsNoProject } from './no-project';
 import { SettingsRetention } from './settings-retention';
 import { SettingsGithub } from './settings-github';
+import { SettingsRevenue } from './settings-revenue';
 
 const DEFAULT_LEVELS: LogLevel[] = ['warn', 'error'];
 /** Stored value for the console levels: left absent while it matches the SDK default, so an untouched project stays untouched. */
@@ -32,7 +33,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
 
 @Component({
   selector: 'st-settings-project-page',
-  imports: [SettingsNoProject, SettingsRetention, SettingsGithub, Button, ConfirmSheet, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
+  imports: [SettingsNoProject, SettingsRetention, SettingsRevenue, SettingsGithub, Button, ConfirmSheet, Input, SegmentedControl, Select, Skeleton, Textarea, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -97,6 +98,7 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
           <st-settings-retention />
 
           @if (canEdit()) {
+            <st-settings-revenue />
             <st-settings-github />
             <section class="card stack">
               <h2>{{ t('settings.danger') }}</h2>

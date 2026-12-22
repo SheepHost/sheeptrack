@@ -68,6 +68,8 @@ const scope = { orgId, projectId, tz: 'Europe/Paris' };
 const filters = { from: new Date(Date.now() - DAYS * 86400_000), to: new Date() };
 const steps = ['view_item', 'add_to_cart', 'checkout', 'purchase'].map((event) => ({ event }));
 
+const revenue = { event: 'purchase', amountProperty: 'value', currency: 'EUR' };
+
 const cases = {
   'trends (1 series + breakdown, day)': () => store.trends(scope, { filters, interval: 'day', series: [{ id: 'A', event: '$pageview', math: 'unique' }], breakdown: { property: 'country' } }),
   'trends (3 series, day)': () => store.trends(scope, { filters, interval: 'day', series: [{ id: 'A', event: '$pageview', math: 'unique' }, { id: 'B', event: 'purchase' }, { id: 'C', event: 'view_item', math: 'p90', property: 'value' }] }),
@@ -81,6 +83,14 @@ const cases = {
   'lifecycle (day)': () => store.lifecycle(scope, { filters, interval: 'day' }),
   'stickiness (day)': () => store.stickiness(scope, { filters, interval: 'day' }),
   'web analytics': () => store.web(scope, { filters }),
+  'revenue by source (purchase)': () => store.revenue(scope, filters, revenue),
+  'revenue by source (10x the purchases)': () => store.revenue(scope, filters, { ...revenue, event: 'add_to_cart' }),
+  'revenue, funnel (strict, breakdown)': () => store.funnel(scope, { filters, steps, windowSeconds: 7 * 86400, breakdown: { property: 'utm_source' }, revenue }),
+  'revenue, funnel (loose, breakdown)': () => store.funnel(scope, { filters, steps, windowSeconds: 7 * 86400, order: 'loose', breakdown: { property: 'utm_source' }, revenue }),
+  'attribution (purchase, source)': () => store.attribution(scope, { filters, conversionEvent: 'purchase', dimension: 'source' }),
+  'revenue, attribution (checkout, source)': () => store.attribution(scope, { filters, conversionEvent: 'checkout', dimension: 'source', revenue }),
+  'revenue, preview of a setting': () => store.revenuePreview(scope, filters, revenue),
+  'revenue, suggestions': () => store.revenueSuggestions(scope, filters, 'purchase'),
 };
 
 const p = (xs, q) => xs.slice().sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(q * xs.length) - 1)];

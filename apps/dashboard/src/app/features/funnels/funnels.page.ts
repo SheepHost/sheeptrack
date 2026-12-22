@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { AnalyticsApi, FunnelResult, toQueryFilters } from '../../core/api-analytics';
+import { AnalyticsApi, FunnelResult, Money, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
@@ -16,11 +16,14 @@ import { eventLabel, groupLabel } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
+import { MoneyList } from '../revenue/money';
+import { RevenueInvite } from '../revenue/revenue-invite';
+import { moneyText } from '../revenue/revenue.logic';
 
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
+  imports: [ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink, MoneyList, RevenueInvite],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -86,7 +89,12 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
               <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
               <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" [suffix]="i18n.pctSign()" [delta]="delta()" />
               <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
+              @if (grp.revenue; as r) {
+                <div class="med" data-test="funnel-revenue"><span class="small muted">{{ t('funnels.revenue') }}</span><span class="v num" [class.many]="r.amounts.length > 1"><st-money [amounts]="r.amounts" [round]="true" /></span>
+                  <span class="small muted num">{{ t('funnels.buyers', { n: fmt(r.buyers) }) }}</span></div>
+              }
             </div>
+            @if (grp.revenue) { <p class="small muted under">{{ t('funnels.revenueRule') }}</p> } @else { <st-revenue-invite class="card-gap" /> }
 
             <section class="card" [attr.aria-label]="t('nav.funnels')">
               <ul class="bars">
@@ -112,7 +120,9 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
             </section>
 
             @if ((res()?.groups?.length ?? 0) > 1) {
-              <st-table [columns]="groupCols()" [rows]="groupRows()" [caption]="t('funnels.breakdown')" csvName="funnel-breakdown" />
+              <st-table [columns]="groupCols()" [rows]="groupRows()" [stack]="!!g()?.revenue" [caption]="t('funnels.breakdown')" csvName="funnel-breakdown">
+                <ng-template #stCell let-row let-col="col">@if (col.key === 'revenue') { <st-money [amounts]="row.amounts" /> } @else { {{ row[col.key] }} }</ng-template>
+              </st-table>
             }
           }
         </st-analysis-state>
@@ -164,6 +174,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
     .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }
+    .med .v.many { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); } .under { margin: var(--sp-2) 0 0; }
     .groups { display: grid; gap: var(--sp-3); overflow-x: auto; }
     .bars { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-3); }
     .bar { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(80px, 200px) 1fr minmax(96px, auto); gap: var(--sp-3); align-items: center; width: 100%; min-height: var(--hit); cursor: pointer; border-radius: var(--r-control); padding: var(--sp-1) var(--sp-2); }
@@ -228,8 +239,9 @@ export class FunnelsPage {
   protected readonly groupCols = computed(() => [
     { key: 'name', label: (this.pd.allowed() && this.draft().breakdown) || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
+    ...(this.g()?.revenue ? [{ key: 'buyers', label: this.t('overview.buyers'), num: true }, { key: 'revenue', label: this.t('funnels.revenue'), num: true, value: (r: { amounts: Money[] }) => moneyText(r.amounts, this.i18n.money) }] : []),
   ]);
-  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: groupLabel(this.t, x.breakdown), entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: groupLabel(this.t, x.breakdown), entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds), buyers: x.revenue?.buyers ?? 0, amounts: x.revenue?.amounts ?? [] })));
 
   // Not a computed: read again on reload, so a "last hour" range starts from the current time.
   private readonly dreq = () => {

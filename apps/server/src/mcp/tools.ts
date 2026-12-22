@@ -21,7 +21,7 @@ import type { ModuleGate } from '../modules/gate.js';
 import type { SessionSummarizer } from '../modules/session-summarizer.js';
 import { redact, redactName } from '../core/timeline.js';
 import { PATHS_DEFAULT_LIMIT, PATHS_MAX_LIMIT } from '../analytics/sql/paths.js';
-import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressSmallGroups } from './mask.js';
+import { checkValueProperty, maskPathsResult, maskWebResult, pathPattern, scrubFields, suppressFewBuyers, suppressSmallGroups } from './mask.js';
 import { RESULT_TOOLS } from './results.js';
 
 /** What a tool may touch: the existing services, scoped to the key's tenant. */
@@ -205,13 +205,13 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'query_funnel', write: false, resource: 'analytics',
-    description: 'Conversion between 2 to 10 ordered events (users reaching each step).',
+    description: 'Conversion between 2 to 10 ordered events (users reaching each step). When the project has set up revenue, each group also carries revenue: { buyers, purchases, amounts } of the people who reach the last step. Amounts are null for fewer than 5 buyers or several currencies.',
     input: {
       steps: z.array(z.object({ event })).min(2).max(10),
       windowSeconds: z.number().int().min(1).max(90 * 86400).optional().describe('Conversion window from the first step (default 14 days)'),
       order: z.enum(['strict', 'loose']).optional(), filters,
     },
-    run: async (ctx, a) => codeFields(await analysis(ctx, 'funnel', a)),
+    run: async (ctx, a) => codeFields(suppressFewBuyers(await analysis(ctx, 'funnel', a))),
   },
   {
     name: 'query_retention', write: false, resource: 'analytics',
@@ -260,10 +260,10 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'get_experiment_results', write: false, resource: 'experiments',
-    description: 'Without experimentId: the experiments of the project. With it: per-variant exposures, conversions, significance and probability of being best.',
+    description: 'Without experimentId: the experiments of the project. With it: per-variant exposures, conversions, significance and probability of being best. An experiment on revenue has analysis: null and its figures in revenue instead: exposed people, buyers, revenue per exposed person and the comparison with the control (Welch\'s t-test); the amounts of a variant with fewer than 5 buyers are null.',
     input: { experimentId: z.uuid().optional() },
     run: async (ctx, a) => a.experimentId
-      ? codeFields(await ctx.experiments.results(ctx.t.orgId, ctx.t.projectId, a.experimentId))
+      ? codeFields(suppressFewBuyers(await ctx.experiments.results(ctx.t.orgId, ctx.t.projectId, a.experimentId)))
       : (await ctx.experiments.list(ctx.t.orgId, ctx.t.projectId)).map((e) => ({ id: e.id, name: text(e.name), status: e.status, flagKey: e.flag?.key ? code(e.flag.key) : null, startedAt: e.startedAt, endedAt: e.endedAt })),
   },
   {

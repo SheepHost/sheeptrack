@@ -4,7 +4,7 @@
 export interface Arm { variant: string; exposed: number; converted: number }
 
 // ---------- special functions ----------
-function lgamma(x: number): number {
+export function lgamma(x: number): number {
   const c = [76.18009172947146, -86.50532032941678, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5];
   let y = x, t = x + 5.5;
   t -= (x + 0.5) * Math.log(t);

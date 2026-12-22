@@ -46,6 +46,19 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 
 An optional step never changes who reaches the required steps: they are matched as if the optional steps were not there. An optional step counts as done (`count`) only when the user did it in order: after the previous step they went through and before the next required step, inside the conversion window. The next required step is the user's first event of it after the previous required step, the same event that counts for that step. A user who never reaches the next required step has done the optional step when it happened after the previous one, inside the window. An optional event done after the next required step is ignored, and the user still goes on (with `a`, `c`, `b` and with `a`, `c`, `b`, `c` the user reaches `c` and skips `b`). Several optional steps in a row are matched in their order, earliest event first. `reached` of an optional step is the number of users who reached the step before it. In loose order an optional step counts when the user did it at all, at any time, once they reached the step before it.
 
+### Revenue
+
+`PATCH /projects/{id}` takes `revenue: { event, amountProperty, currency }`, or `currencyProperty` in place of `currency` when each purchase carries its own code; `null` turns it off. The setting is replaced as a whole and needs the `manage_project` capability. Two routes with the same capability help to fill it in: `GET /analytics/revenue/suggestions` lists the events of the last 30 days whose name looks like a purchase and, with `?event=`, the numeric properties and the currencies seen in it; `POST /analytics/revenue/preview` answers with what a setting would give over the last 30 days.
+
+Once it is set:
+
+- each group of `POST /analytics/funnel` has `revenue: { buyers, purchases, amounts }`: the purchases of the people who reach the last step, from their first step to the end of the conversion window;
+- each row of `POST /analytics/attribution` has `revenue.first` and `revenue.last`;
+- `POST /analytics/revenue` gives buyers and revenue in total, per source and per campaign. A purchase counts for the last visit that came from somewhere, up to 30 days before it;
+- an experiment accepts `goal: { kind: 'revenue' }` (with `currency` when it comes from a property). `GET .../results` then has `analysis: null` and `revenue`: revenue per exposed person, compared with Welch's t-test. People who bought nothing count as zero. There is no verdict under 30 buyers in a variant. The experiment keeps the setting it was created with.
+
+`amounts` has one entry per currency; amounts in different currencies are never added together, and `currency: null` holds those whose currency could not be read. An amount is a JSON number or a string that is only a number (`"19.90"`); anything else is left out. Negative amounts are refunds: they are deducted, and do not make a buyer. Dashboard widgets, share links and scheduled reports do not carry revenue. Over MCP, amounts of fewer than 5 buyers or in several currencies are null.
+
 ### Size limits of an analysis
 
 `filters.lastDays: n` covers today and the `n - 1` days before, from midnight in the project's time zone up to now; `lastDays: 1` is the last 24 hours. `compare: true` answers with the same days shifted back, up to the same time of day while the period is still running. A period is at most 400 days.

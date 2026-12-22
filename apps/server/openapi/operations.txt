@@ -60,6 +60,7 @@ POST /api/v1/projects/{projectId}/analytics/funnel/dropped analyticsDropped [ana
 POST /api/v1/projects/{projectId}/analytics/lifecycle analyticsLifecycle [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/paths analyticsPaths [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/retention analyticsRetention [analytics:read|read]
+POST /api/v1/projects/{projectId}/analytics/revenue analyticsRevenue [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/stickiness analyticsStickiness [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/trends analyticsTrends [analytics:read|read]
 POST /api/v1/projects/{projectId}/analytics/web analyticsWeb [analytics:read|read]

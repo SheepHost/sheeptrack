@@ -19,6 +19,11 @@ describe('experiments model', () => {
     expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', event: 'buy', mde: '2,5' }).body?.mde).toBe(0.025); // decimal comma
     expect(buildExperiment({ ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'funnel', steps: 'one' }).errors['steps']).toBe('steps');
   });
+  it('a revenue goal carries its currency, and cannot be created without one', () => {
+    const f = { ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'revenue' as const };
+    expect(buildExperiment(f).errors).toEqual({ currency: 'currency' });
+    expect(buildExperiment({ ...f, currency: 'EUR', event: 'ignored' }).body?.goal).toEqual({ kind: 'revenue', currency: 'EUR' });
+  });
   it('scales the forest plot around zero', () => {
     const f = forest(a);
     expect(f.zero).toBe(0);

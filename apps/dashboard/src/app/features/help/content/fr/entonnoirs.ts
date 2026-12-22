@@ -41,6 +41,7 @@ Le résultat se met à jour à chaque changement. Chaque utilisateur est compté
       body: `- **Entrés** : utilisateurs ayant fait l'étape 1. **Convertis** : ceux qui ont fait la dernière. **Conversion** : le rapport des deux. **Temps médian de conversion** : durée médiane entre la première et la dernière étape.
 - Chaque barre montre le nombre d'utilisateurs de l'étape et leur part de l'étape 1. La zone hachurée est la part perdue depuis l'étape précédente. Sous la barre : perte en nombre et en pourcentage, puis temps médian depuis l'étape 1.
 - Avec une répartition, un sélecteur choisit le groupe affiché et un tableau compare les groupes (5 valeurs au maximum, \`(none)\` pour les événements sans la propriété).
+- **Revenu** et **Acheteurs** s'affichent quand le projet dit quel événement est un achat : voir [Revenu](/help/revenu).
 - **Cliquez sur une étape (à partir de la 2) pour lister les utilisateurs perdus avant elle** : identifiant, dernier événement et lien « Ouvrir le replay » vers leur dernière session. C'est le moyen le plus rapide de comprendre un décrochage. Le replay n'existe que si la session a été enregistrée : voir Replays.
 - Le tableau de pertes se charge par pages de 100 (« Charger plus »).`,
     },

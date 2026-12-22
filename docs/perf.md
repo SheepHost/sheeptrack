@@ -22,6 +22,22 @@ Measurement machine: 12 cores, 15 GB, PostgreSQL 17 in Docker, shared with other
 | Stickiness | 2638 / 2671 | 782 / 1056 | 882 / 996 |
 | Web analytics | 14565 / 14609 | 2458 / 2983 | 2482 / 3650 |
 
+### Revenue (December 2026)
+
+Measured apart, on a project of 1.19 M events over 30 days with 5,847 purchases (p50 / p95 in ms, loaded machine):
+
+| Query | Time |
+|---|---|
+| Revenue by source and campaign | 513 / 549 (2547 / 2671 with 71,000 purchases) |
+| Strict funnel + breakdown + revenue | 1139 / 1404 (1238 / 1386 without revenue) |
+| Loose funnel + revenue | 1241 / 1719 |
+| Attribution of purchases + revenue | 1352 / 1518 (1428 / 1612 before, without revenue) |
+| Attribution of 24,000 conversions + revenue | 5090 / 6501 (3586 / 3817 before, without revenue) |
+| Preview of a setting, suggestions | 32 / 39, 48 / 50 |
+
+Purchases are read through the `(project_id, name, ts)` index, for the period only. The touches of a buyer are found with index walks of one row
+(`LIMIT 1`, one per raw id) instead of a join over every page view. The overview asks for revenue in its own request, so its other figures do not wait for it.
+
 Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative time across its queries); see "Remaining work".
 
 ## What changed

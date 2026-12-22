@@ -18,6 +18,12 @@ import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
 import { defaultContent } from '../consent/consent.lib.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
+/** Columns written from the DTO: a JSON column is emptied with DbNull, `null` alone is refused by Prisma. */
+const jsonFields = (d: UpdateProjectDto) => ({
+  settings: d.settings as object | undefined,
+  revenue: d.revenue === undefined ? undefined : d.revenue === null ? Prisma.DbNull : { ...d.revenue } as object,
+});
+
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
 
 @ApiTags('projects')
@@ -74,7 +80,7 @@ export class ProjectsController {
         throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): upgrade to Premium from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
       }
       const created = await tx.project.create({
-        data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+        data: { ...dto, ...jsonFields(dto), organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
       });
       // A new project starts with the CNIL-aligned consent banner already published (version 1): it can be edited afterwards, and a visitor
       // is never tracked beyond the strictly necessary before choosing. consent_configs is under RLS, so the transaction needs the org first.
@@ -103,7 +109,7 @@ export class ProjectsController {
   @Patch(':projectId')
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
     await this.assertTimeZone(dto.timezone);
-    const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
+    const project = await this.prisma.project.update({ where: { id }, data: { ...dto, ...jsonFields(dto) } });
     // The ingestion front door caches the key's project for 30 s: an origin just added (or removed) must count at once, not after a refused install check.
     this.ingest.forgetKeys(project.publicKey, project.previousPublicKey);
     this.ingest.invalidate(id);

@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { registerDecorator, ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 import { PROP_OPS, UNITS, propFilterError, type PropOp, type Unit } from './sql/common.js';
+import { isCurrencyCode, type RevenueSpec } from './sql/revenue.js';
 import { MATHS, type MathKind } from './sql/trends.js';
 
 /** The operand must suit the operator of its filter (see propFilterError): required except for set / not_set, a finite number for comparisons. */
@@ -117,6 +118,31 @@ export class AttributionQueryDto extends WithFilters {
 }
 export class WebQueryDto extends WithFilters {
   @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: Unit;
+}
+
+// ---------- revenue ----------
+/** Exactly one of `currency` and `currencyProperty`, and a code that exists. */
+const IsCurrencyChoice = () => (target: object, propertyName: string) =>
+  registerDecorator({
+    name: 'isCurrencyChoice', target: target.constructor, propertyName,
+    validator: {
+      validate: (_v: unknown, args) => {
+        const { currency, currencyProperty } = args!.object as RevenueSpec;
+        return currencyProperty === undefined ? isCurrencyCode(currency) : currency === undefined;
+      },
+      defaultMessage: () => 'give either currency (an ISO 4217 code such as EUR) or currencyProperty, not both',
+    },
+  });
+/** Which event is a purchase, where its amount is, and in which currency. */
+export class RevenueSettingDto implements RevenueSpec {
+  @ApiProperty({ example: 'purchase', description: 'Event sent for each purchase' }) @IsString() @IsNotEmpty() @MaxLength(200) event: string;
+  @ApiProperty({ example: 'amount', description: 'Property of that event holding the amount: a number, or a string that is one ("19.90"). Anything else is ignored; a negative amount is a refund' }) @IsString() @Length(1, 200) amountProperty: string;
+  @ApiPropertyOptional({ example: 'EUR', description: 'ISO 4217 code of every amount. Give this or currencyProperty' }) @IsCurrencyChoice() currency?: string;
+  @ApiPropertyOptional({ example: 'currency', description: 'Property of the event holding the ISO 4217 code. Amounts of different currencies are never added together' }) @IsOptional() @IsString() @Length(1, 200) currencyProperty?: string;
+}
+export class RevenueQueryDto extends WithFilters {}
+export class RevenueSuggestionsQueryDto {
+  @ApiPropertyOptional({ description: 'Also list the properties of this event that can hold the amount or the currency' }) @IsOptional() @IsString() @IsNotEmpty() @MaxLength(200) event?: string;
 }
 
 /** Optional period of a query-string endpoint; each endpoint picks its own default window. */

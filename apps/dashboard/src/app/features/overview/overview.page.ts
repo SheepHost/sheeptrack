@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
 import { GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { mediaQuery } from '../../core/media';
 import { Workspace } from '../../core/workspace';
 import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
 import { Button, Column, EmptyState, Icon, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table } from '../../ui';
@@ -15,6 +16,11 @@ import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { funnelLink } from '../funnels/funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { SeriesChart } from '../analytics-shared/series-chart';
+import { AnalyticsApi, RankedRevenue, RevenueResult } from '../../core/api-analytics';
+import { MoneyList } from '../revenue/money';
+import { RevenueInvite } from '../revenue/revenue-invite';
+import { moneyText, withRevenue } from '../revenue/revenue.logic';
+import { firstValueFrom } from 'rxjs';
 
 /** How many of the latest sessions the overview lists. */
 const RECENT = 5;
@@ -26,7 +32,7 @@ const RECENT = 5;
  */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, NgTemplateOutlet, SeriesChart, LoadError, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, NgTemplateOutlet, SeriesChart, LoadError, MoneyList, RevenueInvite, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -122,6 +128,7 @@ const RECENT = 5;
           }
         </div></div>
 
+        <st-revenue-invite />
         <div class="tops">
           @for (top of tops().slice(1); track top.key) { <ng-container [ngTemplateOutlet]="topCard" [ngTemplateOutletContext]="{ $implicit: top }" /> }
         </div>
@@ -141,7 +148,7 @@ const RECENT = 5;
             <st-select class="pick pu" [chip]="true" [hideLabel]="true" [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
           }
         </header>
-        <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
+        <st-table [columns]="top.columns" [rows]="top.rows" [stack]="phone() && hasMoney() && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
           <ng-template #stCell let-row let-col="col">
             @if (col.key === 'value' && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) { <st-source-icon [label]="row.label" [campaign]="top.key === 'utm'" /> }
             @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
@@ -151,9 +158,13 @@ const RECENT = 5;
                 <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })" [title]="t('nav.heatmaps')"><st-icon [icon]="icons.heatmap" [size]="16" /></a>
                 <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })" [title]="t('overview.funnel')"><st-icon [icon]="icons.funnel" [size]="16" /></a>
               </span>
-            } @else { {{ row[col.key] }} }
+            } @else if (col.key === 'revenue') { <st-money [amounts]="row.amounts" /> }
+            @else { {{ row[col.key] }} }
           </ng-template>
         </st-table>
+        @if (hasMoney() && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) {
+          @if (revenue.error()) { <st-load-error (retry)="revenue.reload()" /> } @else { <p class="small muted">{{ t('overview.revenueRule') }}</p> }
+        }
       </section>
     </ng-template>
   `,
@@ -262,6 +273,7 @@ export class OverviewPage {
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
+  private readonly analytics = inject(AnalyticsApi);
   protected readonly ws = inject(Workspace);
 
   protected readonly refreshIcon = RefreshCw;
@@ -311,7 +323,17 @@ export class OverviewPage {
     },
   });
 
-  protected refresh(): void { this.data.reload(); this.recent.reload(); }
+  /** Buyers and revenue per source and campaign, asked only when the project says what a purchase is. Loaded apart: it takes longer than the visits. */
+  /** Phones: with buyers and revenue the table is wider than the screen, so its rows become blocks. */
+  protected readonly phone = mediaQuery('(max-width: 560px)');
+  protected readonly hasMoney = computed(() => !!this.ws.project()?.revenue);
+  protected readonly revenue = resource({
+    params: () => { const s = this.scope(), setting = this.ws.project()?.revenue; return s && setting ? { ...s, setting } : undefined; },
+    loader: ({ params: { project, tz, range, from, to, env, version } }) =>
+      firstValueFrom(this.analytics.run<RevenueResult>(project, 'revenue', { filters: ObserveApi.filters(rangeBounds({ range, from, to }, new Date(), tz), env, version) })),
+  });
+
+  protected refresh(): void { this.data.reload(); this.recent.reload(); this.revenue.reload(); }
 
   protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series?.[2]?.total; });
   protected readonly received = everReceived(this.empty);
@@ -365,11 +387,12 @@ export class OverviewPage {
 
   /** Bounce rate and average session length: details of the session count, not tiles of their own. */
   protected readonly details = computed(() => {
-    const w = valueOf(this.data)?.web;
+    const w = valueOf(this.data)?.web, money = this.hasMoney() ? valueOf(this.revenue) : undefined;
     if (!w) return '';
     return [
       w.bounceRate === null ? '' : `${this.t('overview.bounce')} ${this.i18n.pct(w.bounceRate, 0)}`,
       w.avgSessionSeconds === null ? '' : `${this.t('overview.avg')} ${fmtDuration(w.avgSessionSeconds * 1000)}`,
+      ...(money ? [`${this.t('overview.buyers')} ${this.i18n.number(money.buyers)}`, `${this.t('overview.revenue')} ${moneyText(money.amounts, this.i18n.money)}`] : []),
     ].filter(Boolean).join(' · ');
   });
 
@@ -414,12 +437,24 @@ export class OverviewPage {
     return (r ?? []).map((x) => ({ label: label(x.value), visitors: this.i18n.number(x.visitors), pageviews: this.i18n.number(x.pageviews), share: Math.min(1, Math.max(0, x.pageviews / max)) }));
   };
 
+  /** The same columns and rows with the buyers and the revenue. The page views give way to them on a narrow card. */
+  private readonly moneyCols = (first: string): Column[] => (this.hasMoney()
+    ? [...this.cols(first).map((c): Column => (c.key === 'pageviews' ? { ...c, narrow: 'hide' } : c)), { key: 'buyers', label: this.t('overview.buyers'), num: true }, { key: 'revenue', label: this.t('overview.revenue'), num: true }]
+    : this.cols(first));
+  private readonly moneyRows = (r: Ranked[] | undefined, revenue: RankedRevenue[] | undefined) => {
+    if (!this.hasMoney()) return this.rows(r);
+    const n = (v: number | null) => (v === null ? '-' : this.i18n.number(v)), loaded = !!revenue;
+    // "(none)" and "(direct)" are not campaigns; the visits without a source are "(direct)" in both lists.
+    return withRevenue(r ?? [], revenue ?? [], ['(none)', ...(revenue === valueOf(this.revenue)?.campaigns ? ['(direct)'] : [])])
+      .map((x) => ({ label: x.value, visitors: n(x.visitors), pageviews: n(x.pageviews), share: 0, buyers: x.revenue ? this.i18n.number(x.revenue.buyers) : loaded ? '0' : '-', amounts: x.revenue?.amounts ?? [] }));
+  };
+
   protected readonly tops = computed(() => {
-    const w = valueOf(this.data)?.web, lang = this.i18n.lang();
+    const w = valueOf(this.data)?.web, lang = this.i18n.lang(), money = valueOf(this.revenue), campaigns = this.utm() === 'campaigns';
     return [
       { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, nowrap: true }], rows: this.rows(w?.pages) },
-      { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
-      { key: 'utm', title: this.t('overview.utm'), columns: this.cols(this.t('overview.utm.' + this.utm())), rows: this.rows(w?.[this.utm()]) },
+      { key: 'sources', title: this.t('overview.sources'), columns: this.moneyCols(this.t('overview.source')), rows: this.moneyRows(w?.sources, money?.sources) },
+      { key: 'utm', title: this.t('overview.utm'), columns: (campaigns ? this.moneyCols : this.cols)(this.t('overview.utm.' + this.utm())), rows: campaigns ? this.moneyRows(w?.campaigns, money?.campaigns) : this.rows(w?.[this.utm()]) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },
     ];

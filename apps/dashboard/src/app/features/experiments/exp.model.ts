@@ -2,8 +2,8 @@
 import { parseDecimal } from '../../core/forms';
 import type { ExperimentAnalysis, FlagVariant, NewExperiment } from '../../core/api-product';
 
-export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string }
-export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10' });
+export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel' | 'revenue'; event: string; steps: string; /** Of a revenue goal; empty while it cannot be used. */ currency: string; hypothesis: string; durationDays: string; mde: string }
+export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', currency: '', hypothesis: '', durationDays: '14', mde: '10' });
 
 export const parseSteps = (text: string): string[] => text.split('\n').map((s) => s.trim()).filter(Boolean);
 
@@ -15,6 +15,8 @@ export function buildExperiment(f: ExpForm): { body?: NewExperiment; errors: Rec
   const goal: NewExperiment['goal'] = { kind: f.kind };
   if (f.kind === 'event') {
     if (!f.event.trim()) errors['event'] = 'required'; else goal.event = f.event.trim();
+  } else if (f.kind === 'revenue') {
+    if (!f.currency) errors['currency'] = 'currency'; else goal.currency = f.currency;
   } else {
     const steps = parseSteps(f.steps);
     if (steps.length < 2 || steps.length > 10) errors['steps'] = 'steps'; else goal.steps = steps.map((event) => ({ event }));
@@ -51,7 +53,7 @@ export const sampleProgress = (a: ExperimentAnalysis): number | null =>
   a.minSampleSizePerVariant && a.variants.length ? Math.min(1, Math.min(...a.variants.map((v) => v.exposed)) / a.minSampleSizePerVariant) : null; // no variant yet: Math.min() of nothing is Infinity, which read as 100 %
 
 /** Number of variants that share the threshold because each is compared with the control; 0 when there is only one (nothing to explain). */
-export const sharedComparisons = (a: ExperimentAnalysis): number => (a.alphaPerComparison && a.alphaPerComparison < a.alpha ? Math.round(a.alpha / a.alphaPerComparison) : 0);
+export const sharedComparisons = (a: Pick<ExperimentAnalysis, 'alpha' | 'alphaPerComparison'>): number => (a.alphaPerComparison && a.alphaPerComparison < a.alpha ? Math.round(a.alpha / a.alphaPerComparison) : 0);
 
 /** Exposed variants with too few conversions for the test to be trusted. */
 export const thinVariants = (a: ExperimentAnalysis): string[] => a.variants.filter((v) => v.exposed > 0 && v.frequentist?.reliable === false).map((v) => v.variant);

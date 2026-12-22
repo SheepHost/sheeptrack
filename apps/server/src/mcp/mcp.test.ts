@@ -6,7 +6,7 @@ import * as z from 'zod/v4';
 import { ANNOTATIONS_LIMIT as SERVICE_ANNOTATIONS_LIMIT } from '../dashboards/dashboards.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import { mcpCost } from './mcp.controller.js';
-import { APPROXIMATE_NOTE, MIN_GROUP, SUPPRESSED_NOTE, checkValueProperty, scrubFields, suppressSmallGroups, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
+import { APPROXIMATE_NOTE, MIN_GROUP, SUPPRESSED_NOTE, checkValueProperty, scrubFields, suppressFewBuyers, suppressSmallGroups, FEW_BUYERS_NOTE, maskPath, maskPathsResult, maskWebResult, pathPattern } from './mask.js';
 import type { Capability } from '../auth/capabilities.js';
 import { allowedTools,ANNOTATIONS_LIMIT, annotationView, cohortView, dashboardView, flagView, issueView, summaryView, TOOLS, type ToolCtx } from './tools.js';
 
@@ -519,4 +519,25 @@ test('summarize_session is built from replay events: a custom role without view_
   assert.ok(!listed(['view_replays']).includes('summarize_session'));
   assert.ok(listed(['export_data']).includes('summarize_session'));
   assert.ok(allowedTools(on, ['read', 'write']).map((t) => t.name).includes('summarize_session'), 'no custom role: unchanged');
+});
+
+test('amounts of fewer than MIN_GROUP buyers, or in several currencies, are hidden from agents', () => {
+  const group = (buyers: number, ...amounts: number[]) => ({ breakdown: null, steps: [], revenue: { buyers, purchases: buyers, amounts: amounts.map((amount, i) => ({ currency: 'C' + i, amount })) } });
+  const out = suppressFewBuyers({ groups: [group(MIN_GROUP, 50), group(MIN_GROUP - 1, 40), group(9, 10, 20), group(0, 0), group(0, -12), { steps: [] }], previous: { groups: [group(1, 5)] } }) as any;
+  assert.deepEqual(out.groups.map((g: any) => g.revenue?.amounts), [[{ currency: 'C0', amount: 50 }], null, null, [{ currency: 'C0', amount: 0 }], null, undefined], 'a lone refund is hidden too, a zero is not');
+  assert.equal(out.groups[1].revenue.buyers, MIN_GROUP - 1, 'the count stays');
+  assert.equal(out.previous.groups[0].revenue.amounts, null);
+  assert.equal(out.note, FEW_BUYERS_NOTE);
+  const plain = { groups: [{ steps: [] }] };
+  assert.deepEqual(suppressFewBuyers(plain), plain, 'nothing to hide, no note');
+
+  const v = (variant: string, buyers: number, revenue: number) => ({ variant, exposed: 100, buyers, revenue, perUser: revenue / 100, stdDev: 3, comparison: variant === 'control' ? null : { diff: 1 } });
+  const xp = (c: number, t: number) => (suppressFewBuyers({ analysis: null, revenue: { control: 'control', minSampleSizePerVariant: 900, variants: [v('control', c, c * 10), v('test', t, t * 10)] } }) as any);
+  assert.deepEqual(xp(9, 9).revenue.variants, [v('control', 9, 90), v('test', 9, 90)]);
+  const few = xp(2, 9);
+  assert.deepEqual([few.revenue.variants[0].revenue, few.revenue.variants[0].perUser, few.revenue.variants[0].stdDev, few.revenue.minSampleSizePerVariant], [null, null, null, null]);
+  assert.equal(few.revenue.variants[1].revenue, 90);
+  assert.equal(few.revenue.variants[1].comparison, null, 'the comparison would give the hidden average back');
+  assert.equal(xp(9, 1).revenue.minSampleSizePerVariant, 900);
+  assert.equal(xp(9, 0).note, undefined);
 });

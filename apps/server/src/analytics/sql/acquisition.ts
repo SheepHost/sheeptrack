@@ -1,6 +1,5 @@
-import { FROM_EVENTS, UID, hostSql, num, raw, sql, whereSql, type Filters, type Run, type Scope, type Sql } from './common.js';
-
-const ASC = raw('ASC'), DESC = raw('DESC');
+import { FROM_EVENTS, UID, num, sql, whereSql, type Filters, type Run, type Scope, type Sql } from './common.js';
+import { REVENUE_COLS, amountSql, currencySql, ownHosts, rawIdsSql, toRevenue, touchSql, type Revenue, type RevenueRow, type RevenueSpec } from './revenue.js';
 
 export interface AttributionSpec {
   filters: Filters;
@@ -8,51 +7,55 @@ export interface AttributionSpec {
   dimension: 'source' | 'medium' | 'campaign' | 'source_medium_campaign';
   /** How far before a conversion a touch still counts (days, default 30). */
   lookbackDays?: number;
+  /** The project's revenue setting: each row then carries the buyers and the revenue of the purchases of the period. */
+  revenue?: RevenueSpec;
 }
-export interface AttributionRow { label: string; firstTouch: number; lastTouch: number }
+export interface AttributionRow {
+  label: string; firstTouch: number; lastTouch: number;
+  /** Purchases of the period (whatever the conversion event), each credited to its buyer's first and last touch. Absent when revenue is not set up. */
+  revenue?: { first: Revenue; last: Revenue };
+}
 export interface AttributionResult { conversions: number; rows: AttributionRow[] }
 
 /**
- * First / last contact attribution (FR-ADV-09). A touch is an event carrying utm_source or an external referrer;
+ * First / last contact attribution (FR-ADV-09). A touch is an event carrying utm_source or an external referrer (not a page of the site, see ownHosts);
  * each conversion event is credited to the user's first and latest touch in the `lookbackDays` before it. No touch → "(direct)".
  * The global filters select the conversions only: the touches that led to them are any of the user's events.
  */
 export async function attribution(run: Run, s: Scope, q: AttributionSpec): Promise<AttributionResult> {
-  const lookback = q.lookbackDays ?? 30;
-  // One indexed lookup per conversion (events by project, distinct_id, ts) on the raw ids of its user: no per-user window over the whole history.
-  const touch = (dir: Sql) => sql`LEFT JOIN LATERAL (
-      SELECT ${dimSql(q.dimension)} AS l FROM (
-        SELECT e.ts, NULLIF(e.props ->> 'utm_source', '') AS usrc, NULLIF(e.props ->> 'utm_medium', '') AS med, NULLIF(e.props ->> 'utm_campaign', '') AS cmp,
-               ${hostSql(sql`e.props ->> 'referrer'`)} AS rhost, ${hostSql(sql`e.props ->> 'url'`)} AS uhost
-        FROM events e
-        WHERE e.project_id = ${s.projectId}::uuid AND e.distinct_id = ANY(u.ids)
-          AND e.ts >= c.ts - ${lookback}::int * interval '1 day' AND e.ts <= c.ts
-          AND (e.props ->> 'utm_source' IS NOT NULL OR e.props ->> 'referrer' IS NOT NULL)) t0,
-        LATERAL (SELECT COALESCE(t0.usrc, t0.rhost) AS src) x
-      WHERE t0.usrc IS NOT NULL OR (t0.rhost IS NOT NULL AND t0.rhost IS DISTINCT FROM t0.uhost)
-      ORDER BY t0.ts ${dir} LIMIT 1) ${raw(dir === ASC ? 'ft' : 'lt')} ON true`;
-  const rows = await run<{ first_l: string; last_l: string; n: number }>(sql`
-    WITH c AS MATERIALIZED (
-      SELECT ${UID} AS uid, e.ts FROM ${FROM_EVENTS} WHERE ${whereSql(s, q.filters, [sql`e.name = ${q.conversionEvent}::text`])}
-    ), u AS (
-      -- raw ids whose events count as this unified user: itself and the anonymous ids merged into it
-      SELECT uid, uid || ARRAY(SELECT l.anonymous_id FROM identity_links l WHERE l.project_id = ${s.projectId}::uuid AND l.distinct_id = cu.uid) AS ids
-      FROM (SELECT DISTINCT uid FROM c) cu
-    )
-    SELECT COALESCE(ft.l, '(direct)') AS first_l, COALESCE(lt.l, '(direct)') AS last_l, count(*)::int AS n
-    FROM c JOIN u ON u.uid = c.uid ${touch(ASC)} ${touch(DESC)}
-    GROUP BY 1, 2`);
+  const lookback = q.lookbackDays ?? 30, r = q.revenue;
+  const own = await ownHosts(run, s, q.filters);
+  const label = sql`${dimSql(q.dimension)} AS l`;
+  // Conversions and purchases go through the same lookups; an event that is both is read once.
+  const c = r
+    ? sql`SELECT * FROM (SELECT ${UID} AS uid, e.ts, e.name = ${q.conversionEvent}::text AS conv,
+        CASE WHEN e.name = ${r.event}::text THEN ${amountSql(r.amountProperty)} END AS amount, ${currencySql(r)} AS cur
+        FROM ${FROM_EVENTS} WHERE ${whereSql(s, q.filters, [sql`e.name = ANY(${[...new Set([q.conversionEvent, r.event])]}::text[])`])}) x WHERE conv OR amount IS NOT NULL`
+    : sql`SELECT ${UID} AS uid, e.ts, true AS conv FROM ${FROM_EVENTS} WHERE ${whereSql(s, q.filters, [sql`e.name = ${q.conversionEvent}::text`])}`;
+  const bought = (col: Sql, kind: string) => sql`
+    UNION ALL SELECT ${kind}::text, l, NULL, 0, cur, amount, buyers, purchases FROM (
+      SELECT ${col} AS l, ${REVENUE_COLS} FROM credited WHERE amount IS NOT NULL GROUP BY GROUPING SETS ((${col}), (${col}, cur))) b`;
+  const rows = await run<RevenueRow & { kind: 'n' | 'first' | 'last'; first_l: string; last_l: string; n: number }>(sql`
+    WITH c AS MATERIALIZED (${c}),
+    credited AS MATERIALIZED (
+      SELECT c.uid, c.conv, ${r ? sql`c.amount, c.cur,` : sql``} COALESCE(ft.l, '(direct)') AS first_l, COALESCE(lt.l, '(direct)') AS last_l
+      FROM c ${rawIdsSql(s)} ${touchSql(s, own, lookback, 'ASC', label, 'ft')} ${touchSql(s, own, lookback, 'DESC', label, 'lt')})
+    SELECT 'n' AS kind, first_l, last_l, count(*)::int AS n, NULL::text AS cur, NULL::float8 AS amount, 0 AS buyers, 0 AS purchases
+    FROM credited WHERE conv GROUP BY first_l, last_l${r ? sql`${bought(sql`first_l`, 'first')}${bought(sql`last_l`, 'last')}` : sql``}`);
   const by = new Map<string, AttributionRow>();
+  const at = (label: string): AttributionRow => { let x = by.get(label); if (!x) by.set(label, x = { label, firstTouch: 0, lastTouch: 0 }); return x; };
+  const money = { first: new Map<string, RevenueRow[]>(), last: new Map<string, RevenueRow[]>() };
   let conversions = 0;
-  for (const r of rows) {
-    const n = num(r.n);
+  for (const x of rows) {
+    if (x.kind !== 'n') { at(x.first_l); const m = money[x.kind]; m.set(x.first_l, [...(m.get(x.first_l) ?? []), x]); continue; }
+    const n = num(x.n);
     conversions += n;
-    const a = by.get(r.first_l) ?? { label: r.first_l, firstTouch: 0, lastTouch: 0 };
-    a.firstTouch += n; by.set(r.first_l, a);
-    const b = by.get(r.last_l) ?? { label: r.last_l, firstTouch: 0, lastTouch: 0 };
-    b.lastTouch += n; by.set(r.last_l, b);
+    at(x.first_l).firstTouch += n;
+    at(x.last_l).lastTouch += n;
   }
-  return { conversions, rows: [...by.values()].sort((x, y) => y.lastTouch + y.firstTouch - x.lastTouch - x.firstTouch || x.label.localeCompare(y.label)) };
+  if (r) for (const x of by.values()) x.revenue = { first: toRevenue(money.first.get(x.label) ?? [], r), last: toRevenue(money.last.get(x.label) ?? [], r) };
+  const bought_ = (x: AttributionRow) => (x.revenue ? x.revenue.first.purchases + x.revenue.last.purchases : 0);
+  return { conversions, rows: [...by.values()].sort((x, y) => y.lastTouch + y.firstTouch - x.lastTouch - x.firstTouch || bought_(y) - bought_(x) || x.label.localeCompare(y.label)) };
 }
 
 function dimSql(d: AttributionSpec['dimension']): Sql {

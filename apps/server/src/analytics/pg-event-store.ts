@@ -15,6 +15,7 @@ import * as fun from './sql/funnel.js';
 import * as life from './sql/lifecycle.js';
 import * as paths from './sql/paths.js';
 import * as ret from './sql/retention.js';
+import * as rev from './sql/revenue.js';
 import * as trends from './sql/trends.js';
 import * as web from './sql/web.js';
 
@@ -115,8 +116,12 @@ export class PgEventStore extends EventStore {
   correlation: EventStore['correlation'] = (s, q) => this.run(s, (r) => corr.correlation(r, s, q));
   attribution: EventStore['attribution'] = (s, q) => this.run(s, (r) => acq.attribution(r, s, q));
   web: EventStore['web'] = (s, q) => web.web((fn) => this.run(s, fn), s, q);
+  revenue: EventStore['revenue'] = (s, f, r) => this.run(s, (q) => rev.revenueBySource(q, s, f, r));
+  revenuePreview: EventStore['revenuePreview'] = (s, f, r) => this.run(s, (q) => rev.revenuePreview(q, s, f, r));
+  revenueSuggestions: EventStore['revenueSuggestions'] = (s, f, event) => this.run(s, (q) => rev.revenueSuggestions(q, s, f, event));
   cohortUids: EventStore['cohortUids'] = (s, d, limit) => this.run(s, (r) => cohort.cohortUids(r, s, d, limit));
   exposureOutcomes: EventStore['exposureOutcomes'] = (s, q) => this.run(s, (r) => cohort.exposureOutcomes(r, s, q));
+  exposureRevenue: EventStore['exposureRevenue'] = (s, q, r) => this.run(s, (run) => cohort.exposureRevenue(run, s, q, r));
   frustration: EventStore['frustration'] = (s, f, limit) => this.run(s, (r) => ev.frustration(r, s, f, limit));
   heatmapDay: EventStore['heatmapDay'] = (s, day) => this.run(s, (r) => ev.heatmapDay(r, s, day));
   pageSessions: EventStore['pageSessions'] = (s, re, limit, device) => this.run(s, (r) => ev.pageSessions(r, s, re, limit, device));

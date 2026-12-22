@@ -41,6 +41,7 @@ The result updates on every change. Each user is counted once, from their first 
       body: `- **Entered**: users who did step 1. **Converted**: those who did the last step. **Conversion**: the ratio of the two. **Median time to convert**: median duration between the first and the last step.
 - Each bar shows the number of users at the step and their share of step 1. The hatched area is what was lost since the previous step. Under the bar: the loss as a count and a percentage, then the median time since step 1.
 - With a breakdown, a selector picks the displayed group and a table compares groups (5 values at most, \`(none)\` for events without the property).
+- **Revenue** and **Buyers** show when the project says which event is a purchase: see [Revenue](/help/revenu).
 - **Click a step (from step 2) to list the users lost before it**: identifier, last event and an "Open replay" link to their last session. This is the fastest way to understand a drop-off. A replay exists only if the session was recorded: see Replays.
 - The dropped-users table loads 100 rows at a time ("Load more").`,
     },

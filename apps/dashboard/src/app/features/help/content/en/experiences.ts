@@ -26,6 +26,7 @@ const guide: Guide = {
 - 3. **Goal**:
 - **Event**: the name of an event, for example \`purchase\`.
 - **Funnel**: 2 to 10 steps, one event per line. A user converts by going through the steps in order after their exposure.
+- **Revenue**: what each exposed user brings in on average. [Revenue](/help/revenu) has to be set up first. If you sell in several currencies, pick the one to compare: purchases in another one are left out.
 - 4. **Duration (days)**: 1 to 365, 14 by default. It is a guide: the experiment does not stop by itself, the page shows "N days left".
 - 5. **Minimum detectable effect %**: the smallest relative difference you care about, from 0.1 to 1000, 10 by default. It is used to compute the minimum sample.
 - 6. **Hypothesis**: free text, to keep the reason for the test.
@@ -55,6 +56,8 @@ The table has one row per variant:
 The **control** is the variant named \`control\` if there is one, otherwise the first variant of the flag.
 
 A warning shows when **the observed split does not follow the flag weights**: assignment or tracking has a problem, so do not trust the results until it is fixed.
+
+With a **Revenue** goal, the table compares the **revenue per person**: the purchases made after the exposure, refunds deducted, divided by the number of exposed users. People who buy nothing count as zero. The test is Welch's t-test, suited to amounts that vary a lot. There is no verdict below 30 buyers per variant, and the minimum sample is often much larger than for a conversion.
 
 Two simple rules: wait for the minimum sample before concluding, and do not trust an isolated "Significant" on a few dozen users.`,
     },
