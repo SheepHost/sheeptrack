@@ -95,7 +95,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
         @if (!(phone() && rows().length)) {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
           [emptyTitle]="count() ? t('sessions.noMatch') : f().playlist ? t('playlists.emptyCollection') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
-          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
+          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t(byCohort() ? 'sessions.emptyCohort' : 'sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') {
@@ -120,7 +120,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
           </ng-template>
           @if (count()) { <button empty-action st-button variant="secondary" type="button" (click)="reset()">{{ t('sessions.reset') }}</button> }
           @if (!count() && received()) { <button empty-action st-button variant="primary" type="button" (click)="global.set(wide)">{{ t('observe.widen') }}</button> }
-          @if (!count() && received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="global.params()">{{ t('nav.consent') }}</a> }
+          @if (!count() && received() && !byCohort()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="global.params()">{{ t('nav.consent') }}</a> }
           @if (!count() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         </st-table>
         } @else {
@@ -260,6 +260,8 @@ export class SessionsPage {
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
   });
+  /** The shared cohort filter is the likely cause of an empty list, before the consent banner or the sampling. */
+  protected readonly byCohort = computed(() => !!this.global.value().cohort || !!this.global.value().notCohort);
   /** Asked for an empty list without filters; not for an empty collection, which says nothing about the project. */
   protected readonly received = everReceived(() => !this.count() && !this.f().playlist && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;

@@ -120,13 +120,13 @@ export class DashboardPage {
 
   protected readonly d = analysis(() => { const p = this.ws.project()?.id; return p ? { p, id: this.id() } : null; }, (q) => this.api.dashboard(q.p, q.id), 0);
   /**
-   * Every widget runs under the period, environment and version of the toolbar (what the chips show), two at a time; a failing widget reports
+   * Every widget runs under the period, environment, version and cohorts of the toolbar (what the chips show), two at a time; a failing widget reports
    * its error without breaking the others. Reloaded after any change to the widget list or to the chips; the clock is read at each run.
    */
   protected readonly r = analysis(() => {
     const p = this.ws.project()?.id, d = this.d.data(), f = this.filters.value();
     // Only what a run depends on (not the layout): the request is serialised to tell two runs apart.
-    return p && d ? { p, widgets: d.widgets.map((w) => ({ id: w.id, type: w.type, params: w.params })), k: d.updatedAt, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : null;
+    return p && d ? { p, widgets: d.widgets.map((w) => ({ id: w.id, type: w.type, params: w.params })), k: d.updatedAt, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version, cohort: f.cohort, notCohort: f.notCohort } : null;
   }, (q) => this.runWidgets(q.p, q.widgets), 0);
   protected readonly widgets = computed<Widget[]>(() => this.d.data()?.widgets ?? []);
   protected readonly byId = computed(() => new Map((this.r.data() ?? []).map((x) => [x.id, x])));

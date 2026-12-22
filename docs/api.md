@@ -69,6 +69,12 @@ Once it is set:
 
 Options that set the size of a query or of its answer are bounded, and a value out of range is a 400 with the reason: `offset` of `funnel/dropped` is 0 to 100 000, `minUsers` of `correlation` is 1 to 1 000 000, and one period of a trend returns at most 500 000 values (buckets × series × breakdown values, a formula counting as one more series; hourly over 400 days with 5 series and 10 breakdown values fits, 50 breakdown values do not).
 
+### Filtering by cohort
+
+Analyses take `filters.cohortIds` and `filters.excludeCohortIds` in their body. `GET /projects/{id}/sessions` and `GET /projects/{id}/events` take the same two names in the query string, as ids separated by commas (`?cohortIds=<id>,<id>&excludeCohortIds=<id>`). Each takes 20 ids at most. With several ids in `cohortIds`, being in one of them is enough. A person is recognised under every id they were seen with, before and after they signed in. The members are those of the last computation of the cohort. An id that is not a cohort of the project matches nobody: `cohortIds` then returns an empty list and `excludeCohortIds` leaves nothing out.
+
+A role without `view_personal_data` is refused (403 `capability_required`) a cohort made from a list of people or from what is known about them, because filtering by it would tell who is in it. Cohorts built only on events are allowed. Public share links ignore both parameters. Heatmaps and errors cannot be filtered by cohort.
+
 ## Rate limit
 
 Token bucket per key (in memory, single process): `API_RATE_PER_SECOND` (10) and `API_RATE_BURST` (50). Dashboard sessions (cookie) are not limited here.

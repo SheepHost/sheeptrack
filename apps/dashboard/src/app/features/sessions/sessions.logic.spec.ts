@@ -24,6 +24,10 @@ describe('session filters in the URL', () => {
     expect(serializeSessionFilters({ errorClick: 'false' })).toEqual({ errorClick: 'false' });
     expect(toSessionQuery(f, { env: null, version: null }, b)).toMatchObject({ errorClick: 'true' });
     expect(toSessionQuery(parseSessionFilters({}), { env: null, version: null }, b).errorClick).toBeUndefined();
+    const g = { env: null, version: null, cohort: 'in', notCohort: 'out' };
+    expect(toSessionQuery(parseSessionFilters({}), g, b)).toMatchObject({ cohortIds: 'in', excludeCohortIds: 'out' });
+    // a collection is listed whole, whatever the global filters
+    expect(toSessionQuery(parseSessionFilters({ playlist: '3f2b8c1e-9a4d-4c2e-8b1a-1d2e3f4a5b6c' }), g, b)).not.toHaveProperty('cohortIds');
   });
   it('counts active filters, not sorting', () => {
     expect(activeCount(parseSessionFilters({ url: 'a', hasError: 'false', sort: 'errorCount' }))).toBe(2);

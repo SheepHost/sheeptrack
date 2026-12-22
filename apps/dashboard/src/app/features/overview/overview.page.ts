@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
-import { GlobalFilters, localDay } from '../../core/filters';
+import { cohortFilter, GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { mediaQuery } from '../../core/media';
 import { Workspace } from '../../core/workspace';
@@ -290,16 +290,16 @@ export class OverviewPage {
   private readonly scope = () => {
     const f = this.filters.value();
     const p = this.ws.project(); // awaited: the period is made of days of its time zone
-    return f.project && p ? { project: f.project, tz: p.timezone, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
+    return f.project && p ? { project: f.project, tz: p.timezone, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version, cohorts: cohortFilter(f) } : undefined;
   };
 
   protected readonly data = resource({
     // The bounds are not a param: they are taken from the clock when the loader runs, so Refresh / Retry start from the current time.
     params: this.scope,
-    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+    loader: async ({ params: { project, tz, range, from, to, env, version, cohorts } }) => {
       const bounds = rangeBounds({ range, from, to }, new Date(), tz);
       const unit = bucketUnit(bounds);
-      const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds, tz), env, version);
+      const cur = ObserveApi.filters(bounds, env, version, cohorts), prev = ObserveApi.filters(previousBounds(bounds, tz), env, version, cohorts);
       const [web, before, trends] = await Promise.all([
         this.api.web(project, cur, unit), this.api.web(project, prev, unit),
         this.api.trends(project, cur, unit, [
@@ -314,10 +314,10 @@ export class OverviewPage {
   protected readonly recent = resource({
     // Sessions are replays: a custom role without view_replays does not get the card, nor the request.
     params: () => (this.ws.can('view_replays') ? this.scope() : undefined),
-    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+    loader: async ({ params: { project, tz, range, from, to, env, version, cohorts } }) => {
       const b = rangeBounds({ range, from, to }, new Date(), tz);
       const page = await this.api.sessions(project, {
-        from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, sort: 'startedAt', order: 'desc', limit: RECENT,
+        from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, cohortIds: cohorts.cohortIds?.[0], excludeCohortIds: cohorts.excludeCohortIds?.[0], sort: 'startedAt', order: 'desc', limit: RECENT,
       });
       return Array.isArray(page?.items) ? page.items : [];
     },
@@ -329,8 +329,8 @@ export class OverviewPage {
   protected readonly hasMoney = computed(() => !!this.ws.project()?.revenue);
   protected readonly revenue = resource({
     params: () => { const s = this.scope(), setting = this.ws.project()?.revenue; return s && setting ? { ...s, setting } : undefined; },
-    loader: ({ params: { project, tz, range, from, to, env, version } }) =>
-      firstValueFrom(this.analytics.run<RevenueResult>(project, 'revenue', { filters: ObserveApi.filters(rangeBounds({ range, from, to }, new Date(), tz), env, version) })),
+    loader: ({ params: { project, tz, range, from, to, env, version, cohorts } }) =>
+      firstValueFrom(this.analytics.run<RevenueResult>(project, 'revenue', { filters: ObserveApi.filters(rangeBounds({ range, from, to }, new Date(), tz), env, version, cohorts) })),
   });
 
   protected refresh(): void { this.data.reload(); this.recent.reload(); this.revenue.reload(); }

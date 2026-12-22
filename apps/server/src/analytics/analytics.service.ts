@@ -4,7 +4,7 @@ import { validate } from 'class-validator';
 import { PrismaService } from '../core/prisma.service.js';
 import { isTimeZone, shiftDays, startOfDay, zoneOffset } from '../core/timezone.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
-import { PERSONAL_DATA_DETAIL, cohortNamesPeople, personalDataHidden, personalDataRefusal } from '../auth/personal-data.js';
+import { refuseNamingCohorts, personalDataHidden, personalDataRefusal } from '../auth/personal-data.js';
 import { personalDataUse } from './personal-data.js';
 import * as D from './dto.js';
 import { EventStore } from './event-store.js';
@@ -76,7 +76,7 @@ export class AnalyticsService {
     const use = hidden ? personalDataUse(q) : null;
     if (use) throw personalDataRefusal(use, tenant);
     const s = await this.scope(projectId);
-    if (hidden) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
+    if (hidden) await refuseNamingCohorts(this.prisma, s.orgId, projectId, q.filters, tenant);
     const f = resolveFilters(q.filters, s.tz);
     const r = await this.revenueSetting(projectId);
     if (!r) return { configured: false, buyers: 0, purchases: 0, amounts: [], sources: [], campaigns: [] };
@@ -104,7 +104,7 @@ export class AnalyticsService {
     const use = hidden ? personalDataUse(q) : null;
     if (use) throw personalDataRefusal(use, tenant);
     const s = await this.scope(projectId);
-    if (hidden) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
+    if (hidden) await refuseNamingCohorts(this.prisma, s.orgId, projectId, q.filters, tenant);
     try {
       return await this.store.funnelDropErrors(s, { ...q, filters: resolveFilters(q.filters, s.tz) }, step, !hidden);
     } catch (e) {
@@ -121,21 +121,13 @@ export class AnalyticsService {
    * ended then, a funnel gives its users the same time to convert (`compare` does it by itself).
    * `revenue: false`: the caller has no use for the money of a funnel or an attribution (alerts, reports), do not compute it.
    */
-  /** A cohort filter is personal data when the cohort singles people out (cohortNamesPeople): refused to a role without view_personal_data. */
-  private async refuseNamingCohorts(projectId: string, orgId: string, filters: { cohortIds?: string[]; excludeCohortIds?: string[] } | undefined, tenant: TenantStore) {
-    const ids = [...(filters?.cohortIds ?? []), ...(filters?.excludeCohortIds ?? [])];
-    if (!ids.length) return;
-    const cohorts = await this.prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { projectId, id: { in: ids } }, select: { kind: true, definition: true } }));
-    if (cohorts.some((c) => cohortNamesPeople(c.kind, c.definition))) throw personalDataRefusal(PERSONAL_DATA_DETAIL.cohort, tenant);
-  }
-
   async run(projectId: string, type: QueryType, q: any, orgId?: string, opts: { internal?: boolean; tenant?: TenantStore; comparedTo?: Date; revenue?: boolean } = {}): Promise<unknown> {
     const tenant = opts.tenant ?? TenantContext.get();
     const hidden = personalDataHidden(tenant);
     const use = hidden && !opts.internal ? personalDataUse(q) : null;
     if (use) throw personalDataRefusal(use, tenant);
     const s = await this.scope(projectId, orgId);
-    if (hidden && !opts.internal) await this.refuseNamingCohorts(projectId, s.orgId, q.filters, tenant);
+    if (hidden && !opts.internal) await refuseNamingCohorts(this.prisma, s.orgId, projectId, q.filters, tenant);
     const f = resolveFilters(q.filters, s.tz);
     const revenue = opts.revenue !== false && (type === 'funnel' || type === 'attribution') ? await this.revenueSetting(projectId) : undefined;
     try {

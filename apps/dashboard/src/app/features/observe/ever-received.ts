@@ -19,5 +19,5 @@ export function everReceived(when: () => boolean): Signal<boolean | null> {
   return computed(() => (r.hasValue() ? r.value() : r.error() ? false : null));
 }
 
-/** Widest preset with no environment or version filter: the "show me something" escape of an empty view. */
-export const WIDE_FILTERS = { range: '90d', env: null, version: null } as const;
+/** Widest preset with no environment, version or cohort filter: the "show me something" escape of an empty view. */
+export const WIDE_FILTERS = { range: '90d', env: null, version: null, cohort: null, notCohort: null } as const;

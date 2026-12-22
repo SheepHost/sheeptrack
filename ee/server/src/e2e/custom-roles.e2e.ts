@@ -524,6 +524,14 @@ test('personal data: share links, cohort rules on values, API keys and MCP of a 
     assert.equal((await byCohort(A.client, id, key)).status, 201, 'the owner');
   }
   assert.equal((await byCohort(X.client, plain.json.id)).status, 201, 'a cohort built on events only');
+  // Same rule for the session list: its rows hide who the person is, a named cohort would tell.
+  const sessionsOf = (c: Client, id: string, key = 'cohortIds') => c.req('GET', `/api/v1/projects/${P.id}/sessions?${key}=${id}`);
+  for (const [id, key] of [[ownFixed.json.id, 'cohortIds'], [ownFixed.json.id, 'excludeCohortIds'], [`${plain.json.id},${traits.json.id}`, 'cohortIds']] as const) {
+    const r = await sessionsOf(X.client, id, key);
+    assert.deepEqual([r.status, r.json.reason], [403, 'cohort'], `sessions ${key} ${r.text}`);
+    assert.equal((await sessionsOf(A.client, id, key)).status, 200);
+  }
+  assert.equal((await sessionsOf(X.client, plain.json.id)).status, 200);
   // An API key created by this member carries the restriction, over REST and MCP.
   const key = await X.client.req('POST', `/api/v1/projects/${P.id}/api-keys`, { name: 'pd', scopes: ['read'] });
   assert.equal(key.status, 201, key.text);

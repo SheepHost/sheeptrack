@@ -121,7 +121,7 @@ export class ProjectsPage {
 
   /** Opens the install page (snippet + live verification) of that project. */
   protected async open(p: Project, path = '/settings/install'): Promise<void> {
-    await this.router.navigate([path], { queryParams: { org: p.organizationId, project: p.id }, queryParamsHandling: 'merge' });
+    await this.router.navigate([path], { queryParams: { org: p.organizationId, project: p.id, cohort: null, notCohort: null }, queryParamsHandling: 'merge' });
   }
 
   /** A row opens the project itself; one that never received an event opens its install page instead. */

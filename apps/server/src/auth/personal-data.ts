@@ -1,3 +1,4 @@
+import type { PrismaService } from '../core/prisma.service.js';
 import { TenantContext, type TenantStore } from '../core/tenant-context.js';
 import { CapabilityRequiredException, type CapabilityDetail } from './capabilities.js';
 
@@ -35,6 +36,14 @@ export function cohortNamesPeople(kind: string, definition: unknown): boolean {
   if (kind === 'static') return true;
   const rules = (definition as { rules?: unknown } | null)?.rules;
   return Array.isArray(rules) && rules.some((r: { type?: unknown; properties?: unknown }) => r?.type === 'person' || (Array.isArray(r?.properties) && r.properties.length > 0));
+}
+
+/** Throws the 403 when one of the cohorts singles people out. For callers whose role hides personal data (personalDataHidden). */
+export async function refuseNamingCohorts(prisma: PrismaService, orgId: string, projectId: string, filters: { cohortIds?: string[]; excludeCohortIds?: string[] } | undefined, tenant: TenantStore): Promise<void> {
+  const ids = [...(filters?.cohortIds ?? []), ...(filters?.excludeCohortIds ?? [])];
+  if (!ids.length) return;
+  const cohorts = await prisma.withOrg(orgId, (tx) => tx.cohort.findMany({ where: { projectId, id: { in: ids } }, select: { kind: true, definition: true } }));
+  if (cohorts.some((c) => cohortNamesPeople(c.kind, c.definition))) throw personalDataRefusal(PERSONAL_DATA_DETAIL.cohort, tenant);
 }
 
 /** A URL down to origin and path (or the path alone when relative): the query string and the fragment often carry e-mails, tokens or ids. */

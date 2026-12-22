@@ -10,6 +10,7 @@ describe('toQueryFilters', () => {
   it('maps relative ranges to lastDays and carries env/version', () => {
     expect(toQueryFilters({ ...f('30d'), env: 'prod', version: '1.2' })).toEqual({ lastDays: 30, environment: 'prod', appVersion: '1.2' });
     expect(toQueryFilters(f('24h'))).toEqual({ lastDays: 1 });
+    expect(toQueryFilters({ ...f('24h'), cohort: 'a', notCohort: 'b' })).toEqual({ lastDays: 1, cohortIds: ['a'], excludeCohortIds: ['b'] });
   });
   it('keeps 1h relative (lastHours) and makes custom dateTo exclusive', () => {
     expect(toQueryFilters(f('1h'))).toEqual({ lastHours: 1 });

@@ -161,7 +161,8 @@ export class EventsListQueryDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ description: 'Unified person id' }) @IsOptional() @IsString() @MaxLength(300) distinctId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) sessionId?: string;
   @ApiPropertyOptional({ description: 'JSON array of {key, op, value}' }) @IsOptional() @IsString() @MaxLength(4000) properties?: string;
-  @ApiPropertyOptional({ description: 'Comma-separated cohort ids' }) @IsOptional() @IsString() @MaxLength(1000) cohortIds?: string;
+  @ApiPropertyOptional({ description: 'Comma-separated cohort ids: keep users in at least one of them' }) @IsOptional() @IsString() @MaxLength(1000) cohortIds?: string;
+  @ApiPropertyOptional({ description: 'Comma-separated cohort ids: drop users in any of them' }) @IsOptional() @IsString() @MaxLength(1000) excludeCohortIds?: string;
   @ApiPropertyOptional({ description: 'nextCursor of the previous page' }) @IsOptional() @IsString() @MaxLength(300) cursor?: string;
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }

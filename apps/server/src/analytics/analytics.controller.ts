@@ -27,7 +27,7 @@ export class AnalyticsController {
   async list(@Param('projectId') pid: string, @Query() q: D.EventsListQueryDto) {
     const s = await this.svc.scope(pid);
     // The query string carries them as JSON / CSV: validate them as the body filters of the other analyses are.
-    const extra = { properties: parseJson<D.PropFilterDto[]>(q.properties, 'properties'), cohortIds: q.cohortIds?.split(',').filter(Boolean) };
+    const extra = { properties: parseJson<D.PropFilterDto[]>(q.properties, 'properties'), cohortIds: q.cohortIds?.split(',').filter(Boolean), excludeCohortIds: q.excludeCohortIds?.split(',').filter(Boolean) };
     const errors = await validationErrors(D.FiltersDto, extra);
     if (errors.length) throw new BadRequestException(errors);
     const filters = resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion, ...extra }, s.tz);

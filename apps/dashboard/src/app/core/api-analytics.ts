@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
 import { rangeBounds } from './api-observe';
-import { Filters, dayEnd, dayStart, orderedDates } from './filters';
+import { cohortFilter, Filters, dayEnd, dayStart, orderedDates } from './filters';
 
 // ---------- query model (mirrors apps/server/src/analytics/dto.ts) ----------
 export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
@@ -91,7 +91,7 @@ export interface Frustration { path: string; rageClicks: number; deadClicks: num
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
 /** Global filters -> server FiltersDto. `tz` is the project's time zone: custom days are its days. */
-export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, tz?: string): QueryFilters {
+export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version' | 'cohort' | 'notCohort'>, tz?: string): QueryFilters {
   const out: QueryFilters = {};
   const [from, to] = orderedDates(f.from, f.to);
   const start = f.range === 'custom' ? dayStart(from, tz) : null;
@@ -103,7 +103,7 @@ export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' 
   else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
   if (f.env) out.environment = f.env;
   if (f.version) out.appVersion = f.version;
-  return out;
+  return Object.assign(out, cohortFilter(f));
 }
 
 @Injectable({ providedIn: 'root' })

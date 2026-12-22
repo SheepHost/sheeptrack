@@ -16,11 +16,17 @@ export interface Filters {
   to: string | null;
   env: string | null;  // null = all environments
   version: string | null;
+  /** Only people in this cohort / not in this one (cohort ids of the project). */
+  cohort?: string | null;
+  notCohort?: string | null;
   /** The custom range of the link was longer than MAX_DAYS: `from` is not the one asked for (the shell says so). */
   clamped?: true;
 }
 
-const KEYS = ['org', 'project', 'range', 'from', 'to', 'env', 'version'] as const;
+const KEYS = ['org', 'project', 'range', 'from', 'to', 'env', 'version', 'cohort', 'notCohort'] as const;
+/** What the server takes as a cohort id. */
+const COHORT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const cohortId = (v: unknown): string | null => (typeof v === 'string' && COHORT_ID.test(v) ? v : null);
 const one = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const DAY_MS = 86400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -96,7 +102,7 @@ export function parseFilters(q: Params): Filters {
   const oldest = from && (to ? shiftDay(to, 1 - MAX_DAYS) : shiftDay(localDay(new Date()), 2 - MAX_DAYS));
   const clamped = !!oldest && from! < oldest;
   if (clamped) from = oldest;
-  return { org: one(q['org']), project: one(q['project']), range, from, to, env: one(q['env']), version: one(q['version']), ...(clamped ? { clamped } : {}) };
+  return { org: one(q['org']), project: one(q['project']), range, from, to, env: one(q['env']), version: one(q['version']), cohort: cohortId(q['cohort']), notCohort: cohortId(q['notCohort']), ...(clamped ? { clamped } : {}) };
 }
 
 /** Defaults are omitted so URLs stay short; null removes the key when merged into the current query. */
@@ -110,6 +116,10 @@ export function serializeFilters(f: Partial<Filters>): Params {
   if ('range' in f && f.range !== 'custom') { out['from'] = null; out['to'] = null; }
   return out;
 }
+
+/** The cohorts of the filters, as the analyses take them. */
+export const cohortFilter = (f: Pick<Filters, 'cohort' | 'notCohort'>): { cohortIds?: string[]; excludeCohortIds?: string[] } =>
+  ({ ...(f.cohort ? { cohortIds: [f.cohort] } : {}), ...(f.notCohort ? { excludeCohortIds: [f.notCohort] } : {}) });
 
 /** Only the non-default global filters, as a flat query object (for routerLink). */
 export function activeParams(f: Filters): Params {
@@ -126,6 +136,9 @@ export class GlobalFilters {
   readonly params = computed(() => activeParams(this.value()));
 
   set(patch: Partial<Filters>): Promise<boolean> {
+    // A cohort belongs to its project. A project restored into a link that named none keeps the cohort of the link.
+    const now = this.value().project;
+    if (now && patch.project !== undefined && patch.project !== now) patch = { cohort: null, notCohort: null, ...patch };
     return this.router.navigate([], { queryParams: serializeFilters(patch), queryParamsHandling: 'merge', replaceUrl: true });
   }
 }

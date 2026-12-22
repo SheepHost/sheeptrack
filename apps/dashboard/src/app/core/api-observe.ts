@@ -135,8 +135,8 @@ export class ObserveApi {
   private patch = <T>(path: string, body: unknown) => firstValueFrom(defer(() => this.http.patch<T>(apiUrl(path), body)));
   private p = (id: string) => `/projects/${seg(id)}`;
 
-  static filters(b: Bounds, env: string | null, version: string | null) {
-    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}) };
+  static filters(b: Bounds, env: string | null, version: string | null, cohorts: { cohortIds?: string[]; excludeCohortIds?: string[] } = {}) {
+    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}), ...cohorts };
   }
   web(project: string, filters: object, interval: 'hour' | 'day') { return this.post<WebResult>(`${this.p(project)}/analytics/web`, { interval, filters }); }
   trends(project: string, filters: object, interval: 'hour' | 'day', series: TrendSeries[], compare = true) {

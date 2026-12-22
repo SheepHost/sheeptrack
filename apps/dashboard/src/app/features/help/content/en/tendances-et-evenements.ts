@@ -19,7 +19,7 @@ The [Trends](/trends) page has its own entry in the sidebar, Analyze group.`,
     {
       id: 'events',
       title: 'Explore events',
-      body: `1. Open [Events](/events). The list follows the period, environment and version selected at the top of the page (last 7 days by default).
+      body: `1. Open [Events](/events). The list follows the period, environment, version and [cohort](/help/cohortes) selected at the top of the page (last 7 days by default).
 2. Fill in one or more fields: **Event name**, **User**, **Session**. Names autocomplete from the events of the last 7 days.
 3. To filter on a property, pick the property, an operator (**is**, **is not**, **contains**, **is set**, **is not set**) and a value, then "Add filter". Filters combine.
 4. Click "Apply". The list loads 50 rows at a time; "Load more" shows the next ones.

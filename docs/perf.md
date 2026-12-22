@@ -55,6 +55,24 @@ with other work (load average near 30, PostgreSQL held to 2 CPUs), so compare th
 Most of the time goes to the funnel itself, which both compute. The sessions are read by `(project_id, session_id, ts)`, one index walk per person,
 for the 2,000 latest drops at most and one day on each side of the last event: about 320 ms of the plan at that limit.
 
+### Session list filtered by cohort (December 2026)
+
+Project of 1 M sessions over 30 days and 80,000 identity links. Median of 7 runs in ms for the first page (50 sessions), on a machine busy with other
+work (load average near 27):
+
+| Filter | Time |
+|---|---|
+| None | 4 |
+| In / not in a cohort of 10 people | 7 / 5 |
+| In an empty cohort | 12 |
+| In / not in a cohort of 100,000 people | 590 / 638 |
+| In a cohort of 100,000 people none of whom has a session | 2350 (5540 at worst) |
+
+A session keeps the id it was recorded with, so the members are first turned into every id they were seen under. Up to 5,000 ids, they are passed to the
+list as an array and the planner starts from `(project_id, distinct_id)`. Above, they are a subquery hashed once (64 MB of `work_mem` for that transaction)
+and the list is walked from its latest session. A join, or one `EXISTS` per session, took more than 16 s on the same data. The last row of the table walks
+every session of the period: on a slower machine it can reach the 8 s limit of the list, which answers 503 and asks for a narrower period.
+
 Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative time across its queries); see "Remaining work".
 
 ## What changed
