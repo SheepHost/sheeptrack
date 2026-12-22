@@ -66,6 +66,22 @@ describe('markdown rendering', () => {
     expect(int.getAttribute('target')).toBeNull();
   });
 
+  it('renders headings, one level lower when nested, and a table', async () => {
+    const el = await render('# T\n## S **b**\ntext\n\n| A | B |\n|---|:--|\n| 1 | 2 |\n| only |\nafter');
+    expect(el.querySelector('h1')?.textContent).toBe('T');
+    expect(el.querySelector('h2 strong')?.textContent).toBe('b');
+    expect([...el.querySelectorAll('th')].map((x) => x.textContent!.trim())).toEqual(['A', 'B']);
+    expect([...el.querySelectorAll('td')].map((x) => x.textContent!.trim())).toEqual(['1', '2', 'only', '']);
+    expect(el.textContent).toContain('after');
+  });
+
+  it('a bar or a hash that starts no table and no heading stays text', async () => {
+    const el = await render('| a | b |\n\n#tag and #### four');
+    expect(el.querySelector('table, h1, h2, h3, h4')).toBeNull();
+    expect(el.textContent).toContain('| a | b |');
+    expect(el.textContent).toContain('#tag');
+  });
+
   it('renders lists and a code block with a copy button', async () => {
     const el = await render('- a\n- b\n\n```\nnpm i\n```');
     expect(el.querySelectorAll('ul > li')).toHaveLength(2);

@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
+import { isSoldPlan } from '../billing/catalog.js';
 
 /** Subscription statuses the overview counts one by one; anything else Stripe sends lands in `other`. */
 export const SUBSCRIPTION_STATUSES = ['active', 'trialing', 'past_due', 'canceled'] as const;
@@ -21,9 +22,9 @@ export interface Mrr {
 
 /**
  * Estimated monthly recurring revenue: the subscriptions in status `active` (trialing and past_due have not paid), each priced
- *  - Premium: the "premium" price in the subscription's currency (the default one when unknown);
+ *  - Starter, Premium: the price of that plan in the subscription's currency (the default one when unknown);
  *  - Enterprise: the "enterprise" price x the paid seats (an organization with no seat count yet is not priced);
- *  - legacy plan subscription (neither Premium nor Enterprise): the plan's displayed price.
+ *  - legacy plan subscription (none of the sold plans): the plan's displayed price.
  * It is an estimate from our own mirror: taxes, discounts, coupons, proration and failed payments are not known here.
  */
 export function estimateMrr(orgs: MrrOrg[], prices: MrrPrice[], defaultCurrency: string): Mrr {
@@ -34,7 +35,7 @@ export function estimateMrr(orgs: MrrOrg[], prices: MrrPrice[], defaultCurrency:
     if (o.billingStatus !== 'active' || !o.stripeSubscriptionId) continue;
     const currency = (o.billingCurrency ?? defaultCurrency).toLowerCase();
     let cents: number | null = null;
-    if (o.billingPlan === 'premium' || o.billingPlan === 'enterprise') {
+    if (isSoldPlan(o.billingPlan)) {
       const price = unit(o.billingPlan, currency);
       if (price != null) cents = o.billingPlan === 'enterprise' ? (o.billingSeats > 0 ? price * o.billingSeats : null) : price;
     } else if (o.plan?.stripePriceId) {

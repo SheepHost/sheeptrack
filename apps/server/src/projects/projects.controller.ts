@@ -16,6 +16,7 @@ import { PurgeService } from '../retention/purge.service.js';
 import { revokeAboveRole } from '../orgs/revocation.js';
 import { Restrictions, effectiveRole } from '../auth/restrictions.service.js';
 import { defaultContent } from '../consent/consent.lib.js';
+import { LegalService } from '../legal/legal.service.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
@@ -28,7 +29,7 @@ export class ProjectsController {
 
   constructor(
     private readonly prisma: PrismaService, private readonly audit: AuditService, private readonly purge: PurgeService, private readonly ingest: IngestService, private readonly entitlements: EntitlementsService,
-    private readonly restrictions: Restrictions,
+    private readonly restrictions: Restrictions, private readonly legal: LegalService,
     @Optional() @Inject(CUSTOM_HOSTS) private readonly customHosts?: CustomHosts,
   ) {}
 
@@ -68,17 +69,20 @@ export class ProjectsController {
       // Serializes concurrent creations so the plan limit is not overshot (count then insert).
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`sheeptrack.projects:${t.orgId}`}))`;
       const org = await tx.organization.findUniqueOrThrow({ where: { id: t.orgId }, include: { plan: true } });
-      // Hosted offer: 1 free project + the paid ones of the subscription; self-hosted: no cap (EntitlementsService decides).
+      // Hosted offer: the cap of the plan (PLAN_PROJECTS); self-hosted: no cap (EntitlementsService decides). Projects already above the
+      // cap (after a move to a smaller plan) are never touched: only a new one is refused.
       const max = (await this.entitlements.limitsFor(org)).projects;
       if (max != null && (await tx.project.count({ where: { organizationId: t.orgId } })) >= max) {
-        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): upgrade to Premium from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
+        throw new TooManyRequestsException(3600, this.entitlements.hosted ? `Project limit reached (${max}): choose a larger plan from the billing page` : 'Project limit of the plan reached'); // FR-ORG-06
       }
+      // consent_configs and dpa_acceptances are under RLS: the transaction needs the organization first.
+      await tx.$executeRaw`SELECT set_config('app.org_id', ${t.orgId!}, true)`;
+      await this.legal.assertFirstProjectAllowed(tx, t.orgId!);
       const created = await tx.project.create({
         data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
       });
       // A new project starts with the CNIL-aligned consent banner already published (version 1): it can be edited afterwards, and a visitor
-      // is never tracked beyond the strictly necessary before choosing. consent_configs is under RLS, so the transaction needs the org first.
-      await tx.$executeRaw`SELECT set_config('app.org_id', ${t.orgId!}, true)`;
+      // is never tracked beyond the strictly necessary before choosing.
       const c = defaultContent();
       await tx.consentConfig.create({
         data: {

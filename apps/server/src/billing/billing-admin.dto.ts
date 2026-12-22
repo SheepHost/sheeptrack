@@ -6,6 +6,7 @@ const QUOTAS = '{ events_per_month, replay_sessions_per_month, replay_bytes_per_
 export class BillingSettingsDto {
   @ApiPropertyOptional({ description: 'Currency shown first on the pricing page (must be one the catalog offers)' }) @IsOptional() @Matches(/^[a-zA-Z]{3}$/) defaultCurrency?: string;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Free allowance of every organization: ${QUOTAS}` }) @IsOptional() @IsObject() freeLimits?: Record<string, unknown>;
+  @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Starter plan: ${QUOTAS}` }) @IsOptional() @IsObject() starterLimits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Premium plan: ${QUOTAS}` }) @IsOptional() @IsObject() premiumLimits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: `Allowance of the Enterprise plan: ${QUOTAS}` }) @IsOptional() @IsObject() enterpriseLimits?: Record<string, unknown>;
   @ApiPropertyOptional({ type: 'array', items: { type: 'object' }, description: 'Credit packs: [{ id, points, prices: { <currency>: <amount in cents> } }], at most 6' }) @ValidateIf((o: BillingSettingsDto) => o.creditPacks !== undefined) @IsArray() creditPacks?: unknown[];
@@ -15,7 +16,7 @@ export class BillingSettingsDto {
 }
 
 export class BillingPriceDto {
-  @ApiProperty({ description: '`premium` or `enterprise`' }) @IsString() @Length(1, 60) productKey: string;
+  @ApiProperty({ description: '`starter`, `premium` or `enterprise`' }) @IsString() @Length(1, 60) productKey: string;
   @ApiProperty({ description: 'Stripe recurring monthly price id; currency and amount are read from Stripe' }) @Matches(/^price_\w+$/) stripePriceId: string;
 }
 

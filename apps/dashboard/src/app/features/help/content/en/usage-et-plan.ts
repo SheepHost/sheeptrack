@@ -54,20 +54,22 @@ A plan can also switch features on or off. For example, without the SSO feature,
     {
       id: 'abonnement',
       title: 'Change plan (subscription)',
-      body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with three plans:
+      body: `When the instance offers online billing, the **Plan** tab of [Organization](/organization) shows a **Subscription** card under the limits, with the plans on sale:
 
 - **Free**: 1 project, the free quotas, no premium module.
+- **Starter**: 5 projects, larger quotas than the free plan, no premium module. One fixed price per month, no seats. It only appears when the instance sells it.
 - **Premium**: unlimited projects, AI summaries of sessions (with a monthly limit set by the instance operator), extended replay and S3 export, with larger quotas. One fixed price per month.
 - **Enterprise**: everything in Premium, plus SSO and the advanced audit log, with the largest quotas. The price is **per seat** per month.
 
 Each card shows the price, the quotas, the included modules and one button.
 
-- **This month's usage**: three bars (events, replay sessions, replay storage) against the limits. A bar turns orange from 80% and red at 100%. With no limit, no bar is drawn.
+- **This month's usage**: one bar per quota (events, replay sessions, replay storage) and one for the projects, against the limits. The bar of a quota turns orange from 80% and red at 100%. With no limit, no bar is drawn.
 - **Currency**: pick one of the currencies the instance offers. A plan with no price in the chosen currency is flagged and its button is disabled. Once the subscription has started, the currency no longer changes.
 - **Seats** (Enterprise plan): a seat is a member of the organization. You need **at least 3**, and never fewer than the number of members. The monthly total follows the number of seats. When every paid seat is taken (members and pending invitations), a new invitation is refused with "All Enterprise seats are in use": add seats here, then invite again.
-- **Choose Premium** or **Choose Enterprise** opens Stripe's secure payment page; back in the dashboard, the subscription applies within seconds.
-- **Moving to a higher plan** (Premium to Enterprise) or **adding seats**: applied right away, billed pro rata, without going through the payment page again.
-- **Moving to a lower plan** (Enterprise to Premium) or **removing seats**: applied at the end of the period already paid, with no refund. You keep the current plan until then, and the card says so.
+- **Choose Starter**, **Choose Premium** or **Choose Enterprise** opens Stripe's secure payment page; back in the dashboard, the subscription applies within seconds.
+- **Moving to a higher plan** (Starter to Premium, Premium to Enterprise) or **adding seats**: billed pro rata right away, without going through the payment page again, and applied as soon as the payment goes through. If the payment fails, nothing changes.
+- **Moving to a lower plan** (Enterprise to Premium, Premium to Starter) or **removing seats**: applied at the end of the period already paid, with no refund. You keep the current plan until then, and the card says so. Until that date, **Keep** followed by the plan name takes the change back, at no charge.
+- **Too many projects**: if you have more projects than the new plan includes, none is deleted or stopped. They all keep collecting; you cannot create new ones until you are back under the limit.
 - **Cancelling** is done in the Stripe portal (**Manage subscription and invoices**, which also holds payment methods and invoices). The plan stays active until the end of the paid period, then the organization returns to the free plan. Until that date, **Resume the subscription** takes the cancellation back.
 - **Status**: Active, Trial, Payment overdue (the plan stays active while Stripe retries), Cancelled.
 
@@ -85,7 +87,7 @@ Only the organization **owner** subscribes or manages the subscription; other me
 - **Events**: once the limit is reached, event submissions get a 429 error (retry in one hour). Those events are not stored.
 - **Replay sessions and storage**: the check happens at the first chunk of each session. A session already started continues; new ones are refused until next month.
 - **Project replay quota**: besides the plan, each project can limit its replay sessions per month in [Settings, Project](/settings/project) (Data retention section). Empty means "Unlimited".
-- **Projects**: creating a project beyond the limit is refused.
+- **Projects**: creating a project beyond the plan's limit (1 on Free, 5 on Starter) is refused. Existing projects are never stopped for that reason.
 - **Ingestion rate**: above the allowed rate, requests get a 429 error with a wait before the next try. A public key is also limited to 100 requests per second.
 
 **Credits**: on Premium and Enterprise, the owner can switch on "use credits beyond the quotas" in [Organization, Plan](/organization?tab=plan). Collection then goes on past a quota while the credit balance is above zero, and that usage is paid in points (bought in packs by card; points never expire). The Plan page shows the balance, the rates, this month's extra usage and the history.

@@ -40,8 +40,8 @@ const fresh = (): Fake => ({
     usage: { events: 900, replay_sessions: 10, replay_bytes: 256 * 1024 ** 2 }, limits: { events_per_month: 1000, replay_bytes_per_month: 512 * 1024 ** 2 } },
   catalogStatus: 200, billingStatus: 200, checkoutStatus: 200, patchStatus: 200, checkoutDelay: 0, role: 'owner', calls: { checkout: [], patch: [], portal: 0 },
 });
-const live = (s: Fake, plan: 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
-  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'premium' ? ['extended_replay', 's3_export'] : ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], ...extra });
+const live = (s: Fake, plan: 'starter' | 'premium' | 'enterprise', seats: number | null, extra: Record<string, unknown> = {}) =>
+  Object.assign(s.billing, { status: 'active', hasCustomer: true, billingPlan: plan, seats, currentPeriodEnd: '2027-01-01T00:00:00Z', modules: plan === 'starter' ? [] : plan === 'premium' ? ['extended_replay', 's3_export'] : ['extended_replay', 's3_export', 'sso', 'audit_log_advanced'], ...extra });
 
 async function mockApi(page: Page, s: Fake): Promise<void> {
   await page.route('**/stripe-fake**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Fake Stripe</h1>' }));
@@ -64,7 +64,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
       s.calls.patch.push(req.postDataJSON());
       if (s.patchStatus !== 200) return reply(s.patchStatus, { statusCode: s.patchStatus, message: s.patchMessage ?? 'Cannot go below 4 seats: the organization has 4 members.' });
       if (s.patchUrl) return reply(200, { url: s.patchUrl });
-      const o = req.postDataJSON() as { plan: 'premium' | 'enterprise'; seats?: number };
+      const o = req.postDataJSON() as { plan: 'starter' | 'premium' | 'enterprise'; seats?: number };
       live(s, o.plan, o.plan === 'enterprise' ? o.seats ?? 3 : null, { cancelAtPeriodEnd: false, pendingChange: null });
       return reply(200, {});
     }
@@ -79,7 +79,7 @@ async function mockApi(page: Page, s: Fake): Promise<void> {
 
 const total = (page: Page) => page.locator('[data-test="total"]');
 const seats = (page: Page) => page.locator('[data-test="seats"]');
-const choose = (page: Page, plan: 'premium' | 'enterprise') => page.locator(`[data-test="choose-${plan}"]`);
+const choose = (page: Page, plan: 'starter' | 'premium' | 'enterprise') => page.locator(`[data-test="choose-${plan}"]`);
 const payNow = (page: Page) => page.getByRole('dialog').getByRole('button', { name: 'Change and pay now' }).click();
 const current = (page: Page) => page.locator('[data-test="current-plan"]');
 
@@ -437,6 +437,69 @@ test('a server that sends no upcoming list (older version) shows no coming-soon 
   await expect(page.locator('[data-test^="upcoming-"]')).toHaveCount(0);
   await expect(page.locator('[data-test="planned-modules"]')).toHaveCount(0);
 });
+
+const STARTER = { key: 'starter', name: 'Starter', prices: { eur: { unitAmount: 899, interval: 'month' } }, limits: { events_per_month: 250_000, replay_sessions_per_month: 500, replay_bytes_per_month: 5 * GB }, modules: [], upcoming: [], projects: 5 };
+async function withStarter(page: Page, s: Fake) {
+  await mockApi(page, s);
+  await page.route('**/api/v1/billing/catalog', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ ...catalog, plans: [catalog.plans[0], STARTER, ...catalog.plans.slice(1)] }),
+  }));
+}
+
+test('four plans: Starter is bought, then upgraded to Premium, then planned again for the period end', async ({ page }) => {
+  const s = fresh();
+  await withStarter(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.locator('article[data-test^="plan-"] h4')).toHaveText(['Free', 'Starter', 'Premium', 'Enterprise']);
+  const starter = page.locator('[data-test="plan-starter"]');
+  await expect(starter).toContainText('8.99');
+  await expect(starter).toContainText('5 projects');
+  await expect(starter).toContainText('250,000 events per month');
+  await expect(starter).toContainText('No premium module');
+  await choose(page, 'starter').click();
+  await expect(page.getByRole('heading', { name: 'Fake Stripe' })).toBeVisible();
+  expect(s.calls.checkout).toEqual([{ plan: 'starter', currency: 'eur' }]);
+
+  live(s, 'starter', null, { projectLimit: 5, usage: { events: 900, replay_sessions: 10, replay_bytes: 0, projects: 5 } });
+  await page.goto('/organization?tab=plan');
+  await expect(current(page)).toContainText('Starter');
+  await expect(page.getByText('5 / 5')).toBeVisible();
+  await expect(page.locator('[data-test="projects-over"]')).toHaveCount(0);
+  await choose(page, 'premium').click();
+  await expect(page.getByRole('dialog')).toContainText('Premium costs');
+  s.billing.projectLimit = null; s.billing.usage = { events: 900, replay_sessions: 10, replay_bytes: 0, projects: 7 };
+  await payNow(page);
+  await expect(page.getByText('Subscription updated.')).toBeVisible();
+  expect(s.calls.patch).toEqual([{ plan: 'premium', currency: 'eur' }]);
+  await expect(page.locator('[data-test="projects-note-starter"]')).toContainText('Your 7 projects will keep working on the Starter plan');
+
+  s.billing.pendingChange = { plan: 'starter', seats: null, effectiveAt: '2027-01-01T00:00:00Z' };
+  await page.goto('/organization?tab=plan');
+  await expect(choose(page, 'starter')).toHaveText('Planned');
+  await expect(choose(page, 'starter')).toBeDisabled();
+  await expect(choose(page, 'premium')).toHaveText('Keep Premium');
+});
+
+test('more projects than the plan includes: a calm notice on the Plan tab', async ({ page }) => {
+  const s = fresh(); live(s, 'starter', null, { projectLimit: 5, usage: { events: 0, replay_sessions: 0, replay_bytes: 0, projects: 7 } });
+  await withStarter(page, s);
+  await page.goto('/organization?tab=plan');
+  await expect(page.locator('[data-test="projects-over"]')).toHaveText('You have 7 projects and your plan includes 5. They all keep working. To create another one, delete projects or choose a larger plan.');
+});
+
+for (const [width, columns] of [[1440, 4], [900, 2], [390, 1]] as const) {
+  test(`four plan cards at ${width} px: ${columns} per row, nothing runs off the screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await withStarter(page, fresh());
+    await page.goto('/organization?tab=plan');
+    const cards = page.locator('article[data-test^="plan-"]');
+    await expect(cards).toHaveCount(4);
+    const boxes = await cards.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: Math.round(r.top), right: r.right, over: e.scrollWidth > e.clientWidth }; }));
+    expect(boxes.filter((b) => b.top === boxes[0].top)).toHaveLength(columns);
+    expect(boxes.every((b) => b.right <= width && !b.over)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
 
 test('premium gate does not lock anything when billing is off (self-hosted)', async ({ page }) => {
   const s = fresh(); s.billing.enabled = false;

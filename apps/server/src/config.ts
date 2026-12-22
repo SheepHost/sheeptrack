@@ -1,4 +1,5 @@
 // Environment, read once at startup (CDC "Variables d'environnement"). Tests set process.env before importing the app.
+import { fileURLToPath } from 'node:url';
 import { trimEndChar } from './core/trim.js';
 
 const e = process.env;
@@ -205,6 +206,8 @@ export const config = {
   stripe: e.STRIPE_SECRET_KEY ? { secretKey: e.STRIPE_SECRET_KEY, webhookSecret: required('STRIPE_WEBHOOK_SECRET'), apiBase: (e.STRIPE_API_BASE ?? 'https://api.stripe.com').replace(/\/$/, '') } : undefined,
   /** GitHub REST API of the per-project integration: GitHub Enterprise Server answers on https://<host>/api/v3. */
   githubApiUrl: (e.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, ''),
+  /** Contract texts of the hosted offer: dpa.fr.md, dpa.en.md and subprocessors.json (default: legal/ next to dist/). */
+  legalDir: e.LEGAL_DIR || fileURLToPath(new URL('../legal', import.meta.url)),
   dashboardDir: e.DASHBOARD_DIR || undefined,
   playerDir: e.PLAYER_DIR || undefined,
   playerOrigin: undefined as string | undefined, // set below

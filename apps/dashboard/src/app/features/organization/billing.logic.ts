@@ -3,7 +3,7 @@ import { BillingCatalog, CatalogPlan, Limits, PlanKey, SoldPlan, UsageCounters }
 export const MAX_SEATS = 10_000;
 export const DEFAULT_MIN_SEATS = 3;
 export const GB = 1024 ** 3;
-export const PLAN_ORDER: PlanKey[] = ['free', 'premium', 'enterprise'];
+export const PLAN_ORDER: PlanKey[] = ['free', 'starter', 'premium', 'enterprise'];
 
 const NO_DECIMALS = new Set(['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'vnd', 'vuv', 'xaf', 'xof', 'xpf']);
 const THREE_DECIMALS = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd']);
@@ -46,7 +46,7 @@ export function clampSeats(v: unknown, floor: number): number {
 /** The fewest seats that can be ordered: the server minimum, and never fewer than the current members. */
 export const seatFloor = (minSeats: number | undefined, members: number | undefined) => Math.max(minSeats ?? DEFAULT_MIN_SEATS, members ?? 0);
 
-/** Monthly price of a plan in a currency: per seat × seats for Enterprise, flat for Premium. Null = no price in this currency. */
+/** Monthly price of a plan in a currency: per seat × seats for Enterprise, flat for Starter and Premium. Null = no price in this currency. */
 export function planTotal(plan: CatalogPlan | undefined, currency: string, seats: number): number | null {
   const p = plan?.prices[currency];
   if (!p) return null;
@@ -56,15 +56,15 @@ export function planTotal(plan: CatalogPlan | undefined, currency: string, seats
 export const planOf = (catalog: BillingCatalog | null | undefined, key: PlanKey) => catalog?.plans.find((p) => p.key === key);
 
 /** Refusals the server names with a stable code (`error`): each has its own sentence, `org.billing.refused.<code>`. */
-const REFUSALS = new Set(['seats_below_members', 'deletion_scheduled', 'subscription_active', 'payment_pending', 'subscription_changed', 'payment_failed', 'payment_failed_seats', 'payment_confirmation']);
+const REFUSALS = new Set(['seats_below_members', 'deletion_scheduled', 'subscription_active', 'payment_pending', 'subscription_changed', 'payment_failed', 'payment_failed_seats', 'payment_failed_kept', 'payment_confirmation']);
 
 /**
  * What to say after a refused payment, plan change or credit purchase: a known refusal in the reader's language, else the server's own
  * words when it explains itself (4xx), else null (the caller has a generic message).
  */
 export function refusalText(t: (key: string, params?: Record<string, string | number>) => string, e: unknown): string | null {
-  const { status, error } = (e ?? {}) as { status?: number; error?: { error?: unknown; message?: unknown; members?: number; seats?: number } | null };
-  if (typeof error?.error === 'string' && REFUSALS.has(error.error)) return t('org.billing.refused.' + error.error, { members: error.members ?? '', seats: error.seats ?? '' });
+  const { status, error } = (e ?? {}) as { status?: number; error?: { error?: unknown; message?: unknown; members?: number; seats?: number; plan?: string } | null };
+  if (typeof error?.error === 'string' && REFUSALS.has(error.error)) return t('org.billing.refused.' + error.error, { members: error.members ?? '', seats: error.seats ?? '', plan: error.plan ? t('org.billing.plan.' + error.plan) : '' });
   return typeof error?.message === 'string' && status && status >= 400 && status < 500 && status !== 401 && status !== 403 ? error.message : null;
 }
 
@@ -109,8 +109,8 @@ export function planAction(target: SoldPlan, current: PlanKey, paid: boolean, se
 export const chargesNow = (act: PlanAction, seatsNow: number | null, seatsWanted: number): boolean =>
   act === 'upgrade' || (act === 'seats' && seatsWanted > (seatsNow ?? 0));
 
-export interface UsageRow { key: 'events' | 'replay_sessions' | 'replay_bytes'; used: number; limit: number | null; pct: number | null; tone: 'ok' | 'warn' | 'danger' }
-const ROWS: { key: UsageRow['key']; limit: keyof Limits }[] = [
+export interface UsageRow { key: 'events' | 'replay_sessions' | 'replay_bytes' | 'projects'; used: number; limit: number | null; pct: number | null; tone: 'ok' | 'warn' | 'danger' }
+const ROWS: { key: Exclude<UsageRow['key'], 'projects'>; limit: keyof Limits }[] = [
   { key: 'events', limit: 'events_per_month' }, { key: 'replay_sessions', limit: 'replay_sessions_per_month' }, { key: 'replay_bytes', limit: 'replay_bytes_per_month' },
 ];
 
@@ -123,4 +123,13 @@ export function usageRows(usage: Partial<UsageCounters> | undefined, limits: Lim
     const pct = limitN == null ? null : limitN === 0 ? (used > 0 ? 100 : 0) : Math.min(100, (used / limitN) * 100);
     return { key, used, limit: limitN, pct, tone: pct == null ? 'ok' : pct >= 100 ? 'danger' : pct >= 80 ? 'warn' : 'ok' };
   });
+}
+
+/**
+ * Projects against the plan's cap. Using them all is normal (1 of 1 on Free) and stops nothing: the bar only warns above the cap, after a
+ * move to a smaller plan. Null when the server does not send the cap.
+ */
+export function projectsRow(used: number | undefined, limit: number | null | undefined): UsageRow | null {
+  if (used == null || limit === undefined) return null;
+  return { key: 'projects', used, limit, pct: limit === null ? null : limit > 0 ? Math.min(100, (used / limit) * 100) : 100, tone: limit !== null && used > limit ? 'warn' : 'ok' };
 }

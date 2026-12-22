@@ -4,12 +4,12 @@ import { storedPacks, storedRates, type CreditPack, type CreditRates } from './c
 import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { limitsOf, type OrgLimits } from '../core/usage.service.js';
 import {
-  entitlementsOf, isModuleKey, mergeLimits, pickLimits, QUOTA_KEYS,
+  entitlementsOf, isModuleKey, mergeLimits, pickLimits, PLAN_PROJECTS, QUOTA_KEYS,
   type EntitlementFields, type Entitlements, type Limits,
 } from './catalog.js';
 
 export interface BillingSettingsView {
-  defaultCurrency: string; free: Limits; premium: Limits; enterprise: Limits; taxEnabled: boolean;
+  defaultCurrency: string; free: Limits; starter: Limits; premium: Limits; enterprise: Limits; taxEnabled: boolean;
   /** Credit packs on sale and the points per unit of extra usage (null: no valid rates, nothing is debited and nothing sold). */
   creditPacks: CreditPack[]; creditRates: CreditRates | null; creditTaxBehavior: 'exclusive' | 'inclusive';
 }
@@ -36,8 +36,8 @@ const FIELDS = { billingStatus: true, billingPlan: true, billingSeats: true, ret
  *  - self-hosted (TENANCY_MODE != multi): never any project, quota or seat limit;
  *  - multi without Stripe: only the limits of the assigned plan (as before);
  *  - multi with Stripe (the hosted offer): everything follows the plan of the subscription: free (1 project, free allowance,
- *    no module), Premium (unlimited projects, Premium allowance, 3 modules), Enterprise (Premium + sso and advanced audit log,
- *    per-seat, larger allowance).
+ *    no module), Starter (5 projects, larger allowance, no module), Premium (unlimited projects, Premium allowance and modules),
+ *    Enterprise (Premium + its own modules, per-seat, larger allowance). See catalog.ts for the exact lists.
  * Premium modules are decided by the ModuleGate (modules/gate.ts), which asks `hasModule` here only on the hosted offer;
  * outside it the instance licence decides.
  */
@@ -56,7 +56,7 @@ export class EntitlementsService {
     const row = await this.prisma.billingSettings.findUnique({ where: { id: 'default' } });
     const value = {
       defaultCurrency: row?.defaultCurrency ?? 'eur',
-      free: pickLimits(row?.freeLimits), premium: pickLimits(row?.premiumLimits), enterprise: pickLimits(row?.enterpriseLimits),
+      free: pickLimits(row?.freeLimits), starter: pickLimits(row?.starterLimits), premium: pickLimits(row?.premiumLimits), enterprise: pickLimits(row?.enterpriseLimits),
       taxEnabled: row?.taxEnabled ?? false,
       creditPacks: storedPacks(row?.creditPacks), creditRates: storedRates(row?.creditRates),
       creditTaxBehavior: row?.creditTaxBehavior === 'inclusive' ? 'inclusive' as const : 'exclusive' as const,
@@ -81,7 +81,7 @@ export class EntitlementsService {
     if (!this.hosted) return base;
     const s = await this.settings();
     const { plan } = entitlementsOf(org);
-    return mergeLimits(base, s[plan], plan === 'free' ? 1 : null);
+    return mergeLimits(base, s[plan], PLAN_PROJECTS[plan]);
   }
 
   /**

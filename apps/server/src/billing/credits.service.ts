@@ -37,10 +37,10 @@ const ORG_FIELDS = {
 type AlertOrg = Prisma.OrganizationGetPayload<{ select: typeof ORG_FIELDS }>;
 type AlertState = 'low' | 'zero';
 
-/** 402 for the free tier (or a lapsed subscription): credits come with Premium and Enterprise. */
+/** 402 for the free tier, Starter or a lapsed subscription: credits come with Premium and Enterprise. */
 export class PaidPlanRequiredException extends HttpException {
   constructor() {
-    super({ statusCode: 402, error: 'paid_plan_required', message: 'Credits are available on the Premium and Enterprise plans: subscribe first' }, 402);
+    super({ statusCode: 402, error: 'paid_plan_required', message: 'Credits are available on the Premium and Enterprise plans: choose one of them first' }, 402);
   }
 }
 

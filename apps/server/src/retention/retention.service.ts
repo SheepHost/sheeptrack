@@ -25,7 +25,8 @@ type ProjectRow = { id: string; organizationId: string; retentionEventsDays: num
 /**
  * Daily retention (SEC-06, FR-RPW-11, FR-PRJ-09), under an advisory lock so a second replica does nothing.
  * Order: partitions ahead, whole old partitions dropped, per-project DELETE for shorter retentions, replay blobs then rows, heatmap aggregates,
- * persons / identity links / cohort members / issues / replay summaries, consent logs, organizations whose deletion grace period is over.
+ * persons / identity links / cohort members / issues / replay summaries, consent logs, organizations whose deletion grace period is over,
+ * contract acceptances of organizations deleted 5 years ago.
  */
 @Injectable()
 export class RetentionService {
@@ -79,6 +80,7 @@ export class RetentionService {
       ['consent logs', () => this.purgeConsentLogs(now)],
       ['audit log', () => this.purgeAuditLog(now)],
       ['organization deletions', () => this.deleteDueOrganizations(now)],
+      ['contract acceptances', () => this.purgeContractAcceptances()],
     ];
     for (const [name, fn] of steps) {
       try {
@@ -87,6 +89,13 @@ export class RetentionService {
         this.log.error(`${name} failed: ${(err as Error).message}`); // one failing step must not starve the others
       }
     }
+  }
+
+  /** Proofs of acceptance of the data processing agreement, 5 years after their organization was deleted (the delay is fixed in the database). */
+  async purgeContractAcceptances(): Promise<number> {
+    const [{ n }] = await this.prisma.$queryRaw<{ n: number }[]>`SELECT purge_dpa_acceptances() AS n`;
+    if (n) this.log.log(`removed ${n} contract acceptance(s) of organizations deleted more than 5 years ago`);
+    return n;
   }
 
   ensurePartitions() {

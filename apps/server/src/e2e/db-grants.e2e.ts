@@ -85,7 +85,7 @@ test('database and schema: the app role connects and uses the schema, nobody els
 });
 
 /** Journals the app appends to and never edits; DELETE stays for the retention purges (not for the operator journal). */
-const APPEND_ONLY: Record<string, string> = { audit_log: 'rad', consent_logs: 'rad', feature_flag_history: 'rad', operator_audit_log: 'ra', credit_ledger: 'ra' };
+const APPEND_ONLY: Record<string, string> = { audit_log: 'rad', consent_logs: 'rad', feature_flag_history: 'rad', operator_audit_log: 'ra', credit_ledger: 'ra', dpa_acceptances: 'ra' };
 
 test('tables: the app role reads and writes rows, never truncates, never reaches partitions or the migration journal', async () => {
   const privs = await tablePrivileges('sheeptrack_app');
@@ -100,8 +100,10 @@ test('tables: the app role reads and writes rows, never truncates, never reaches
 });
 
 /** The functions that run as their owner. Each one is a hole in the app role's limits, so a new one must be added here by someone who read it. */
-const SECURITY_DEFINER = ['custom_domain_index()', 'drop_old_event_partitions(timestamp with time zone)', 'due_flag_schedules()', 'due_report_schedules(integer,timestamp with time zone)', 'ensure_event_partitions(integer,integer)', 'operator_usage(text)'];
-const APP_EXECUTES = [...SECURITY_DEFINER, 'st_pageview_fact(events)', 'st_url_host(text)', 'st_url_path(text)', 'st_version_gt(text,text)', 'st_visit_source(jsonb)'].sort();
+const SECURITY_DEFINER = ['custom_domain_index()', 'drop_old_event_partitions(timestamp with time zone)', 'due_flag_schedules()', 'due_report_schedules(integer,timestamp with time zone)', 'ensure_event_partitions(integer,integer)', 'mark_dpa_acceptances_org_deleted()', 'operator_usage(text)', 'purge_dpa_acceptances()'];
+/** Trigger functions: run by the trigger, never called by the app role. */
+const TRIGGER_ONLY = ['mark_dpa_acceptances_org_deleted()'];
+const APP_EXECUTES = [...SECURITY_DEFINER.filter((f) => !TRIGGER_ONLY.includes(f)), 'st_pageview_fact(events)', 'st_url_host(text)', 'st_url_path(text)', 'st_version_gt(text,text)', 'st_visit_source(jsonb)'].sort();
 
 test('functions: none open to every role, owner-run ones listed and safe from the caller\'s temporary objects', async () => {
   const fns = (await owner.query<{ sig: string; definer: boolean; config: string[] | null; public: boolean; app: boolean; backup: boolean }>(`

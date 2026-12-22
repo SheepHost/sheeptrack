@@ -1,0 +1,65 @@
+[
+  {
+    "name": "Resend (Plus Five Five, Inc.)",
+    "purpose": {
+      "fr": "Envoi des e-mails du service : vérification de compte, mot de passe, invitations, alertes et rapports programmés. Sous-traitant ultérieur du Client pour les alertes et les rapports, sous-traitant du Prestataire pour les autres e-mails. Resend est responsable de traitement pour les données d'usage de son propre service, par exemple pour la sécurité et la lutte contre la fraude.",
+      "en": "Sending the service's emails: account verification, password, invitations, alerts and scheduled reports. Sub-processor of the Customer for alerts and reports, processor of the Provider for the other emails. Resend is a controller for the usage data of its own service, for example for security and fraud prevention."
+    },
+    "data": {
+      "fr": "Adresse e-mail du destinataire et contenu du message. Les alertes et les rapports contiennent des statistiques, qui peuvent afficher une valeur personnelle selon ce que mesure le Client. Resend conserve les e-mails et leurs journaux 30 jours sur ses offres standard, puis 7 jours dans ses sauvegardes. Un de ses sous-traitants, TypeSafe AI, analyse un échantillon des e-mails pour détecter le spam et l'hameçonnage, sans les conserver selon Resend. Sous-traitants de Resend : https://resend.com/legal/subprocessors",
+      "en": "Recipient's email address and content of the message. Alerts and reports contain statistics, which may show a personal value depending on what the Customer measures. Resend keeps emails and their logs for 30 days on its standard plans, then for 7 days in its backups. One of its sub-processors, TypeSafe AI, checks a sample of the emails to detect spam and phishing, without keeping them according to Resend. Resend's sub-processors: https://resend.com/legal/subprocessors"
+    },
+    "location": {
+      "fr": "États-Unis. Adresse : 2261 Market Street #5039, San Francisco, CA 94114. Contact : privacy@resend.com",
+      "en": "United States. Address: 2261 Market Street #5039, San Francisco, CA 94114. Contact: privacy@resend.com"
+    },
+    "transfer": {
+      "fr": "Clauses contractuelles types (décision (UE) 2021/914) incluses dans le contrat de Resend : module 3 pour les alertes et les rapports, module 2 pour les autres e-mails. Resend déclare aussi être certifié au titre du cadre de protection des données UE-États-Unis (Data Privacy Framework).",
+      "en": "Standard contractual clauses (Decision (EU) 2021/914) included in Resend's agreement: module 3 for alerts and reports, module 2 for the other emails. Resend also states that it is certified under the EU-US Data Privacy Framework."
+    },
+    "optional": false,
+    "link": "https://resend.com/legal/dpa"
+  },
+  {
+    "name": "Anthropic (Anthropic Ireland, Limited)",
+    "purpose": {
+      "fr": "Résumé d'une session par IA, uniquement quand un membre d'une organisation qui a ce module payant le demande, dans l'application ou par un assistant connecté au serveur MCP. Sous-traitant ultérieur du Client.",
+      "en": "AI summary of a session, only when a member of an organization with this paid module asks for one, in the application or through an assistant connected to the MCP server. Sub-processor of the Customer."
+    },
+    "data": {
+      "fr": "Chronologie de la session en texte : durée, plateforme, modèles d'adresses de pages, types d'éléments et d'erreurs, noms des événements et des écrans. Un nettoyage automatique retire les paramètres d'adresse et les suites reconnues comme e-mails, identifiants, jetons ou adresses IP. L'enregistrement, les saisies, les propriétés des événements et l'identifiant du visiteur ne sont pas envoyés. Anthropic n'entraîne pas ses modèles sur ces contenus. Il efface les entrées et les sorties sous 30 jours, sauf obligation légale. Un contenu signalé comme contraire à ses règles d'usage peut être gardé jusqu'à 2 ans, et sa note de sécurité jusqu'à 7 ans. Sous-traitants d'Anthropic : https://www.anthropic.com/subprocessors",
+      "en": "Text timeline of the session: duration, platform, page address patterns, types of elements and errors, names of events and screens. Automatic cleaning removes address parameters and strings recognised as emails, identifiers, tokens or IP addresses. The recording, typed input, event properties and the visitor's identifier are not sent. Anthropic does not train its models on this content. It deletes inputs and outputs within 30 days, except where the law requires otherwise. Content flagged as contrary to its usage rules may be kept for up to 2 years, and its safety score for up to 7 years. Anthropic's sub-processors: https://www.anthropic.com/subprocessors"
+    },
+    "location": {
+      "fr": "Contrat avec la société irlandaise. Stockage aux États-Unis ; le calcul peut avoir lieu aux États-Unis, en Europe, en Asie ou en Australie.",
+      "en": "Contract with the Irish company. Storage in the United States; computation may take place in the United States, Europe, Asia or Australia."
+    },
+    "transfer": {
+      "fr": "Clauses contractuelles types (décision (UE) 2021/914) incluses dans le contrat d'Anthropic, module 3.",
+      "en": "Standard contractual clauses (Decision (EU) 2021/914) included in Anthropic's agreement, module 3."
+    },
+    "optional": true,
+    "link": "https://www.anthropic.com/legal/data-processing-addendum"
+  },
+  {
+    "name": "Stripe (Stripe Payments Europe, Limited)",
+    "purpose": {
+      "fr": "Paiement et facturation de l'abonnement de l'organisation. Cité pour information : Stripe ne reçoit aucune donnée des visiteurs du Client et n'est pas son sous-traitant ultérieur. Stripe est sous-traitant du Prestataire pour fournir ses outils de facturation, et responsable de traitement indépendant pour la lutte contre la fraude, ses obligations légales, ses relations avec les banques et l'amélioration de ses produits.",
+      "en": "Payment and billing of the organization's subscription. Listed for information: Stripe receives no data about the Customer's visitors and is not its sub-processor. Stripe is a processor of the Provider when supplying its billing tools, and an independent controller for fraud prevention, its legal obligations, its dealings with banks and the improvement of its products."
+    },
+    "data": {
+      "fr": "Nom et identifiant interne de l'organisation, e-mail du membre qui souscrit. Sur les pages de Stripe : moyen de paiement, adresse de facturation, numéro de TVA, données de connexion.",
+      "en": "Name and internal identifier of the organization, email of the member who subscribes. On Stripe's pages: payment method, billing address, VAT number, connection data."
+    },
+    "location": {
+      "fr": "Irlande et États-Unis (Stripe, LLC), et autres pays où Stripe et ses propres sous-traitants opèrent.",
+      "en": "Ireland and the United States (Stripe, LLC), and other countries where Stripe and its own processors operate."
+    },
+    "transfer": {
+      "fr": "Cadre de protection des données UE-États-Unis (Stripe, LLC déclare être certifiée). À défaut, clauses contractuelles types prévues dans le contrat de Stripe, modules 1 et 2.",
+      "en": "EU-US Data Privacy Framework (Stripe, LLC states that it is certified). Failing that, standard contractual clauses provided for in Stripe's agreement, modules 1 and 2."
+    },
+    "optional": true,
+    "link": "https://stripe.com/legal/dpa"
+  }
+]

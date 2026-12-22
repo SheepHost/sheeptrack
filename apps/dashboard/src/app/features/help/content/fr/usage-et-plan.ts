@@ -54,20 +54,22 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
     {
       id: 'abonnement',
       title: 'Changer de plan (abonnement)',
-      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites, avec trois plans :
+      body: `Quand l'instance propose la facturation en ligne, l'onglet **Plan** d'[Organisation](/organization) affiche une carte **Abonnement** sous les limites, avec les plans en vente :
 
 - **Gratuit** : 1 projet, les quotas gratuits, aucun module premium.
+- **Starter** : 5 projets, des quotas plus larges que le plan gratuit, aucun module premium. Un prix fixe par mois, sans siège. Il n'apparaît que si l'instance le vend.
 - **Premium** : projets illimités, les résumés IA des sessions (avec une limite mensuelle fixée par l'opérateur de l'instance), replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
 - **Entreprise** : tout Premium, plus le SSO et le journal d'audit avancé, avec les quotas les plus larges. Le prix est **par siège** et par mois.
 
 Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.
 
-- **Consommation du mois** : trois barres (événements, sessions de replay, stockage des replays) face aux limites. Une barre devient orange à partir de 80 % et rouge à 100 %. Sans limite, aucune barre n'est tracée.
+- **Consommation du mois** : une barre par quota (événements, sessions de replay, stockage des replays) et une pour les projets, face aux limites. La barre d'un quota devient orange à partir de 80 % et rouge à 100 %. Sans limite, aucune barre n'est tracée.
 - **Devise** : choisissez parmi les devises proposées par l'instance. Un plan sans prix dans la devise choisie est signalé et son bouton est désactivé. Une fois l'abonnement commencé, la devise ne change plus.
 - **Sièges** (plan Entreprise) : un siège est un membre de l'organisation. Il en faut **au moins 3**, et jamais moins que le nombre de membres. Le total mensuel suit le nombre de sièges. Si tous les sièges payés sont pris (membres et invitations en attente), une nouvelle invitation est refusée avec le message « Tous les sièges du plan Entreprise sont utilisés » : ajoutez des sièges ici, puis réinvitez.
-- **Choisir Premium** ou **Choisir Entreprise** ouvre la page de paiement sécurisée de Stripe ; au retour, l'abonnement s'applique en quelques secondes.
-- **Passer à un plan supérieur** (Premium vers Entreprise) ou **ajouter des sièges** : appliqué tout de suite, facturé au prorata, sans repasser par la page de paiement.
-- **Passer à un plan inférieur** (Entreprise vers Premium) ou **retirer des sièges** : appliqué à la fin de la période déjà payée, sans remboursement. Vous gardez le plan actuel jusqu'à cette date, et la carte l'indique.
+- **Choisir Starter**, **Choisir Premium** ou **Choisir Entreprise** ouvre la page de paiement sécurisée de Stripe ; au retour, l'abonnement s'applique en quelques secondes.
+- **Passer à un plan supérieur** (Starter vers Premium, Premium vers Entreprise) ou **ajouter des sièges** : facturé tout de suite au prorata, sans repasser par la page de paiement, et appliqué dès que le paiement passe. Si le paiement échoue, rien ne change.
+- **Passer à un plan inférieur** (Entreprise vers Premium, Premium vers Starter) ou **retirer des sièges** : appliqué à la fin de la période déjà payée, sans remboursement. Vous gardez le plan actuel jusqu'à cette date, et la carte l'indique. D'ici là, **Garder** suivi du nom du plan annule le changement, sans frais.
+- **Projets en trop** : si vous avez plus de projets que le nouveau plan n'en comprend, aucun n'est supprimé ni arrêté. Ils continuent tous de collecter ; vous ne pouvez plus en créer tant que vous n'êtes pas repassé sous la limite.
 - **Résilier** se fait dans le portail Stripe (**Gérer l'abonnement et les factures**, qui sert aussi aux moyens de paiement et aux factures). Le plan reste actif jusqu'à la fin de la période payée, puis l'organisation revient au plan gratuit. Tant que la date n'est pas passée, le bouton **Reprendre l'abonnement** annule la résiliation.
 - **Statut** : Actif, Essai, Paiement en retard (le plan reste actif pendant que Stripe réessaie), Résilié.
 
@@ -85,7 +87,7 @@ Seul le **propriétaire** de l'organisation souscrit ou gère l'abonnement ; les
 - **Événements** : une fois la limite atteinte, les envois d'événements reçoivent une erreur 429 (réessayer dans une heure). Ces événements ne sont pas enregistrés.
 - **Sessions et volume de replay** : le contrôle se fait au premier fragment de chaque session. Une session déjà commencée continue ; les nouvelles sont refusées jusqu'au mois suivant.
 - **Quota replay du projet** : en plus du plan, chaque projet peut limiter ses sessions de replay par mois dans [Paramètres, Projet](/settings/project) (section Conservation des données). Vide veut dire « Illimité ».
-- **Projets** : créer un projet au-delà de la limite est refusé.
+- **Projets** : créer un projet au-delà de la limite du plan (1 avec Gratuit, 5 avec Starter) est refusé. Les projets existants ne sont jamais arrêtés pour cette raison.
 - **Débit d'ingestion** : au-delà du débit autorisé, les requêtes reçoivent une erreur 429 avec un délai avant nouvel essai. Par ailleurs, une clé publique est limitée à 100 requêtes par seconde.
 
 **Crédits** : avec Premium et Entreprise, le propriétaire peut activer « utiliser les crédits au-delà des quotas » dans [Organisation, Plan](/organization?tab=plan). La collecte continue alors au-delà d'un quota tant que le solde de crédits est au-dessus de zéro, et cet usage est payé en points (achetés par packs, par carte ; les points n'expirent jamais). La page Plan montre le solde, les tarifs, l'usage supplémentaire du mois et l'historique.

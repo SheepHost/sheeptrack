@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { config } from '../config.js';
 import { MODULE_INFO, MODULE_KEYS } from '../modules/keys.js';
-import { entitlementsOf, exceedsPaid, mergeLimits, pickLimits, PLAN_MODULES, PLAN_OFFER, PLAN_UPCOMING, retainedDeadline, type EntitlementFields } from './catalog.js';
+import { entitlementsOf, exceedsPaid, mergeLimits, pickLimits, PLAN_KEYS, PLAN_MODULES, PLAN_OFFER, PLAN_UPCOMING, retainedDeadline, type EntitlementFields } from './catalog.js';
 import { EntitlementsService, SeatsExhaustedException } from './entitlements.service.js';
 
 const NOW = new Date('2026-12-10T00:00:00Z');
@@ -10,18 +10,20 @@ const org = (o: Partial<EntitlementFields> = {}): EntitlementFields => ({
   billingStatus: 'active', billingPlan: 'free', billingSeats: 0, retainedPlan: null, retainedSeats: 0, retainedUntil: null, ...o,
 });
 const FREE = { events_per_month: 50_000, replay_sessions_per_month: 100, replay_bytes_per_month: 500 };
+const STARTER = { events_per_month: 250_000, replay_sessions_per_month: 500, replay_bytes_per_month: 5000 };
 const PREMIUM = { events_per_month: 1_000_000, replay_sessions_per_month: 2000, replay_bytes_per_month: 9000 };
 const ENTERPRISE = { events_per_month: 5_000_000, replay_sessions_per_month: 10_000, replay_bytes_per_month: 90_000 };
-const SETTINGS = { defaultCurrency: 'eur', freeLimits: FREE, premiumLimits: PREMIUM, enterpriseLimits: ENTERPRISE };
+const SETTINGS = { defaultCurrency: 'eur', freeLimits: FREE, starterLimits: STARTER, premiumLimits: PREMIUM, enterpriseLimits: ENTERPRISE };
 
-test('plans: what each plan is sold with; Enterprise is Premium plus its own modules; free has none', () => {
+test('plans: what each plan is sold with; Enterprise is Premium plus its own modules; free and Starter have none', () => {
   assert.deepEqual(PLAN_OFFER.free, []);
+  assert.deepEqual(PLAN_OFFER.starter, []);
   assert.deepEqual(PLAN_OFFER.premium, ['extended_replay', 's3_export', 'ai_replay', 'alerts', 'scheduled_reports', 'custom_domain']);
   assert.deepEqual(PLAN_OFFER.enterprise, [...PLAN_OFFER.premium, 'sso', 'audit_log_advanced', 'custom_roles', 'scim']);
 });
 
 test('plans: only implemented modules are granted; the others are listed as upcoming, never both', () => {
-  for (const plan of ['free', 'premium', 'enterprise'] as const) {
+  for (const plan of PLAN_KEYS) {
     assert.deepEqual(PLAN_MODULES[plan], PLAN_OFFER[plan].filter((k) => MODULE_INFO[k].implemented), plan);
     assert.deepEqual(PLAN_UPCOMING[plan], PLAN_OFFER[plan].filter((k) => !MODULE_INFO[k].implemented), plan);
     assert.equal(PLAN_MODULES[plan].length + PLAN_UPCOMING[plan].length, PLAN_OFFER[plan].length, plan);
@@ -103,10 +105,13 @@ test('limitsFor: multi-tenant without Stripe keeps the plan limits only (no free
   } finally { restore(); }
 });
 
-test('limitsFor: hosted offer = free (1 project), Premium and Enterprise (unlimited projects, their own allowance); a decrease keeps the old plan until the period end', async () => {
+test('limitsFor: hosted offer = free (1 project), Starter (5 projects), Premium and Enterprise (unlimited projects, their own allowance); a decrease keeps the old plan until the period end', async () => {
   const { svc, restore } = service('multi', true);
   try {
     assert.deepEqual(await svc.limitsFor({ ...org({ billingStatus: 'none' }), plan: null }), { ingest_rps: 1000, ...FREE, projects: 1 });
+    assert.deepEqual(await svc.limitsFor({ ...org({ billingPlan: 'starter' }), plan: null }), { ingest_rps: 1000, ...STARTER, projects: 5 });
+    const toStarter = org({ billingPlan: 'starter', retainedPlan: 'premium', retainedUntil: new Date(Date.now() + 86_400_000) });
+    assert.equal((await svc.limitsFor({ ...toStarter, plan: null })).projects, undefined, 'Premium kept until the period end: still unlimited');
     assert.deepEqual(await svc.limitsFor({ ...org({ billingPlan: 'premium' }), plan: null }), { ingest_rps: 1000, ...PREMIUM }, 'no projects key = unlimited');
     assert.deepEqual(await svc.limitsFor({ ...org({ billingPlan: 'enterprise', billingSeats: 3 }), plan: null }), { ingest_rps: 1000, ...ENTERPRISE });
     const canceled = await svc.limitsFor({ ...org({ billingStatus: 'canceled', billingPlan: 'premium' }), plan: null });
@@ -204,6 +209,10 @@ test('exceedsPaid: only an order above what the period is paid for (kept rights 
   assert.equal(exceedsPaid(expired, 'enterprise', 3), true, 'the kept rights ended with their period: Enterprise is new');
   assert.equal(exceedsPaid(paid({ billingPlan: 'premium' }), 'enterprise', 3), true);
   assert.equal(exceedsPaid(paid({ billingPlan: 'premium' }), 'premium', 1), false);
+  assert.equal(exceedsPaid(paid({ billingPlan: 'starter' }), 'starter', 1), false);
+  assert.equal(exceedsPaid(paid({ billingPlan: 'starter' }), 'premium', 1), true);
+  assert.equal(exceedsPaid(paid({ billingPlan: 'premium' }), 'starter', 1), false);
+  assert.equal(exceedsPaid(paid({}), 'starter', 1), true, 'free pays from the first plan');
   assert.equal(exceedsPaid(paid({ billingPlan: 'enterprise', billingSeats: 0 }), 'enterprise', 10_000), false, 'an old Enterprise subscription has no seat cap');
   assert.equal(exceedsPaid(paid({ billingPlan: 'enterprise', billingSeats: 4 }), 'enterprise', 4), false);
   assert.equal(exceedsPaid(paid({ billingPlan: 'enterprise', billingSeats: 4 }), 'enterprise', 5), true);
