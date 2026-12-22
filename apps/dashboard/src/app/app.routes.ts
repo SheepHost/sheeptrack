@@ -10,6 +10,8 @@ import { authGuard, operatorGuard } from './core/auth';
 const F = { filters: true };
 export const routes: Routes = [
   { path: 'login', title: 'auth.login.title', loadChildren: () => import('./features/login/login.routes') },
+  // "Create an account" buttons of the public site: the login page, opened on its account form.
+  { path: 'signup', redirectTo: ({ queryParams }) => inject(Router).createUrlTree(['/login'], { queryParams: { ...queryParams, create: 1 } }) },
   // Link of the confirmation e-mail, public whether or not a session exists.
   { path: 'verify-email', redirectTo: ({ queryParams }) => inject(Router).createUrlTree(['/login/verify-email'], { queryParams }) },
   { path: 'unavailable', title: 'unavailable.title', loadChildren: () => import('./features/unavailable/unavailable.routes') },

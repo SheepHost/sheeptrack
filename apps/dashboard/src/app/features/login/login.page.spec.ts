@@ -9,6 +9,32 @@ import { guestGuard } from './login.routes';
 
 const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
 
+describe('LoginPage opened from a sign-up link', () => {
+  async function open(signupAllowed: boolean, create?: string) {
+    TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
+    const f = TestBed.createComponent(LoginPage), i18n = TestBed.inject(I18n);
+    if (create) f.componentRef.setInput('create', create);
+    f.detectChanges();
+    TestBed.inject(HttpTestingController).expectOne('/api/v1/auth/config').flush({ signupAllowed, oidcEnabled: false, tenancyMode: 'multi' });
+    await i18n.ready; await f.whenStable(); f.detectChanges();
+    return { text: f.nativeElement.textContent as string, i18n };
+  }
+  it('shows the account form', async () => {
+    const { text, i18n } = await open(true, '1');
+    expect(text).toContain(i18n.t('auth.signup.title'));
+  });
+  it('says that sign-ups are closed and keeps the login form', async () => {
+    const { text, i18n } = await open(false, '1');
+    expect(text).toContain(i18n.t('auth.signup.closed'));
+    expect(text).toContain(i18n.t('auth.login.submit'));
+  });
+  it('stays the login form without the link, whether or not sign-ups are open', async () => {
+    const { text, i18n } = await open(false);
+    expect(text).not.toContain(i18n.t('auth.signup.closed'));
+    expect(text).toContain(i18n.t('auth.login.title'));
+  });
+});
+
 describe('LoginPage sign-up', () => {
   function setup() {
     TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });

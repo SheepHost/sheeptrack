@@ -1054,6 +1054,7 @@
   "projects.copied": "Snippet copied",
   "auth.signup.title": "Create your account",
   "auth.signup.submit": "Create account",
+  "auth.signup.closed": "Sign-ups are closed for now. If you already have an account, sign in.",
   "auth.name": "Name (optional)",
   "auth.org": "Organization name (optional)",
   "auth.passwordHint": "At least 10 characters.",
