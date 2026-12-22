@@ -51,6 +51,7 @@ const anon = (a: IngestEvent[]) => { for (const e of a) if (e.identified) { e.di
 const mark = (a: IngestEvent[]) => { if (done.size > 5000) done.clear(); a.forEach((e) => done.add(e.id)); };
 let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false;
+let wasOff = false; // measurement refused at some point on this page
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {}, utmAt = 0;
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
 let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, rpErr = '', bannerOpen = false, managing = false;
@@ -320,6 +321,9 @@ function settle() {
   if (m === 'wait') return;
   if (m !== 'full') dropUtm(); // a leftover from a time consent was given: it is not read, and not kept
   pre.splice(0).forEach((e) => m !== 'off' && route(e));
+  if (m === 'off') wasOff = true;
+  // Accepted after a refusal: the view of the current page was dropped, so it is counted now. Without it the visit has clicks but no page.
+  else if (wasOff) { wasOff = false; if (o.pageviews !== false) { lastHref = undefined; sf(pageview); } }
   activateScripts();
   maybeReplay();
   if (pendingId && mayIdentify()) { identify(...pendingId); pendingId = null; }

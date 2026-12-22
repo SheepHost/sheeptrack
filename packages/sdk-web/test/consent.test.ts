@@ -108,6 +108,64 @@ describe('consent', () => {
     expect(be.calls.find((c) => c.url.endsWith('/consent'))!.body.choices).toMatchObject({ necessary: true, analytics: false, replay: false });
   });
 
+  describe('page view of a page accepted after a refusal', () => {
+    const names = (be: ReturnType<typeof mockFetch>) => be.events().flatMap((c) => c.body.batch).map((e: any) => e.event);
+    const start = async (o: object = {}, consent: object = {}) => {
+      const be = mockFetch(baseCfg({ consent: consentCfg(consent) }));
+      const sdk = await load();
+      sdk.init('pk', { ...opts, pageviews: true, ...o });
+      await tick(10);
+      return { be, sdk };
+    };
+
+    it('is sent once when the refusal was made on this page', async () => {
+      const { be, sdk } = await start();
+      sdk.optOut();
+      await tick(6000);
+      expect(names(be)).toEqual([]);
+      sdk.optIn();
+      sdk.track('x');
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview', 'x']);
+      sdk.optIn(['analytics']); // changing the choice again does not count the page twice
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview', 'x']);
+    });
+
+    it('is sent once when the refusal comes from an earlier visit', async () => {
+      localStorage.setItem('pt_consent', JSON.stringify({ id: 'c1', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+      const { be, sdk } = await start();
+      await tick(6000);
+      expect(names(be)).toEqual([]);
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+    });
+
+    it('is sent once, not twice, when the first choice is to accept', async () => {
+      const { be, sdk } = await start();
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+    });
+
+    it('is not sent when page views are turned off', async () => {
+      const { be, sdk } = await start({ pageviews: false });
+      sdk.optOut();
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual([]);
+    });
+
+    it('is not sent again when the exempt measurement already counted it', async () => {
+      const { be, sdk } = await start({}, { exempt_analytics: true });
+      sdk.optOut();
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+    });
+  });
+
   it('withdrawal removes the id and empties the offline queue', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }), { status: () => 503 });
     const sdk = await load();
