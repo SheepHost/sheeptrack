@@ -79,7 +79,7 @@ export class PgEventStore extends EventStore {
           return tx.$queryRaw(q);
         });
       } finally {
-        stop?.();
+        await stop?.();
       }
     }, { timeout: 35_000 })).catch((e) => { throw translate(e); });
   }
@@ -87,17 +87,21 @@ export class PgEventStore extends EventStore {
   /**
    * When `signal` fires, cancels the statement this transaction is running (pg_cancel_backend) instead of letting it run on for a client
    * that is gone. The backend is matched on its transaction start too, so a connection already reused by another transaction is never hit.
-   * Returns the function that stops listening, to call when the transaction body is over.
+   * Returns the function that stops listening, to await when the transaction body is over: a cancel already on its way must land before the
+   * COMMIT or ROLLBACK is sent. Otherwise it can cancel that statement, and the connection goes back to the pool inside an aborted
+   * transaction: the next request that gets it fails with 25P02. Once pg_cancel_backend has answered, PostgreSQL ignores the signal
+   * if the backend is idle.
    */
-  private async cancelWhenAborted(tx: Parameters<Parameters<PrismaService['withOrg']>[1]>[0], signal: AbortSignal): Promise<() => void> {
+  private async cancelWhenAborted(tx: Parameters<Parameters<PrismaService['withOrg']>[1]>[0], signal: AbortSignal): Promise<() => Promise<void>> {
     if (signal.aborted) throw new ClientGone();
     const [me] = await tx.$queryRaw<{ pid: number; started: string }[]>`SELECT pg_backend_pid() AS pid, now()::text AS started`;
-    if (!me) return () => {};
+    if (!me) return async () => {};
+    let sent: Promise<unknown> | undefined;
     const cancel = () => {
-      void this.prisma.$queryRaw`SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid = ${me.pid}::int AND xact_start = ${me.started}::timestamptz`.catch(() => {});
+      sent = this.prisma.$queryRaw`SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid = ${me.pid}::int AND xact_start = ${me.started}::timestamptz`.catch(() => {});
     };
     signal.addEventListener('abort', cancel, { once: true });
-    return () => signal.removeEventListener('abort', cancel);
+    return async () => { signal.removeEventListener('abort', cancel); await sent; };
   }
 
   list: EventStore['list'] = (s, q) => this.run(s, (r) => ev.listEvents(r, s, q));
