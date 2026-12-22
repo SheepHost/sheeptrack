@@ -12,6 +12,7 @@ import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl, clampWindow, maxWindow, moveOpen } from './funnels.logic';
+import { FunnelStarter } from './funnel-starter';
 import { eventLabel, groupLabel } from '../analytics-shared/parts';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
@@ -20,7 +21,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
+  imports: [FunnelStarter, ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -70,7 +71,7 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
       </section>
 
       @if (!query()) {
-        <st-empty-state [title]="t('funnels.needSteps')" [description]="t('funnels.needStepsText')" [help]="'entonnoirs'" />
+        <st-empty-state [title]="t('funnels.needSteps')" [description]="t('funnels.needStepsText')" [help]="'entonnoirs'"><st-funnel-starter (chosen)="start($event)" /></st-empty-state>
       } @else {
         <st-analysis-state [loading]="a.loading()" [error]="a.error()" [hasData]="!!res()" [empty]="!!g() && g()!.steps[0].count === 0" [emptyTitle]="t('funnels.noData')" [emptyText]="t('funnels.noDataText')" (retry)="a.reload()">
           @if (g(); as grp) {
@@ -245,6 +246,7 @@ export class FunnelsPage {
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); if ('breakdown' in p) this.group.set(0); }
   protected patchStep(i: number, p: Partial<StepDraft>) { this.draft.update((d) => ({ ...d, steps: patchAt(d.steps, i, p) })); this.selected.set(null); }
   protected setWindow(v: number, windowUnit: WindowUnit) { this.patch({ windowValue: clampWindow(v, windowUnit), windowUnit }); }
+  protected start(events: string[]) { this.patch({ steps: events.map((event) => ({ event })) }); this.open.set(new Set()); }
   protected addStep() { this.draft.update((d) => ({ ...d, steps: [...d.steps, { event: '' }] })); }
   protected removeStep(i: number) { this.draft.update((d) => ({ ...d, steps: removeAt(d.steps, i) })); this.open.update((o) => moveOpen(o, (j) => (j === i ? null : j > i ? j - 1 : j))); this.selected.set(null); }
   protected move(i: number, by: number) {
