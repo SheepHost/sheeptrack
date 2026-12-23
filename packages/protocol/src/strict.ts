@@ -12,13 +12,13 @@ const dec = (s: string) => { for (let i = 0; i < 2; i++) try { s = decodeURIComp
 export const MAX_URL = 8192;
 
 /**
- * An absolute URL without campaign parameters: in the query (names decoded), inside another parameter's value, in the hash or the path.
+ * A URL without campaign parameters (a relative one, `/page?utm_source=x`, stays relative): in the query (names decoded), inside another parameter's value, in the hash or the path.
  * '' when it is not a URL or is over MAX_URL. Linear: the kept parameters are rebuilt in one pass (deleting them one by one is quadratic).
  */
 export function noCampaign(u: string): string {
   if (u.length > MAX_URL) return '';
   try {
-    const x = new URL(u);
+    const rel = /^[/?#](?!\/)/.test(u), x = new URL(u, rel ? 'https://x.invalid' : undefined);
     if (x.search) {
       const keep = new URLSearchParams();
       for (const [k, v] of x.searchParams) if (!CAMPAIGN_PARAM.test(dec(k)) && !CAMPAIGN_PARAM.test('?' + dec(v))) keep.append(k, v);
@@ -28,7 +28,7 @@ export function noCampaign(u: string): string {
     if (CAMPAIGN_PARAM.test(h) || /[?=&]/.test(h)) x.hash = ''; // a hash is kept only when it is a plain route (#/cart)
     const p = dec(x.pathname), i = p.search(IN_PATH);
     if (i >= 0) x.pathname = p.slice(0, i); // an encoded "?utm_source=" inside the path
-    return x.href;
+    return rel ? (u[0] === '/' ? x.pathname : '') + x.search + x.hash : x.href;
   } catch { return ''; }
 }
 

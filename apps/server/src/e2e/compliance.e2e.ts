@@ -602,7 +602,7 @@ test('/metrics: internal network only (no token), Bearer when METRICS_TOKEN is s
   assert.equal((await fetch(`${h.base}/metrics`, { headers: { 'x-forwarded-for': '203.0.113.9' } })).status, 404, 'came through the proxy');
 });
 
-test('exempt measurement keeps events 760 days at most: a longer change is refused, a longer saved one is kept as it is', async () => {
+test('exempt measurement keeps events 760 days at most: turning it on above that is refused, a longer change too, a longer saved one is kept as it is', async () => {
   const A = await newOrg('exempt-retention');
   const pid = A.project.id, patch = (days: number) => A.client.req('PATCH', `/api/v1/projects/${pid}`, { retentionEventsDays: days });
   const saved = async () => (await q('SELECT retention_events_days d FROM projects WHERE id = $1', [pid])).rows[0].d;
@@ -610,9 +610,20 @@ test('exempt measurement keeps events 760 days at most: a longer change is refus
   try {
     // Exempt measurement off (the default banner): any duration up to 3650.
     assert.equal((await patch(3650)).status, 200);
-    // Turned on while the project keeps 3650 days: allowed, and nothing is shortened behind the owner's back.
+    // Turned on while the project keeps more than 760 days: refused, and nothing is shortened behind the owner's back.
+    const publish = () => A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {});
     assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { exempt_analytics: true } })).status, 200);
-    assert.equal((await A.client.req('POST', `/api/v1/projects/${pid}/consent/publish`, {})).status, 200);
+    const early = await publish();
+    assert.equal(early.status, 400);
+    assert.match(early.json.message, /3650 days.*760 at most/);
+    assert.equal((await patch(761)).status, 200);
+    assert.equal((await publish()).status, 400, 'just above the limit');
+    assert.equal((await patch(760)).status, 200);
+    assert.equal((await publish()).status, 200, 'at the limit');
+    // A longer duration saved before the rule existed: kept, and the banner can still be edited.
+    await q('UPDATE projects SET retention_events_days = 3650 WHERE id = $1', [pid]);
+    assert.equal((await A.client.req('PUT', `/api/v1/projects/${pid}/consent`, { settings: { validity_days: 200 } })).status, 200);
+    assert.equal((await publish()).status, 200, 'already on');
     assert.equal(await saved(), 3650);
     assert.equal((await patch(3650)).status, 200, 'the same value sent again (a form saving every field) goes through');
     assert.equal((await patch(1000)).status, 200, 'shorter, even if still above the limit');

@@ -231,6 +231,13 @@ export const MAX_UA_CHARS = 512;
 const major = (v: unknown) => (typeof v === 'string' ? /^\d+/.exec(v)?.[0] : undefined);
 
 /**
+ * An event that comes from a visitor's device, when neither an `Origin` header (every browser) nor a `consent` field (the SDKs) says so for
+ * the whole batch: it belongs to a session, or carries the platform, URL or screen an SDK sends. The others come from the operator's server.
+ */
+export const fromDevice = (e: { event: string; session_id?: string; props?: Record<string, unknown> }): boolean =>
+  !!e.session_id || STRICT_EVENTS.includes(e.event) || ['platform', 'url', 'screen'].some((k) => e.props?.[k] !== undefined);
+
+/**
  * Strict exempt measurement (CNIL audience measurement criteria), applied after enrichment so that versions sent by the client are cut
  * too. Returns false when the event type is not allowed without consent (the caller drops it). Otherwise the event is narrowed in
  * place: major browser and OS versions only, no campaign parameter in a prop name or in a URL (url, link targets), a referrer cut to
@@ -243,7 +250,8 @@ export function narrowStrict(e: { event: string; identified?: boolean; props?: R
     const v = p[k];
     if (CAMPAIGN_PARAM.test(k)) delete p[k];
     else if (k === 'referrer') { const s = typeof v === 'string' && v ? siteOf(v) : undefined; if (s) p[k] = s; else delete p[k]; }
-    else if (typeof v === 'string' && /^https?:\/\//i.test(v)) { const u = noCampaign(v); if (u) p[k] = u; else delete p[k]; }
+    // A relative address only when it holds one: "#1" or "/ month" is the text of a button.
+    else if (typeof v === 'string' && (/^https?:\/\//i.test(v) || (/^[/?#]/.test(v) && CAMPAIGN_PARAM.test(v)))) { const u = noCampaign(v); if (u) p[k] = u; else delete p[k]; }
   }
   for (const k of ['browser_version', 'os_version']) { const m = major(p[k]); if (m) p[k] = m; else delete p[k]; }
   p.$strict = true;

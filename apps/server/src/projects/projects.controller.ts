@@ -103,7 +103,7 @@ export class ProjectsController {
   }
 
   /**
-   * Exempt measurement keeps events 760 days at most. Only a longer duration than the one saved is refused: the same value sent again (a
+   * Exempt measurement keeps events 760 days at most (turning it on above that is refused too, see ConsentService.publish). Only a longer duration than the one saved is refused: the same value sent again (a
    * form that saves every field) or a shorter one that is still above the limit goes through, and nothing already stored is shortened.
    */
   private async assertExemptRetention(id: string, days: number | undefined) {

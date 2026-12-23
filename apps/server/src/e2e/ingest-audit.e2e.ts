@@ -326,6 +326,19 @@ test('strict exempt measurement: marked events and visitors without analytics co
   const off = pv(), offBuy = ev({ event: 'purchase' });
   assert.deepEqual(accepted(await post([off, offBuy], { consent: { categories: { analytics: true } } })), [1, 0, 1]);
   assert.equal((await props(off.id)).$strict, true);
+
+  // 4. The operator's own server declares a sale: nothing was read on a visitor's device, so it is kept as it is. The same event with a
+  // trace of the device (session, page, platform) or a consent field comes from a visitor.
+  await A.client.req('PATCH', `/api/v1/projects/${p.id}`, { allowedAppIds: ['com.shop.backend'] });
+  const server = (batch: unknown[], extra: Record<string, unknown> = {}) =>
+    new Client(h.base, { 'x-app-id': 'com.shop.backend' }).req('POST', '/i/v1/events', { api_key: p.publicKey, sent_at: nowIso(), batch, ...extra });
+  const paid = ev({ event: 'invoice_paid', distinct_id: 'customer-42', props: { amount: 49, currency: 'EUR' } });
+  assert.deepEqual(accepted(await server([paid])), [1, 0, 0]);
+  assert.equal((await props(paid.id)).amount, 49);
+  assert.equal((await props(paid.id)).$strict, undefined);
+  const traces = [ev({ event: 'invoice_paid', session_id: randomUUID() }), ev({ event: 'invoice_paid', props: { platform: 'android' } }), ev({ event: 'invoice_paid', props: { url: 'https://shop.example.com/' } })];
+  assert.deepEqual(accepted(await server(traces)), [0, 0, 3]);
+  assert.deepEqual(accepted(await server([ev({ event: 'invoice_paid' })], { consent: { categories: {} } })), [0, 0, 1]);
 });
 
 test('project settings apply to the ingestion at once: an origin just added is accepted, a removed one is refused', async () => {

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateFlag, type FlagDefinition } from '@sheeptrack/protocol';
 import { isStorableText } from '../core/text.js';
 import {
-  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, boundedProps, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls, narrowStrict,
+  MAX_FRAME_LINE, MAX_SEQ, MAX_STACK_LINES, fromDevice, MIN_TS_MS, SESSION_ID_RE, TtlCache, clampTs, cleanEvent, cohortIds, consoleLevels, consentAllows, errorFingerprint, boundedProps, flagProps, inflate, isCheckpoint, isServerOnly, mapUrls, narrowStrict,
   MAX_UA_CHARS, clockOffset, isId, parseIsoTs, normalizeErrorMessage, normalizeStackFrame, originAllowed, refererOrigin, parseBatch, parseConsentReceipt, parseSeq, parseUA, resolveCohorts, splitStackFrame, stackFrames, withdrawChoices,
 } from './ingest.lib.js';
 
@@ -640,6 +640,10 @@ test('narrowStrict: only strict event types, major versions, no campaign anywher
   const path = { event: '$scroll_depth', props: { url: 'https://a.example/x%3Futm_source%3Dnews' } as Record<string, unknown> };
   narrowStrict(path);
   assert.equal(path.props.url, 'https://a.example/x');
+  // relative addresses; a text that only looks like one is left alone
+  const rel = { event: '$autocapture', props: { href: '/next?utm_source=a&q=ok#/cart', a: '?gclid=1', b: '/a%3Futm_source%3Dx', text: '#1 / month', path: '/café', c: '//cdn.example/x?utm_source=a' } as Record<string, unknown> };
+  narrowStrict(rel);
+  assert.deepEqual(rel.props, { href: '/next?q=ok#/cart', b: '/a%3Futm_source%3Dx', text: '#1 / month', path: '/café', $strict: true });
   // no props at all, and every other event type is refused
   const bare: { event: string; props?: Record<string, unknown> } = { event: '$screen' };
   assert.equal(narrowStrict(bare), true);
@@ -650,6 +654,14 @@ test('narrowStrict: only strict event types, major versions, no campaign anywher
   const long = { event: '$pageview', props: { url: `https://a.example/?q=${'x'.repeat(8200)}` } as Record<string, unknown> };
   narrowStrict(long);
   assert.equal(long.props.url, undefined);
+});
+
+test('fromDevice: what an SDK sends, not what the server of the operator declares', () => {
+  assert.equal(fromDevice({ event: 'invoice_paid', props: { amount: 49 } }), false);
+  assert.equal(fromDevice({ event: 'invoice_paid' }), false);
+  assert.equal(fromDevice({ event: 'invoice_paid', session_id: 's' }), true);
+  for (const k of ['platform', 'url', 'screen']) assert.equal(fromDevice({ event: 'x', props: { [k]: 'v' } }), true, k);
+  assert.equal(fromDevice({ event: '$pageview', props: {} }), true);
 });
 
 test('narrowStrict stays linear on hostile URLs: thousands of campaign parameters', () => {

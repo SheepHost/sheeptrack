@@ -20,6 +20,3 @@ CREATE OR REPLACE FUNCTION st_pageview_fact(e events) RETURNS pageview_facts LAN
          NULLIF(e.props ->> 'os', ''), NULLIF(e.props ->> 'platform', ''),
          NULLIF(e.props ->> 'utm_medium', ''), NULLIF(e.props ->> 'utm_term', ''), NULLIF(e.props ->> 'utm_content', '')
 $$;
-
--- Past page views too.
-SELECT rebuild_pageview_facts();

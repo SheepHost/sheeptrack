@@ -384,7 +384,11 @@ export class ConsentEditor {
   }
 
   protected askPublish(): void {
-    if (Object.keys(this.errors()).length) this.toasts.show(this.t('consent.invalid'), 'error'); else this.confirmPublish.set(true);
+    if (Object.keys(this.errors()).length) { this.toasts.show(this.t('consent.invalid'), 'error'); return; }
+    // The server refuses to turn exempt measurement on above its retention limit: said before the confirmation, not after.
+    const days = this.longRetention(), c = this.c();
+    if (days && c?.settings.exempt_analytics && this.state()?.published?.settings?.exempt_analytics !== true) { this.toasts.show(this.t('consent.exemptRetention', { days, max: this.exemptMax }), 'error'); return; }
+    this.confirmPublish.set(true);
   }
 
   protected async publish(): Promise<void> {

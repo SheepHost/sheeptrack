@@ -28,7 +28,7 @@ import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
 import { exemptOn, servedTexts } from '../consent/consent.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, isId, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, narrowStrict, parseConsentReceipt, withdrawChoices, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, refererOrigin, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, isId, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, fromDevice, narrowStrict, parseConsentReceipt, withdrawChoices, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, refererOrigin, parseUA, resolveCohorts,
   type CleanEvent, type ConsentChoices, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -446,9 +446,11 @@ export class IngestService {
     // Strict exempt measurement: events the SDK marked, and with exempt measurement on, every event of a visitor who has not accepted
     // analytics. With the banner switched off nobody can have accepted (and the client's claim is not checked then): all of them.
     // The mark can only narrow, never widen. Other event types, and identified events, are dropped and counted as rejected.
+    // What the operator's own server declares (an invoice paid) is not measured on a visitor: it is left as it is.
     const published = await this.publishedConsent(p);
     const strictAll = exemptOn(published) && (!(await this.consentConfig(p)) || !(await this.allows(p, 'analytics', batch.consent)));
-    const accepted = kept.filter((e) => !(strictAll || e.props?.$strict === true) || narrowStrict(e));
+    const device = typeof req.headers.origin === 'string' || batch.consent !== undefined;
+    const accepted = kept.filter((e) => !((strictAll && (device || fromDevice(e))) || e.props?.$strict === true) || narrowStrict(e));
     const rejected = batch.rejected + batch.events.length - accepted.length;
 
     const inserted = accepted.length ? await this.prisma.withOrg(p.orgId, async (tx) => {
