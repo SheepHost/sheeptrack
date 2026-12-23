@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JwtService } from '@nestjs/jwt';
 import argon2 from 'argon2';
@@ -6,6 +6,10 @@ import { config } from '../config.js';
 import { AuthService } from './auth.service.js';
 
 const PASSWORD = 'correct horse battery';
+
+// The budgets refill with the clock: it stands still, or a slow machine (each try hashes a password) gives a token back in the middle of a test.
+beforeEach(() => mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 }));
+afterEach(() => mock.timers.reset());
 
 async function setup() {
   const user = { id: '11111111-1111-4111-8111-111111111111', email: 'owner@example.com', passwordHash: await argon2.hash(PASSWORD, { type: argon2.argon2id }), emailVerifiedAt: new Date(), totpEnabled: false };
