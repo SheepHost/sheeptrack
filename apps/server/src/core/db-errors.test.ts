@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BadRequestException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { httpFromDbError, isInvalidUuid, isStatementTimeout, isTransactionTimeout } from './db-errors.js';
+import { httpFromDbError, isInvalidUuid, isStatementTimeout, isTransactionTimeout, SLOW_DATABASE_MESSAGE, TIMEOUT_MESSAGE } from './db-errors.js';
 import { decodeKeyset, encodeKeyset, keysetOf } from './keyset.js';
 import { instantOf } from './iso.js';
 
@@ -15,6 +15,8 @@ test('httpFromDbError: invalid uuid is 404, timeouts are 503, anything else is l
   assert.equal(httpFromDbError(Object.assign(new Error('Invalid input value: invalid input syntax for type integer: "x"'), { code: 'P2007', meta: { driverAdapterError: { cause: { originalCode: '22P02' } } } })), undefined);
   assert.ok(httpFromDbError(driver('57014', 'canceling statement due to statement timeout')) instanceof ServiceUnavailableException);
   assert.ok(httpFromDbError(Object.assign(new Error('Transaction already closed'), { code: 'P2028' })) instanceof ServiceUnavailableException);
+  assert.equal(httpFromDbError(driver('57014'))?.message, TIMEOUT_MESSAGE);
+  assert.equal(httpFromDbError(Object.assign(new Error('x'), { code: 'P2028' }))?.message, SLOW_DATABASE_MESSAGE, 'a sign-up is not told to narrow a period');
   assert.equal(httpFromDbError(driver('22P02', 'invalid input syntax for type integer: "x"')), undefined, 'another invalid text is not a uuid problem');
   assert.equal(httpFromDbError(driver('23505', 'duplicate key')), undefined);
   assert.equal(httpFromDbError(new Error('boom')), undefined);

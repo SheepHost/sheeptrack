@@ -2,6 +2,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { DiscoveryModule, DiscoveryService } from '@nestjs/core';
 import { OPERATOR } from '../auth/decorators.js';
 import { Client, start, type Harness } from './harness.js';
@@ -35,6 +36,13 @@ type U = Awaited<ReturnType<typeof user>>;
 const journal = async (action: string, target?: string) => (await q('SELECT * FROM operator_audit_log WHERE action = $1 AND ($2::text IS NULL OR target = $2) ORDER BY ts DESC', [action, target ?? null])).rows;
 
 const READS = [`${OP}/overview`, `${OP}/organizations`, `${OP}/organizations/${randomUUID()}`, `${OP}/audit`, `${OP}/billing/status`, `${OP}/plans`, `${OP}/billing`];
+
+test('a database that stalls for a few seconds delays a sign-up, it does not refuse it', async () => {
+  await q('BEGIN');
+  await q("SELECT pg_advisory_xact_lock(hashtext('sheeptrack.signup'))"); // the lock every sign-up takes
+  const release = sleep(6500).then(() => q('COMMIT')); // past Prisma's default limit of 5 s
+  try { await user('stalled'); } finally { await release; }
+});
 
 test('access: anonymous 401, ordinary user 403, operator with an unverified e-mail 403, on every read and write route', async () => {
   const plain = await user('plain');
