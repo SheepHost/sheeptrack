@@ -19,7 +19,7 @@ export const isInvalidUuid = (e: unknown): boolean => {
   return sqlstate(e) === '22P02' && /type uuid/i.test(String((e as Error | null)?.message ?? ''));
 };
 
-export const TIMEOUT_MESSAGE = 'The query took too long: narrow the period or the filters, then try again';
+export const TIMEOUT_MESSAGE = 'The database took too long to answer. Try again in a moment; for a report, a shorter period or fewer filters helps';
 
 /** The HTTP answer for a database error the caller can do something about, or undefined for any other error. */
 export function httpFromDbError(e: unknown): HttpException | undefined {

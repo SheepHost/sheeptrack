@@ -13,7 +13,12 @@ export type Tx = Prisma.TransactionClient;
 @Injectable()
 export class PrismaService extends PrismaClient implements OnApplicationShutdown {
   constructor() {
-    super({ adapter: new PrismaPg({ connectionString: config.databaseUrl, max: config.databasePoolMax }) });
+    super({
+      adapter: new PrismaPg({ connectionString: config.databaseUrl, max: config.databasePoolMax }),
+      // Same limits as withOrg() for the transactions that carry no organization (sign-up, invitations...): Prisma's own defaults
+      // (2 s to get a connection, 5 s to finish) turn a short stall of a busy server into a failed sign-up.
+      transactionOptions: { maxWait: 5000, timeout: 10000 },
+    });
   }
 
   /**
