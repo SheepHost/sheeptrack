@@ -37,7 +37,7 @@ pnpm --filter @sheeptrack/server start         # http://localhost:3000
 ```
 
 - Dashboard dev server: `pnpm --filter @sheeptrack/dashboard start` (`ng serve`, proxies `/api` to `localhost:3000`).
-- Lint: there is no `lint` script in this repo (CI runs `pnpm -r --if-present run lint`, which currently does nothing). Type checking is the compile step: `pnpm -r build`, plus `pnpm --filter @sheeptrack/web typecheck`.
+- Lint: `pnpm lint` (ESLint, whole repo). Type checking is the compile step: `pnpm -r build`, plus `pnpm --filter @sheeptrack/web typecheck`, which also checks the SDK tests.
 - Unit tests, all packages: `pnpm -r test` (server tests build first, then run `node --test` on `dist/**/*.test.js`).
 - Server e2e (needs `db:up` and `.env`): `pnpm --filter @sheeptrack/server test:e2e`. It builds, creates the bucket, migrates, then runs `dist/**/*.e2e.js` with concurrency 1. Without `ee/`: `SHEEPTRACK_EE=off pnpm --filter @sheeptrack/server test:e2e`.
 - `ee/` tests: `pnpm --filter @sheeptrack/ee-server test`, `test:e2e`, and `pnpm --filter @sheeptrack/ee-tools test`.

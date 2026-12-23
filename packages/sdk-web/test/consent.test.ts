@@ -674,7 +674,7 @@ it("clicks on SheepTrack's own banner and cookies button are not captured (they 
 });
 
 describe('banner language', () => {
-  const base = consentCfg().texts.en;
+  const base = consentCfg()!.texts.en;
   const texts = Object.fromEntries(['en', 'fr', 'pt', 'pt-BR', 'es-mx'].map((l) => [l, { ...base, accept_all: l }]));
   it.each([['pt-BR', 'pt-BR'], ['pt-PT', 'pt'], ['pt', 'pt'], ['es-ES', 'es-mx'], ['ES-MX', 'es-mx'], ['fr-CA', 'fr'], ['fil-PH', 'en'], ['de-DE', 'en']])('a browser in %s reads %s', async (language, want) => {
     vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
