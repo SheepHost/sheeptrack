@@ -22,7 +22,7 @@ dependencies {
 }
 ```
 
-Replace `<tag>` with the latest release tag: `android-v0.1.0`. <!-- x-release-please-version -->
+Replace `<tag>` with the latest release tag: `android-v0.2.0`. <!-- x-release-please-version -->
 Write the whole tag, `android-` prefix included. Newer ones are the `android-v…` entries of the
 [release list](https://github.com/SheepHost/sheeptrack/releases). No JitPack account is needed: the first request for a version builds it,
 which can take a few minutes. Build status: `https://jitpack.io/#SheepHost/sheeptrack`. Changes: [CHANGELOG.md](CHANGELOG.md).
