@@ -19,6 +19,12 @@ export interface ReportModel {
   /** Null in a test mail: nothing is scheduled by it, so there is nothing to unsubscribe from. */
   unsubscribeUrl: string | null;
   isTest: boolean;
+  /**
+   * Sent to someone outside the organization: no link into the dashboard (they have no account), their own footer, and `widgets` already
+   * leaves out the ones that show personal data (their titles too); `omitted` counts them, for one line that says so.
+   */
+  external?: boolean;
+  omitted?: number;
 }
 export interface RenderedReport { subject: string; html: string; text: string }
 
@@ -118,8 +124,11 @@ function rowsHtml(rows: Metric[], max: number | null, lang: Lang, t: Translate, 
   return `${TABLE(margin)}${rows.map((r) => metricHtml(r, lang, t, max)).join('')}</table>`;
 }
 
-function widgetBody(w: WidgetSummary, lang: Lang, t: Translate): string {
-  const instead = NOTE_OF[w.state];
+/** The note of a widget without figures; outside the organization "open the dashboard" means nothing. */
+const noteKey = (w: WidgetSummary, external: boolean): TextKey | null => (external && w.state === 'unavailable' ? 'unavailable.external' : NOTE_OF[w.state]);
+
+function widgetBody(w: WidgetSummary, lang: Lang, t: Translate, external = false): string {
+  const instead = noteKey(w, external);
   if (instead) return note(t(instead));
   const barMax = w.bars ? maxOf(w.rows) : null;
   const rows = w.rows.length ? rowsHtml(w.rows, barMax, lang, t, 10) : '';
@@ -127,9 +136,9 @@ function widgetBody(w: WidgetSummary, lang: Lang, t: Translate): string {
   return headlineHtml(w.headline, lang, t) + rows + lists;
 }
 
-function widgetHtml(w: WidgetSummary, lang: Lang, t: Translate): string {
+function widgetHtml(w: WidgetSummary, lang: Lang, t: Translate, external = false): string {
   const head = `<div style="font-size:13px;font-weight:600;color:${MUTED};letter-spacing:.02em;">${esc(w.title)}</div>`;
-  return `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;">${head}${widgetBody(w, lang, t)}</td></tr><tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>`;
+  return `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;">${head}${widgetBody(w, lang, t, external)}</td></tr><tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>`;
 }
 
 const SPACER = '<tr><td height="12" style="font-size:0;line-height:0;">&nbsp;</td></tr>';
@@ -145,7 +154,8 @@ function unsubscribeLink(m: ReportModel, t: Translate): string {
 }
 
 function widgetsHtml(m: ReportModel, t: Translate): string {
-  if (!m.emptyDashboard) return m.widgets.map((w) => widgetHtml(w, m.lang, t)).join('');
+  const omitted = m.external && m.omitted ? `<tr><td style="padding:0 4px 12px;font-size:13px;color:${MUTED};">${esc(t('omitted.external'))}</td></tr>` : '';
+  if (!m.emptyDashboard) return omitted + m.widgets.map((w) => widgetHtml(w, m.lang, t, m.external)).join('');
   return `<tr><td style="padding:16px 20px;border:1px solid ${LINE};border-radius:8px;background:#ffffff;font-size:14px;color:${MUTED};">${esc(t('empty.dashboard'))}</td></tr>`;
 }
 
@@ -157,7 +167,8 @@ export function renderReport(m: ReportModel): RenderedReport {
   const anyChange = m.widgets.some((w) => w.headline?.previous !== undefined || w.rows.some((r) => r.previous !== undefined));
   const compare = anyChange ? `<div style="font-size:12px;color:${MUTED};margin-top:2px;">${esc(t('compare'))}</div>` : '';
   const eyebrow = esc(t('eyebrow', { project: oneLine(m.projectName, 60) }));
-  const footer = esc(t('footer', { org: oneLine(m.orgName, 60) }));
+  const footer = esc(t(m.external ? 'footer.external' : 'footer', { org: oneLine(m.orgName, 60) }));
+  const cta = m.external ? '' : `<tr><td align="left" style="padding:8px 4px 20px;"><a href="${esc(m.openUrl)}" style="display:inline-block;padding:11px 20px;background:${TEAL};color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">${esc(t('cta'))}</a></td></tr>`;
 
   const html = `<!doctype html>
 <html lang="${m.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(subject)}</title></head>
@@ -172,7 +183,7 @@ ${testBanner(m, t)}
 ${compare}
 </td></tr>
 ${widgetsHtml(m, t)}
-<tr><td align="left" style="padding:8px 4px 20px;"><a href="${esc(m.openUrl)}" style="display:inline-block;padding:11px 20px;background:${TEAL};color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600;">${esc(t('cta'))}</a></td></tr>
+${cta}
 <tr><td style="padding:12px 4px;border-top:1px solid ${LINE};font-size:12px;line-height:18px;color:${MUTED};">${footer}${unsubscribeLink(m, t)}</td></tr>
 </table></td></tr></table></body></html>`;
 
@@ -186,9 +197,9 @@ function textRow(m: Metric, lang: Lang, t: Translate): string {
   return `  ${t('line', { label: m.label, value: formatValue(m.value, m.fmt, lang) })}${delta}${tag}`;
 }
 
-function widgetText(w: WidgetSummary, lang: Lang, t: Translate): string[] {
+function widgetText(w: WidgetSummary, lang: Lang, t: Translate, external = false): string[] {
   const out = [w.title];
-  const instead = NOTE_OF[w.state];
+  const instead = noteKey(w, external);
   if (instead) return [...out, `  ${t(instead)}`];
   if (w.headline) out.push(textRow(w.headline, lang, t));
   for (const r of w.rows) out.push(textRow(r, lang, t));
@@ -201,8 +212,10 @@ function renderText(m: ReportModel, t: Translate, period: string, subject: strin
   if (m.isTest) out.push(t('test'), '');
   out.push(subject, `${t(m.frequency)} - ${t('period', { period })}`, '');
   if (m.emptyDashboard) out.push(t('empty.dashboard'), '');
-  for (const w of m.widgets) out.push(...widgetText(w, m.lang, t), '');
+  if (m.external && m.omitted) out.push(t('omitted.external'), '');
+  for (const w of m.widgets) out.push(...widgetText(w, m.lang, t, m.external), '');
   const unsub = m.unsubscribeUrl ? [t('line', { label: t('unsubscribe'), value: m.unsubscribeUrl })] : [];
-  out.push(t('line', { label: t('cta'), value: m.openUrl }), '', t('footer', { org: oneLine(m.orgName, 60) }), ...unsub);
+  if (!m.external) out.push(t('line', { label: t('cta'), value: m.openUrl }), '');
+  out.push(t(m.external ? 'footer.external' : 'footer', { org: oneLine(m.orgName, 60) }), ...unsub);
   return out.join('\n');
 }

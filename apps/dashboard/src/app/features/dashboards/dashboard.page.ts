@@ -58,7 +58,7 @@ function refusalOf(t: I18n['t'], e: unknown): Pick<WidgetResult, 'error' | 'deni
         </section>
       }
 
-      @if (reportsOpen() && ws.canWrite() && ws.project(); as project) { <st-report-schedules [projectId]="project.id" [dashboardId]="id()" /> }
+      @if (reportsOpen() && ws.canWrite() && ws.project(); as project) { <st-report-schedules [projectId]="project.id" [dashboardId]="id()" [widgetCount]="d.data() ? widgets().length : null" /> }
 
       <st-analysis-state [loading]="d.loading() || r.loading()" [error]="d.error() || r.error()" [hasData]="!!d.data()" [empty]="widgets().length === 0" [emptyTitle]="t('dashboards.empty')" [emptyText]="t('dashboards.emptyText')" (retry)="reloadAll()">
         <div class="grid">

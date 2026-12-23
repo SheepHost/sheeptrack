@@ -3,12 +3,13 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { AnalyticsApi, ReportSchedule } from '../../core/api-analytics';
+import { AnalyticsApi, ExternalRecipient, ReportSchedule } from '../../core/api-analytics';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Toasts } from '../../ui';
 import { Entitlements } from '../organization/entitlements';
-import { ReportSchedules, reportErrorKey, zoneList } from './report-schedules';
+import { Workspace } from '../../core/workspace';
+import { ReportSchedules, externalBadge, externalErrorKey, isPlainEmail, reportErrorKey, zoneList } from './report-schedules';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const sched = (id: string, over: Partial<ReportSchedule> = {}): ReportSchedule => ({
@@ -22,9 +23,11 @@ interface Panel {
   schedules(): ReportSchedule[] | null; failed(): boolean; picked(): ReadonlySet<string>; formError(): string; testNote(): string; busy(): string | null;
   pick(id: string, on: boolean): void; save(e: Event): Promise<void>; test(): Promise<void>; toggle(s: ReportSchedule): Promise<void>; ask(s: ReportSchedule): void; remove(): Promise<void>;
   when(s: ReportSchedule): string; names(s: ReportSchedule): string; frequency: { set(v: 'weekly' | 'monthly'): void };
+  draft: { set(v: string): void }; draftError(): string; externals(): readonly string[]; addDraft(): void;
+  resend(s: ReportSchedule, x: ExternalRecipient): Promise<void>; removeExternal(s: ReportSchedule, x: ExternalRecipient): Promise<void>;
 }
 
-async function setup(api: Partial<Record<string, unknown>> = {}) {
+async function setup(api: Partial<Record<string, unknown>> = {}, admin = false) {
   const toasts = { show: vi.fn() };
   const full = {
     reportSchedules: vi.fn(() => of([sched('s1')])),
@@ -33,6 +36,8 @@ async function setup(api: Partial<Record<string, unknown>> = {}) {
     updateReportSchedule: vi.fn((_p: string, _d: string, id: string, b: object) => of(sched(id, b as Partial<ReportSchedule>))),
     deleteReportSchedule: vi.fn(() => of(undefined)),
     testReport: vi.fn(() => of({ sent: true })),
+    resendReportInvite: vi.fn(() => of(sched('s1'))),
+    removeReportExternal: vi.fn(() => of(undefined)),
     ...api,
   };
   TestBed.configureTestingModule({
@@ -41,6 +46,7 @@ async function setup(api: Partial<Record<string, unknown>> = {}) {
       { provide: Auth, useValue: { user: signal({ id: 'u1', email: 'me@example.com' }) } },
       { provide: Entitlements, useValue: { locked: () => false } },
       { provide: Toasts, useValue: toasts },
+      { provide: Workspace, useValue: { isAdmin: () => admin } },
     ],
   });
   TestBed.overrideComponent(ReportSchedules, { set: { template: '', imports: [] } });
@@ -58,6 +64,26 @@ describe('reportErrorKey', () => {
   it('names the reasons the server stores and never shows an unknown code', () => {
     for (const c of ['send_failed', 'module_required', 'missed', 'no_recipients', 'dashboard_empty']) expect(reportErrorKey(c)).toBe('reports.err.' + c);
     expect(reportErrorKey('ECONNRESET 10.0.0.1')).toBe('reports.err.failed');
+  });
+});
+
+describe('outside addresses', () => {
+  it('accepts one plain address and refuses names, lists, header tricks and odd characters', () => {
+    expect(isPlainEmail('ana.b+news@example.co.uk')).toBe(true);
+    for (const v of ['Ana <ana@example.com>', 'a@x.com,b@x.com', 'a@x.com\r\nBcc: c@x.com', 'a b@x.com', 'a..b@x.com', 'ana@localhost', 'élise@example.com', 'a@x.com\n', '"a"@x.com', 'a@' + 'x'.repeat(250) + '.com'])
+      expect(isPlainEmail(v), v).toBe(false);
+  });
+  it('gives each state a badge and turns the server refusals into plain words', () => {
+    expect(externalBadge('confirmed').tone).toBe('success');
+    expect(externalBadge('pending').key).toBe('reports.ext.pending');
+    expect(externalBadge('expired').tone).toBe('danger');
+    expect(externalBadge('unsubscribed').key).toBe('reports.ext.unsubscribed');
+    expect(externalErrorKey(undefined, 429)).toBe('reports.ext.err.tooMany');
+    expect(externalErrorKey('is_member', 400)).toBe('reports.ext.err.member');
+    expect(externalErrorKey('limit_reached', 400, 'externalRecipients')).toBe('reports.ext.err.limit');
+    expect(externalErrorKey('limit_reached', 400)).toBeNull(); // schedule count: the server's own message
+    expect(externalErrorKey('admin_required', 403)).toBe('reports.ext.err.admin');
+    for (const c of ['waiting_confirmation', 'external_empty']) expect(reportErrorKey(c)).toBe('reports.err.' + c);
   });
 });
 
@@ -189,5 +215,51 @@ describe('ReportSchedules', () => {
     slow.next([sched('stale')]); slow.complete(); await flush();
     expect(panel.schedules()?.map((s) => s.id)).toEqual(['other']);
     expect(calls).toEqual(['d1', 'd2']);
+  });
+
+  it('lets an admin add outside addresses, counts a typed one on save, and refuses a member or a bad address', async () => {
+    const { panel, api, toasts } = await setup({}, true);
+    panel.draft.set('Ana@Example.com'); panel.addDraft(); // a member: tick the name instead
+    expect(panel.draftError()).not.toBe('');
+    expect(panel.externals()).toEqual([]);
+    panel.draft.set('x@y.com\r\nBcc: z@y.com'); panel.addDraft();
+    expect(panel.externals()).toEqual([]);
+    panel.draft.set('Client@Partner.test'); panel.addDraft();
+    panel.draft.set('other@partner.test'); // not added with the button: still sent
+    panel.pick('u1', false);
+    await panel.save(submit());
+    expect(api.createReportSchedule.mock.calls[0][2]).toMatchObject({ recipients: [], externalRecipients: ['client@partner.test', 'other@partner.test'] });
+    expect(toasts.show).toHaveBeenCalledWith(TestBed.inject(I18n).t('reports.createdInvited'), 'success');
+    expect(panel.externals()).toEqual([]);
+  });
+
+  it('never sends outside addresses for someone who is not an admin', async () => {
+    const { panel, api } = await setup();
+    panel.draft.set('client@partner.test'); panel.addDraft();
+    await panel.save(submit());
+    expect('externalRecipients' in (api.createReportSchedule.mock.calls[0][2] as object)).toBe(false);
+  });
+
+  it('shows the invite limit in plain words', async () => {
+    const { panel } = await setup({ createReportSchedule: () => throwError(() => new HttpErrorResponse({ status: 400, error: { reason: 'invite_limit', message: 'technical' } })) }, true);
+    panel.draft.set('client@partner.test');
+    await panel.save(submit());
+    expect(panel.formError()).toBe(TestBed.inject(I18n).t('reports.ext.err.inviteLimit'));
+  });
+
+  it('resends an invitation and removes an outside address, even one already removed elsewhere', async () => {
+    const x: ExternalRecipient = { id: 'x1', email: 'client@partner.test', state: 'expired', invitedAt: '2026-12-01T10:00:00Z', confirmedAt: null, resendAt: null };
+    const withX = sched('s1', { externalRecipients: [x] });
+    const { panel, api, toasts } = await setup({
+      reportSchedules: vi.fn(() => of([withX])),
+      resendReportInvite: vi.fn(() => of(sched('s1', { externalRecipients: [{ ...x, state: 'pending' }] }))),
+      removeReportExternal: vi.fn(() => throwError(() => new HttpErrorResponse({ status: 404 }))),
+    }, true);
+    await panel.resend(withX, x);
+    expect(api.resendReportInvite).toHaveBeenCalledWith('p1', 'd1', 's1', 'x1');
+    expect(panel.schedules()![0].externalRecipients![0].state).toBe('pending');
+    await panel.removeExternal(panel.schedules()![0], x);
+    expect(panel.schedules()![0].externalRecipients).toEqual([]);
+    expect(toasts.show).toHaveBeenCalledTimes(1);
   });
 });

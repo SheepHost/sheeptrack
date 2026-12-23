@@ -660,9 +660,9 @@ test('a recipient removed from the organization while the report runs gets nothi
   const both = (await create(did, { recipients: [stays.userId, leaves.userId] })).json;
   const alone = (await create(did, { recipients: [leaves.userId] })).json;
   // The list of recipients is read, then the person is removed before their mail is built: the check at send time catches it.
-  const target = svc as unknown as { activeMembers: (orgId: string, id: string) => Promise<unknown[]> };
-  const original = target.activeMembers.bind(svc);
-  target.activeMembers = async (orgId, id) => {
+  const target = svc as unknown as { activeTargets: (orgId: string, id: string) => Promise<unknown[]> };
+  const original = target.activeTargets.bind(svc);
+  target.activeTargets = async (orgId, id) => {
     const list = await original(orgId, id);
     await q('DELETE FROM memberships WHERE user_id = $1 AND organization_id = $2', [leaves.userId, A.orgId]);
     return list;
@@ -675,7 +675,7 @@ test('a recipient removed from the organization while the report runs gets nothi
     await q(`INSERT INTO memberships (user_id, organization_id, role) VALUES ($1, $2, 'member')`, [leaves.userId, A.orgId]);
     await makeDue(alone.id);
     await svc.tick();
-  } finally { target.activeMembers = original; }
+  } finally { target.activeTargets = original; }
   assert.equal(mailsTo(leaves.email, before).length, 0, 'no mail to someone who left');
   assert.equal(mailsTo(stays.email, before).length, 1);
   assert.deepEqual((await deliveries(both.id)).map((d) => d.user_id), [stays.userId], 'their delivery row is gone');

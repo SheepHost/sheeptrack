@@ -16,6 +16,8 @@ function setup(opts: { session?: unknown; mail?: boolean; throttled?: boolean; i
     projectMember: { deleteMany: async () => ({ count: 0 }) },
     membership: { delete: async () => { written.push('membership.delete'); }, findUnique: async () => null },
     shareLink: { findMany: async () => [], updateMany: async () => ({ count: 0 }) },
+    reportExternalRecipient: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) },
+    $queryRaw: async () => [{ before: null }], $executeRaw: async () => 1,
     apiKey: { findMany: async () => Array.from({ length: revoked }, (_, i) => ({ id: `k${i}`, projectId: 'p1' })), updateMany: async () => { apiKeyUpdates.push(revoked); return { count: revoked }; } },
     invitation: {
       deleteMany: async () => ({ count: 0 }),
@@ -81,7 +83,7 @@ test('member.remove audit carries the number of API keys revoked with the member
     assert.equal(s.audits.length, 1);
     assert.equal(s.audits[0].action, 'member.remove');
     assert.equal(s.audits[0].target, 'u2');
-    assert.deepEqual(s.audits[0].metadata, { revokedApiKeys: n, revoked: { apiKeys: n, shareLinks: 0, invitations: 0 } });
+    assert.deepEqual(s.audits[0].metadata, { revokedApiKeys: n, revoked: { apiKeys: n, shareLinks: 0, invitations: 0, reportRecipients: 0 } });
   }
 });
 

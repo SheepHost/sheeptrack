@@ -11,7 +11,7 @@ import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ReadyWatchdog } from './ready-watchdog';
 import { ClickLabel, Marker, ParentMessage, parsePlayerMessage } from './player-protocol';
-import { buildConsole, buildNetwork, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref } from './player.logic';
+import { JUMP_LEAD_MS, buildConsole, buildNetwork, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref } from './player.logic';
 import { ProblemRow, StoryRow, buildStory, indexAt, isProblem, labelAt, mergeLabels } from './story.logic';
 import { clock, duration, pageName, problemDetail, problemText, problemTone, rowDetail, rowText, seenText, sourceText } from './story.text';
 import { actionFor, missingView, replayInfo } from './replay-status';
@@ -27,7 +27,7 @@ export interface ReplaySource {
 /** ms from the replay origin, 0 for a date that does not parse. */
 const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
-const LEAD_MS = 2000; // context shown before an event when jumping to it
+const LEAD_MS = JUMP_LEAD_MS; // context shown before an event when jumping to it
 const PAGE_SHOWN_MS = 500; // a page view is recorded a few ms before the page is drawn
 interface RowView { row: StoryRow; i: number; text: string; detail: string; tone: '' | 'bad' | 'idle'; page: string }
 
@@ -425,6 +425,14 @@ export class SessionReplay {
     const labels = this.rowLabels();
     const shared = this.shared();
     return this.problems().map((row: ProblemRow) => ({ row, text: problemText(this.t, row, labels.get(row.id), shared), detail: problemDetail(this.t, row, shared), tone: problemTone(row) }));
+  });
+
+  /** For the support ticket of a share link: the first problem found and the page it happened on (the first page when there is none). */
+  readonly firstProblem = computed<{ page: string | null; problem: { text: string; t: number } | null }>(() => {
+    const visits = this.visits(), first = this.problemViews()[0];
+    const pageOf = (i: number) => { const v = visits[i]; return v ? v.url ?? pageName(this.t, v) : null; };
+    if (!first) return { page: pageOf(0), problem: null };
+    return { page: pageOf(first.row.visit), problem: { text: first.text, t: first.row.t } };
   });
 
   protected readonly rowNow = computed(() => {

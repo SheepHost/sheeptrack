@@ -76,6 +76,7 @@ const sessionProps: Record<string, S> = {
 const shareLinkProps: Record<string, S> = {
   id: str, targetKind: en('replay', 'project'), targetId: nul(str), createdAt: dt, expiresAt: nul(dt), revokedAt: nul(dt),
   status: en('active', 'expired', 'revoked'),
+  hasPassword: { ...bool, description: 'The link asks for a password before showing anything (the password itself is never returned)' },
 };
 
 const comparison = obj({

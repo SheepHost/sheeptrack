@@ -136,6 +136,16 @@ test('a test mail is marked, has no unsubscribe link, and an empty dashboard has
   assert.ok(r.html.includes('This dashboard has no widgets yet.'));
 });
 
+test('the report of someone outside the organization: no link to the dashboard, a line for what was left out, its own footer', () => {
+  const r = renderReport({ ...MODEL, external: true, omitted: 2 });
+  assert.ok(!r.html.includes('sheeptrack.example/dashboards') && !r.text.includes('Open the dashboard'), 'no way into the dashboard');
+  assert.ok(r.html.includes(esc(en('omitted.external'))) && r.text.includes(en('omitted.external')));
+  assert.ok(r.text.includes(en('footer.external', { org: 'Acme' })) && !r.text.includes(en('footer', { org: 'Acme' })));
+  assert.ok(r.text.includes('report-unsubscribe?token=abc'), 'they can still unsubscribe');
+  assert.ok(!renderReport({ ...MODEL, external: true, omitted: 0 }).text.includes(en('omitted.external')), 'nothing left out: no line');
+  assert.ok(!renderReport({ ...MODEL, omitted: 2 }).text.includes(en('omitted.external')), 'members never get that line');
+});
+
 test('a subject cannot be split into two header lines', () => {
   const sep = String.fromCharCode(0x2028), para = String.fromCharCode(0x2029);
   const r = renderReport({ ...MODEL, dashboardName: `Line one\r\nBcc: attacker@example.com${sep}x${para}y` });

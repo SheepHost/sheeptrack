@@ -3,6 +3,7 @@ import { ipBucket } from '../ingest/guard.lib.js';
 import type { BeforeApplicationShutdown } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import argon2 from 'argon2';
+import { hashPassword } from '../core/password.js';
 import type { Request, Response } from 'express';
 import { Secret, TOTP } from 'otpauth';
 import { config, secureCookies } from '../config.js';
@@ -86,7 +87,7 @@ export class AuthService implements BeforeApplicationShutdown {
   ) {}
 
   hashPassword(password: string) {
-    return argon2.hash(password, { type: argon2.argon2id });
+    return hashPassword(password);
   }
 
   /** Single mode: only the very first user may sign up. Multi mode: SIGNUP_ENABLED. */

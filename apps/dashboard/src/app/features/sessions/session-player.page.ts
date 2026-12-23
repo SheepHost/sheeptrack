@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, resource, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, resource, signal, untracked, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 import { ObserveApi, Playlist, SessionComment, SessionDetail, ShareLink } from '../../core/api-observe';
 import { Auth } from '../../core/auth';
@@ -18,6 +18,11 @@ import { ProjectGate } from '../observe/project-gate';
 import { PremiumGate } from '../organization/premium-gate';
 import { Entitlements } from '../organization/entitlements';
 import { SessionAiSummary } from './session-ai-summary';
+import { clock, shareUrl, ticketText } from './story.text';
+
+/** Same bounds as the server (share-links/dto.ts). */
+export const SHARE_PASSWORD_MIN = 8;
+export const SHARE_PASSWORD_MAX = 128;
 
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
@@ -30,7 +35,7 @@ import { SessionAiSummary } from './session-ai-summary';
       <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" [aiTab]="true" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
           @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
-          @if (ws.canWrite() && ws.can('view_personal_data')) { <button st-button type="button" (click)="shareOpen.set(true)" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
+          @if (ws.canWrite() && ws.can('view_personal_data')) { <button st-button type="button" (click)="openShare()" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
           <button st-button size="icon" type="button" class="more-btn" popovertarget="st-replay-more" [attr.aria-label]="t('sessions.moreActions')" [title]="t('sessions.moreActions')">
             <st-icon [icon]="moreIcon" [size]="18" />
           </button>
@@ -53,16 +58,27 @@ import { SessionAiSummary } from './session-ai-summary';
       <div class="stack">
         <p class="small muted">{{ t('sessions.shareHint') }}</p>
         @if (link(); as l) {
-          <st-input [label]="t('sessions.shareLink')" [value]="l.url" />
+          <st-input [label]="t('sessions.shareLink')" [value]="linkUrl()" />
           <p class="small muted">{{ t('sessions.shareCreated') }}</p>
+          @if (l.hasPassword) { <p class="small muted" data-testid="share-password-note">{{ t('sessions.sharePasswordNote') }}</p> }
+          <button st-button type="button" (click)="copyTicket()" data-testid="share-ticket">{{ t('sessions.shareTicket') }}</button>
+          <p class="small muted">{{ t('sessions.shareTicketHint') }}</p>
         } @else {
           <st-select [options]="expiryOptions" [(value)]="expiry" [label]="t('sessions.shareExpiry')" />
+          @if (shareAt() >= 1000) {
+            <label class="row opt"><st-toggle [(checked)]="startHere" [label]="t('sessions.shareStartAt', { time: shareAtText() })" /> <span>{{ t('sessions.shareStartAt', { time: shareAtText() }) }}</span></label>
+          }
+          <label class="row opt"><st-toggle [(checked)]="protect" [label]="t('sessions.sharePassword')" /> <span>{{ t('sessions.sharePassword') }}</span></label>
+          @if (protect()) {
+            <st-input [label]="t('sessions.sharePasswordLabel')" type="password" autocomplete="new-password" [required]="true" [(value)]="sharePassword" [maxlength]="passwordMax" [error]="passwordError()" />
+            <p class="small muted">{{ t('sessions.sharePasswordHint', { n: passwordMin }) }}</p>
+          }
         }
       </div>
       <ng-container sheet-actions>
         @if (link(); as l) {
           <button st-button type="button" (click)="link.set(null)">{{ t('sessions.shareAnother') }}</button>
-          <button st-button variant="primary" type="button" (click)="toasts.copy(l.url, 'sessions.copied')">{{ t('sessions.copy') }}</button>
+          <button st-button variant="primary" type="button" (click)="toasts.copy(linkUrl(), 'sessions.copied')">{{ t('sessions.copy') }}</button>
         } @else {
           <button st-button variant="primary" type="button" [loading]="busy()" (click)="createLink()">{{ t('sessions.shareCreate') }}</button>
         }
@@ -90,6 +106,7 @@ import { SessionAiSummary } from './session-ai-summary';
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .new { align-items: end; } .new st-input { flex: 1; }
+    .opt { flex-wrap: nowrap; min-height: var(--hit); } .opt span { min-width: 0; overflow-wrap: anywhere; }
     .coll { flex-wrap: nowrap; min-height: var(--hit); } .coll span { min-width: 0; overflow-wrap: anywhere; }
     .more-btn { anchor-name: --st-replay-more; }
     /* Top layer (native popover: Escape and a click outside close it), under the button where anchor positioning exists. */
@@ -146,16 +163,51 @@ export class SessionPlayerPage {
   protected readonly expiry = signal('7');
   protected readonly busy = signal(false);
   protected readonly link = signal<ShareLink | null>(null);
-  protected readonly expiryOptions = ['1', '7', '30'].map((d) => ({ value: d, label: this.t('sessions.days', { n: d }) }));
+  protected readonly expiryOptions = ['1', '7', '30'].map((d) => ({ value: d, label: d === '1' ? this.t('sessions.oneDay') : this.t('sessions.days', { n: d }) }));
+  private readonly replayRef = viewChild(SessionReplay);
+  /** Position of the replay when the sheet opened (ms): the link can open there. */
+  protected readonly shareAt = signal(0);
+  protected readonly shareAtText = computed(() => clock(this.shareAt()));
+  protected readonly startHere = signal(true);
+  protected readonly protect = signal(false);
+  protected readonly sharePassword = signal('');
+  protected readonly passwordTried = signal(false);
+  protected readonly passwordMin = SHARE_PASSWORD_MIN;
+  protected readonly passwordMax = SHARE_PASSWORD_MAX;
+  protected readonly passwordError = computed(() => (this.passwordTried() && this.sharePassword().length < SHARE_PASSWORD_MIN ? this.t('sessions.sharePasswordShort', { n: SHARE_PASSWORD_MIN }) : ''));
+  /** The start position the created link carries (null: from the beginning). */
+  private readonly linkAt = signal<number | null>(null);
+  protected readonly linkUrl = computed(() => { const l = this.link(); return l ? shareUrl(l.url, this.linkAt()) : ''; });
+
+  /** Opens the share sheet. "Start at the current time" is on by default when the replay is past 0:00. */
+  protected openShare(): void {
+    this.shareAt.set(Math.max(0, Math.floor(this.replayRef()?.time() ?? 0)));
+    this.startHere.set(true);
+    this.shareOpen.set(true);
+  }
 
   protected async createLink(): Promise<void> {
     const p = this.filters.value().project, id = this.id();
     if (!p || this.busy()) return;
+    const password = this.protect() ? this.sharePassword() : '';
+    if (this.protect() && password.length < SHARE_PASSWORD_MIN) { this.passwordTried.set(true); return; }
+    const at = this.startHere() && this.shareAt() >= 1000 ? this.shareAt() : null;
     this.busy.set(true);
     try {
-      const l = await this.api.createShare(p, id, Number(this.expiry()));
-      if (this.isCurrent(p, id)) this.link.set(l); // an answer for a replay left meanwhile is dropped: otherwise the link of another session would be shown here
+      const l = await this.api.createShare(p, id, Number(this.expiry()), password || undefined);
+      if (!this.isCurrent(p, id)) return; // an answer for a replay left meanwhile is dropped: otherwise the link of another session would be shown here
+      this.linkAt.set(at); this.link.set(l);
+      // The password is not kept once the link exists: it goes to the reader by another channel, never through this page again.
+      this.sharePassword.set(''); this.protect.set(false); this.passwordTried.set(false);
     } catch (e) { if (this.isCurrent(p, id)) this.fail(e); } finally { this.busy.set(false); }
+  }
+
+  /** Copies a short text for a support ticket: page, date, first problem, link. Never the password. */
+  protected copyTicket(): void {
+    const l = this.link(), d = this.detail();
+    if (!l || !d) return;
+    const facts = this.replayRef()?.firstProblem() ?? { page: d.session.entryUrl ?? null, problem: null };
+    void this.toasts.copy(ticketText(this.t, { url: this.linkUrl(), date: this.i18n.date(d.session.startedAt), page: facts.page, problem: facts.problem, hasPassword: !!l.hasPassword }), 'sessions.ticketCopied');
   }
 
   private deleting = false;
@@ -175,7 +227,7 @@ export class SessionPlayerPage {
     effect(() => {
       const id = this.id();
       untracked(() => {
-        this.detail.set(null); this.link.set(null);
+        this.detail.set(null); this.link.set(null); this.sharePassword.set(''); this.protect.set(false); this.passwordTried.set(false);
         const c = this.chainTarget();
         if (c && c.id !== id) this.chainTarget.set(null);
         // Only the list and the chain itself open a replay with its queue; any other entry (error link, direct URL) drops it.
