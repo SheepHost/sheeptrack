@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/SheepHost/sheeptrack/compare/cli-v0.4.0...cli-v0.5.0) (2026-12-23)
+
+
+### Features
+
+* get the app ready for launch, with organization export and deletion, password change and Android releases ([#188](https://github.com/SheepHost/sheeptrack/issues/188)) ([8f3fcf0](https://github.com/SheepHost/sheeptrack/commit/8f3fcf0f374cf58349d00c41fbd30f01e9a67290))
+
 ## [0.4.0](https://github.com/SheepHost/sheeptrack/compare/cli-v0.3.2...cli-v0.4.0) (2026-12-15)
 
 
