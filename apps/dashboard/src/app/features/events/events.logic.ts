@@ -26,8 +26,8 @@ export function parsePropFilters(raw: unknown): PropFilter[] {
 export const parseEventFilters = (q: Params): EventFilters => ({ name: str(q['name']), user: str(q['user']), session: str(q['session']), props: parsePropFilters(q['props']) });
 export const serializeEventFilters = (f: EventFilters): Params => ({ name: f.name, user: f.user, session: f.session, props: f.props.length ? JSON.stringify(f.props) : null });
 
-export function toEventsQuery(f: EventFilters, g: Pick<Filters, 'env' | 'version'>, b: Bounds, cursor?: string | null) {
-  return { ...ObserveApi.filters(b, g.env, g.version), name: f.name ?? undefined, distinctId: f.user ?? undefined, sessionId: f.session ?? undefined, properties: f.props.length ? JSON.stringify(f.props) : undefined, cursor: cursor ?? undefined, limit: 50 };
+export function toEventsQuery(f: EventFilters, g: Pick<Filters, 'env' | 'version' | 'cohort' | 'notCohort'>, b: Bounds, cursor?: string | null) {
+  return { ...ObserveApi.filters(b, g.env, g.version), cohortIds: g.cohort ?? undefined, excludeCohortIds: g.notCohort ?? undefined, name: f.name ?? undefined, distinctId: f.user ?? undefined, sessionId: f.session ?? undefined, properties: f.props.length ? JSON.stringify(f.props) : undefined, cursor: cursor ?? undefined, limit: 50 };
 }
 
 /** "plan=pro, url=/x": first properties, for the table. */

@@ -67,6 +67,11 @@ describe('experiments model', () => {
     // Flag at 0 % not released at all yet: the targeted people are the public of the test.
     expect(groups(0, { conditions })).toEqual([{ conditions }]);
   });
+  it('a revenue goal carries its currency, and cannot be created without one', () => {
+    const f = { ...emptyExpForm(), name: 'x', flagId: 'f', kind: 'revenue' as const };
+    expect(buildExperiment(f).errors).toEqual({ currency: 'currency' });
+    expect(buildExperiment({ ...f, currency: 'EUR', event: 'ignored' }).body?.goal).toEqual({ kind: 'revenue', currency: 'EUR' });
+  });
   it('scales the forest plot around zero', () => {
     const f = forest(a);
     expect(f.zero).toBe(0);

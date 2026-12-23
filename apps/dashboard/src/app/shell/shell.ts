@@ -28,6 +28,7 @@ import { PATHS_TABS } from '../features/paths/paths.logic';
 import { ContractBanner } from '../features/contract-banner/contract-banner';
 import { QuotaBanner } from '../features/quota-banner/quota-banner';
 import { SupportBanner } from '../features/support-banner/support-banner';
+import { CohortChoices, CohortFilter, CohortNote, CohortView } from './cohort-filter';
 import { PreferencesSheet } from './preferences-sheet';
 
 const NEW = '__new', MANAGE = '__manage';
@@ -36,7 +37,7 @@ const CONSENT = '/settings/consent';
 /** Fixed chrome: floating glass sidebar + a row of glass capsules around the routed view. Only the view (st-view) animates on navigation. */
 @Component({
   selector: 'st-shell',
-  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner, QuotaBanner, ContractBanner],
+  imports: [RouterOutlet, RouterLink, Sidebar, Toolbar, ViewTabs, Select, DateRangePicker, Badge, Button, Icon, Logo, CommandPalette, PreferencesSheet, SupportBanner, QuotaBanner, ContractBanner, CohortFilter, CohortNote],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '(document:keydown)': 'helpKey($event)', '(document:keydown.escape)': 'closeDrawer()', '(document:keydown.tab)': 'trapTab($event)', '(document:keydown.shift.tab)': 'trapTab($event)' },
   template: `
@@ -84,12 +85,13 @@ const CONSENT = '/settings/consent';
                 <st-icon [icon]="icons.filter" [size]="16" /> <span class="lbl" aria-hidden="true">{{ t('filters.more') }}</span><span class="sr-only">{{ t('filters.more') }}</span>
                 @if (moreCount()) { <st-badge tone="primary">{{ moreCount() }}</st-badge> }
               </button>
-              <div id="st-filters" class="pop stack" popover role="group" [attr.aria-label]="t('filters.more')">
+              <div id="st-filters" class="pop stack" popover (toggle)="$any($event).newState === 'open' && analysisView() === true && cohorts.open()" role="group" [attr.aria-label]="t('filters.more')">
                 <st-select [options]="envOptions()" [value]="filters.value().env ?? ''" (valueChange)="filters.set({ env: $event || null })" [label]="t('filters.env')" />
                 @if (analysisView() !== 'env') {
                   <label class="ver"><span>{{ t('filters.version') }}</span>
                     <input type="text" placeholder="1.4.0" [value]="filters.value().version ?? ''" (change)="filters.set({ version: $any($event.target).value.trim() || null })" />
                   </label>
+                  <st-cohort-filter [view]="cohortView()" />
                 }
               </div>
             }
@@ -124,6 +126,7 @@ const CONSENT = '/settings/consent';
         @if (tabs(); as tb) {
           <div class="tabs"><st-view-tabs [tabs]="tb" [queryParams]="filters.params()" [label]="t('shell.tabs')" /></div>
         }
+        @if (analysisView() === true) { <st-cohort-note [view]="cohortView()" /> }
         <main #main id="main" tabindex="-1"><router-outlet /></main>
       </div>
     </div>
@@ -361,7 +364,11 @@ export class Shell {
   /** Period, environment and version only mean something on views flagged `data.filters` (app.routes.ts); 'env': the environment only (live feed). */
   protected readonly analysisView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.flagged(this.router.routerState.snapshot.root))),
     { initialValue: this.flagged(this.router.routerState.snapshot.root) });
-  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version && this.analysisView() !== 'env' ? 1 : 0));
+  protected readonly cohorts = inject(CohortChoices);
+  protected readonly cohortView = toSignal(this.router.events.pipe(filter((e) => e instanceof NavigationEnd), map(() => this.cohortData(this.router.routerState.snapshot.root))),
+    { initialValue: this.cohortData(this.router.routerState.snapshot.root) });
+  protected readonly moreCount = computed(() => (this.filters.value().env ? 1 : 0) + (this.filters.value().version && this.analysisView() !== 'env' ? 1 : 0)
+    + (this.analysisView() === true && this.cohortView() === 'on' ? [this.filters.value().cohort, this.filters.value().notCohort].filter(Boolean).length : 0));
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   /** Creating a project needs the admin role (same rule as the Projects page). */
   private readonly canCreate = computed(() => ['owner', 'admin'].includes(this.ws.org()?.role ?? ''));
@@ -488,6 +495,12 @@ export class Shell {
   private flagged(r: ActivatedRouteSnapshot): boolean | 'env' {
     let out: boolean | 'env' = false;
     for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) out = x.data['filters'] ?? out;
+    return out;
+  }
+
+  private cohortData(r: ActivatedRouteSnapshot): CohortView {
+    let out: CohortView = 'on';
+    for (let x: ActivatedRouteSnapshot | null = r; x; x = x.firstChild) out = x.data['cohort'] ?? out;
     return out;
   }
 

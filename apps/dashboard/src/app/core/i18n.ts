@@ -78,6 +78,13 @@ export class I18n {
   readonly pctSign = computed(() => (this.lang() === 'fr' ? '\u00a0%' : '%'));
   /** 0.123 -> "12.3%" ("12,3 %" in French); null -> "-". */
   readonly pct = (v: number | null | undefined, digits = 1): string => (v == null ? '-' : `${this.number(v * 100, digits)}${this.pctSign()}`);
+  /** An amount of money in its currency: "1,234.50 €" ("1 234,50 €" in French). null: the currency is not known, and it says so. `round`: no cents from 10,000 up. */
+  readonly money = (amount: number, currency: string | null, round = false): string => {
+    const v = amount || 0; // -0 would read "-0.00"
+    if (!currency) return `${this.number(v, 2)} (${this.t('revenue.noCurrency')})`;
+    try { return new Intl.NumberFormat(this.lang(), { style: 'currency', currency, ...(round && Math.abs(v) >= 10_000 ? { minimumFractionDigits: 0, maximumFractionDigits: 0 } : {}) }).format(v); }
+    catch { return `${this.number(v, 2)} ${currency}`; }
+  };
   /** Seconds: 90 -> "1.5 min", 7200 -> "2 h", 400000 -> "4.6 d" ("4,6 j" in French); null -> "-". */
   readonly duration = (s: number | null | undefined): string => {
     if (s == null) return '-';

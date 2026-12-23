@@ -86,6 +86,7 @@ test.describe('funnel', () => {
     await mockApi(page, (path, body) => {
       if (path === `${P}/analytics/funnel`) return { order: 'strict', windowSeconds: 86400, groups: [group('pro'), group('free')] };
       if (path === `${P}/analytics/funnel/dropped`) { dropped.push(body); return { total: 5, users: [{ distinctId: 'u3', sessionId: null, lastEventAt: '2026-11-10T10:00:00Z' }] }; }
+      if (path === `${P}/analytics/funnel/dropped/errors`) return { total: 5, examined: 5, withoutSession: 1, affected: 2, errors: 2, failedRequests: 0, rageClicks: 1, topErrors: [{ issueId: 'i1', title: 'TypeError: pay', users: 2 }], topRequests: [] };
       return undefined;
     });
     const draft = { steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }], windowValue: 1, windowUnit: 'day', order: 'strict', breakdown: 'plan', compare: false };
@@ -103,8 +104,32 @@ test.describe('funnel', () => {
     await bars.nth(2).click();
     await expect(page.getByText('u3')).toBeVisible();
     expect(dropped.at(-1)).toMatchObject({ step: 3, breakdownValue: 'pro' });
+    await expect(page.locator('[data-test=drop-errors]')).toContainText('2 of 5 users');
+    await expect(page.getByRole('link', { name: 'TypeError: pay' })).toHaveAttribute('href', /\/errors\/i1/);
     await page.getByRole('radio', { name: 'free' }).check({ force: true }).catch(async () => { await page.getByText('free', { exact: true }).first().click(); });
     await expect.poll(() => dropped.at(-1)?.['breakdownValue']).toBe('free');
+  });
+
+  test('without view_personal_data the problems met stay visible as counts, the names do not; a failure can be retried', async ({ page }) => {
+    let fail = true; const calls: string[] = [];
+    await mockApi(page, (path) => {
+      calls.push(path);
+      if (path === `${P}/analytics/funnel`) return { order: 'strict', windowSeconds: 86400, groups: [group()] };
+      if (path === `${P}/analytics/funnel/dropped/errors` && !fail) return { total: 5, examined: 5, withoutSession: 0, affected: 1, errors: 0, failedRequests: 1, rageClicks: 0, topErrors: [], topRequests: [] };
+      return undefined;
+    });
+    const removed = { name: 'Support', removed: ['view_personal_data'] };
+    await page.route('**/api/v1/me', (r) => r.fulfill({ json: { ...me, organizations: [{ ...me.organizations[0], role: 'member', restriction: removed }] } }));
+    await page.route('**/api/v1/organizations', (r) => r.fulfill({ json: [{ ...me.organizations[0], role: 'member', restriction: removed }] }));
+    await page.route('**/funnel/dropped/errors', (r) => (fail ? r.fulfill({ status: 500, json: { message: 'boom' } }) : r.fallback()));
+    await page.goto('/funnels?q=' + q({ steps: [{ event: 'fa' }, { event: 'fb', optional: true }, { event: 'fc' }], windowValue: 1, windowUnit: 'day', order: 'strict' }));
+    await page.locator('button.bar').nth(2).click();
+    await expect(page.getByText('The problems they met could not be computed.')).toBeVisible();
+    fail = false;
+    await page.locator('.trouble').getByRole('button').click();
+    await expect(page.locator('[data-test=drop-errors]')).toContainText('1 of 5 users');
+    await expect(page.locator('[data-test=capability-notice]')).toBeVisible();
+    expect(calls).not.toContain(`${P}/analytics/funnel/dropped`);
   });
 });
 

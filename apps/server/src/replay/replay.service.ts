@@ -3,7 +3,7 @@ import { DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { gunzip, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { Prisma } from '../generated/prisma/client.js';
-import { PrismaService } from '../core/prisma.service.js';
+import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { S3Service } from '../core/s3.service.js';
 import { httpFromDbError } from '../core/db-errors.js';
 import { instantOf, isIsoInstant } from '../core/iso.js';
@@ -11,7 +11,9 @@ import { isGzip, isObject } from '../ingest/ingest.lib.js';
 import { EntitlementsService } from '../billing/entitlements.service.js';
 import { usagePeriod } from '../core/usage.service.js';
 import { creditsUsable } from '../billing/credits.js';
-import type { SessionsQuery } from './dto.js';
+import { refuseNamingCohorts } from '../auth/personal-data.js';
+import type { TenantStore } from '../core/tenant-context.js';
+import { COHORT_IDS, type SessionsQuery } from './dto.js';
 import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
 import { forShareLink, isActivity, replayInfo, type ProjectNow } from './replay-status.lib.js';
 
@@ -117,6 +119,39 @@ function sessionEventFilters(q: SessionsQuery, pathOnlyUrls: boolean): Prisma.Sq
   return where;
 }
 
+/** Ids of a cohort filter. A saved playlist filter skips the DTO, so the value is checked here too. */
+function cohortIdsOf(value: string | undefined, name: string): string[] {
+  if (!value) return [];
+  if (!COHORT_IDS.test(value)) throw new BadRequestException(`${name} takes at most 20 cohort ids, separated by commas`);
+  return value.split(',');
+}
+
+/** Above this many ids of people, the cohort is read by the list query itself instead of being passed to it. */
+export const COHORT_IDS_INLINE = 5000;
+
+/**
+ * Sessions of the members of `ids` (or, with `exclude`, of everybody else). A session keeps the id it was recorded with, a cohort the unified
+ * one: the members are turned into every id they were seen under. For a small cohort these ids are read first and given as an array, so
+ * the planner knows how few sessions they have and starts from (project_id, distinct_id). For a large one the subquery stays in the
+ * statement, hashed once (`IS TRUE` keeps it from becoming a join planned on a wrong estimate), and the list is walked from its latest session.
+ */
+async function cohortFilter(tx: Tx, projectId: string, ids: string[], exclude: boolean): Promise<Prisma.Sql[]> {
+  if (!ids.length) return [];
+  // Only cohorts of this project: an id of another project's cohort (same organization, so RLS allows it) matches nobody.
+  const members = Prisma.sql`cohort_members m JOIN cohorts co ON co.id = m.cohort_id AND co.project_id = ${projectId}::uuid`;
+  const seenAs = Prisma.sql`SELECT m.distinct_id AS id FROM ${members} WHERE m.cohort_id = ANY(${ids}::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM identity_links il WHERE il.project_id = ${projectId}::uuid AND il.anonymous_id = m.distinct_id)
+      UNION ALL SELECT il.anonymous_id FROM ${members} JOIN identity_links il ON il.project_id = ${projectId}::uuid AND il.distinct_id = m.distinct_id
+      WHERE m.cohort_id = ANY(${ids}::uuid[])`;
+  const few = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM (${seenAs}) p LIMIT ${COHORT_IDS_INLINE + 1}`;
+  if (few.length <= COHORT_IDS_INLINE) {
+    const people = few.map((r) => r.id);
+    return [exclude ? Prisma.sql`s.distinct_id <> ALL(${people}::text[])` : Prisma.sql`s.distinct_id = ANY(${people}::text[])`];
+  }
+  await tx.$executeRaw`SELECT set_config('work_mem', '64MB', true)`; // 100,000 members and their aliases must fit, or the subquery is not hashed
+  return [exclude ? Prisma.sql`s.distinct_id NOT IN (${seenAs})` : Prisma.sql`(s.distinct_id IN (${seenAs})) IS TRUE`];
+}
+
 /** Keyset pagination: rows after (or before, descending) the cursor's sort value and id. */
 function cursorFilter(cursor: string, sort: keyof typeof SORT_COLUMNS, order: SessionsQuery['order'], col: Prisma.Sql): Prisma.Sql {
   const c = decodeCursor(cursor);
@@ -143,6 +178,11 @@ export class ReplayService {
 
   constructor(private readonly prisma: PrismaService, private readonly s3: S3Service, private readonly entitlements: EntitlementsService) {}
 
+  /** For a role without view_personal_data: a cohort that singles people out cannot filter the list. */
+  refuseNamingCohorts(t: TenantStore, projectId: string, q: SessionsQuery): Promise<void> {
+    return refuseNamingCohorts(this.prisma, t.orgId!, projectId, { cohortIds: cohortIdsOf(q.cohortIds, 'cohortIds'), excludeCohortIds: cohortIdsOf(q.excludeCohortIds, 'excludeCohortIds') }, t);
+  }
+
   /**
    * `userId` (dashboard users only) adds `viewed` to each row and enables the `viewed` filter; share links and API keys pass none.
    * `pathOnlyUrls` (custom role without view_personal_data): the `url` filter matches the address without its query string and
@@ -161,12 +201,16 @@ export class ReplayService {
       ...sessionEventFilters(q, !!opts.pathOnlyUrls),
     ];
     if (q.cursor) where.push(cursorFilter(q.cursor, sort, q.order, col));
-    const rows = await this.prisma.withOrg(orgId, (tx) => tx.$queryRaw<Row[]>`
+    const kept = cohortIdsOf(q.cohortIds, 'cohortIds'), dropped = cohortIdsOf(q.excludeCohortIds, 'excludeCohortIds');
+    const rows = await this.prisma.withOrg(orgId, async (tx) => {
+      where.push(...await cohortFilter(tx, projectId, kept, false), ...await cohortFilter(tx, projectId, dropped, true));
+      return tx.$queryRaw<Row[]>`
       SELECT s.id, s.distinct_id, s.environment, s.started_at, s.ended_at, s.duration_ms, s.entry_url, s.platform, s.os, s.app_version,
              s.country, s.error_count, s.has_replay, s.bytes, s.rage_clicks, s.dead_clicks, s.error_clicks, s.frustration_score,
              ${seen ?? Prisma.sql`NULL::boolean`} AS viewed
       FROM sessions s WHERE ${Prisma.join(where, ' AND ')}
-      ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`, { statementTimeoutMs: LIST_STATEMENT_TIMEOUT_MS })
+      ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`;
+    }, { statementTimeoutMs: LIST_STATEMENT_TIMEOUT_MS })
       .catch((e: unknown) => { throw httpFromDbError(e) ?? e; });
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];

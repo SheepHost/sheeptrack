@@ -19,6 +19,12 @@ import { EXEMPT_MAX_EVENTS_DAYS, defaultContent, exemptOn } from '../consent/con
 import { LegalService } from '../legal/legal.service.js';
 import { CreateApiKeyDto, CreateProjectDto, ProjectRoleDto, RotatePublicKeyDto, UpdateProjectDto } from './dto.js';
 
+/** Columns written from the DTO: a JSON column is emptied with DbNull, `null` alone is refused by Prisma. */
+const jsonFields = (d: UpdateProjectDto) => ({
+  settings: d.settings as object | undefined,
+  revenue: d.revenue === undefined ? undefined : d.revenue === null ? Prisma.DbNull : { ...d.revenue } as object,
+});
+
 const keySelect = { id: true, name: true, prefix: true, scopes: true, createdAt: true, lastUsedAt: true, revokedAt: true } as const;
 
 @ApiTags('projects')
@@ -79,7 +85,7 @@ export class ProjectsController {
       await tx.$executeRaw`SELECT set_config('app.org_id', ${t.orgId!}, true)`;
       await this.legal.assertFirstProjectAllowed(tx, t.orgId!);
       const created = await tx.project.create({
-        data: { ...dto, settings: dto.settings as object | undefined, organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
+        data: { ...dto, ...jsonFields(dto), organizationId: t.orgId!, publicKey: `pk_${randomToken(18)}` },
       });
       // A new project starts with the CNIL-aligned consent banner already published (version 1): it can be edited afterwards, and a visitor
       // is never tracked beyond the strictly necessary before choosing.
@@ -120,7 +126,7 @@ export class ProjectsController {
   async update(@Tenant() t: TenantStore, @Param('projectId') id: string, @Body() dto: UpdateProjectDto) {
     await this.assertTimeZone(dto.timezone);
     await this.assertExemptRetention(id, dto.retentionEventsDays);
-    const project = await this.prisma.project.update({ where: { id }, data: { ...dto, settings: dto.settings as object | undefined } });
+    const project = await this.prisma.project.update({ where: { id }, data: { ...dto, ...jsonFields(dto) } });
     // The ingestion front door caches the key's project for 30 s: an origin just added (or removed) must count at once, not after a refused install check.
     this.ingest.forgetKeys(project.publicKey, project.previousPublicKey);
     this.ingest.invalidate(id);

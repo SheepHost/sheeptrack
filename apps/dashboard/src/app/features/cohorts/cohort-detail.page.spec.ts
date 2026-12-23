@@ -14,13 +14,13 @@ import { RulesDraft } from './cohorts.logic';
 const cohort: Cohort = { id: 'c1', name: 'Buyers', kind: 'dynamic', definition: { match: 'all', rules: [{ type: 'event', event: 'buy', countOp: 'gte', count: 1, days: 30 }] }, lastComputedAt: null, createdAt: '' };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-async function setup() {
+async function setup(o: { can?: (c: string) => boolean; params?: object } = {}) {
   const api = { cohort: vi.fn(() => of({ ...cohort })), members: () => of({ total: 0, members: [] }), recompute: vi.fn(() => of({ ...cohort })), membersCsvUrl: () => '' };
   TestBed.configureTestingModule({
     providers: [
-      { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true, can: () => true, restriction: () => null } },
+      { provide: Workspace, useValue: { project: signal({ id: 'p1' }), canWrite: () => true, can: o.can ?? (() => true), restriction: () => null } },
       { provide: AnalyticsApi, useValue: api },
-      { provide: GlobalFilters, useValue: { params: () => ({}) } },
+      { provide: GlobalFilters, useValue: { params: () => o.params ?? {} } },
       { provide: Router, useValue: { navigate: vi.fn() } },
       { provide: Toasts, useValue: { show: vi.fn() } },
     ],
@@ -30,7 +30,7 @@ async function setup() {
   const f = TestBed.createComponent(CohortDetailPage);
   f.componentRef.setInput('id', 'c1');
   f.detectChanges(); await flush(); f.detectChanges();
-  return { f, api, page: f.componentInstance as unknown as { rules: { (): RulesDraft; set(v: RulesDraft): void }; name: { (): string; set(v: string): void }; recompute(): Promise<void>; dirty(): boolean } };
+  return { f, api, page: f.componentInstance as unknown as { rules: { (): RulesDraft; set(v: RulesDraft): void }; name: { (): string; set(v: string): void }; recompute(): Promise<void>; dirty(): boolean; usable(): boolean; filtered(): object } };
 }
 
 describe('CohortDetailPage', () => {
@@ -46,5 +46,14 @@ describe('CohortDetailPage', () => {
     expect(page.rules().events[0].event).toBe('refund');
     expect(page.name()).toBe('Buyers v2');
     expect(page.dirty()).toBe(true);
+  });
+
+  it('its links carry this cohort as the only one; no link when the role may not filter by it', async () => {
+    const { page } = await setup({ params: { range: '30d', cohort: 'other', notCohort: 'x' } });
+    expect(page.usable()).toBe(true);
+    expect(page.filtered()).toEqual({ range: '30d', cohort: 'c1' });
+    TestBed.resetTestingModule();
+    const events = await setup({ can: (c) => c !== 'view_personal_data' }); // rules on events only: allowed
+    expect(events.page.usable()).toBe(true);
   });
 });

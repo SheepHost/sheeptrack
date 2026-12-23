@@ -5,9 +5,11 @@ import { authGuard, operatorGuard } from './core/auth';
 /**
  * Root router - frozen. Each feature owns `features/<name>/<name>.routes.ts` (default export: Routes) and may add child
  * routes there freely. Public screens sit outside the shell; everything else renders inside it behind `authGuard`.
- * `data.filters` marks analysis views: the toolbar shows period, environment and version only there ('env': the environment only).
+ * `data.filters` marks analysis views: the toolbar shows period, environment and version only there ('env': the environment only). `data.cohort`: see CohortView.
  */
 const F = { filters: true };
+/** Kept as counts per page or per error, not per person: the cohort of the toolbar cannot apply. */
+const G = { ...F, cohort: 'ignored' };
 export const routes: Routes = [
   { path: 'login', title: 'auth.login.title', loadChildren: () => import('./features/login/login.routes') },
   // "Create an account" buttons of the public site: the login page, opened on its account form.
@@ -38,12 +40,12 @@ export const routes: Routes = [
       { path: 'retention', title: 'nav.retention', data: F, loadChildren: () => import('./features/retention/retention.routes') },
       { path: 'paths', title: 'nav.paths', data: F, loadChildren: () => import('./features/paths/paths.routes') },
       { path: 'cohorts', title: 'nav.cohorts', loadChildren: () => import('./features/cohorts/cohorts.routes') },
-      { path: 'heatmaps', title: 'nav.heatmaps', data: F, loadChildren: () => import('./features/heatmaps/heatmaps.routes') },
+      { path: 'heatmaps', title: 'nav.heatmaps', data: G, loadChildren: () => import('./features/heatmaps/heatmaps.routes') },
       { path: 'flags', title: 'nav.flags', loadChildren: () => import('./features/flags/flags.routes') },
       { path: 'experiments', title: 'nav.experiments', loadChildren: () => import('./features/experiments/experiments.routes') },
       // Consent now lives in Settings; old links (install flow, guides, bookmarks) keep working.
       { path: 'consent', redirectTo: ({ queryParams }) => inject(Router).createUrlTree(['/settings/consent'], { queryParams }) },
-      { path: 'errors', title: 'nav.errors', data: F, loadChildren: () => import('./features/errors/errors.routes') },
+      { path: 'errors', title: 'nav.errors', data: G, loadChildren: () => import('./features/errors/errors.routes') },
       { path: 'dashboards', title: 'nav.dashboards', data: F, loadChildren: () => import('./features/dashboards/dashboards.routes') },
       { path: 'alerts', title: 'nav.alerts', loadChildren: () => import('./features/alerts/alerts.routes') },
       { path: 'settings', title: 'nav.settings', loadChildren: () => import('./features/settings/settings.routes') },

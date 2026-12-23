@@ -16,8 +16,10 @@ export const SUMMARIES: Record<string, string> = {
   analyticsStickiness: 'How many days or weeks users do an event within the period',
   analyticsCorrelation: 'Events and properties that correlate with success or failure of a funnel',
   analyticsAttribution: 'Conversions credited to traffic sources',
+  analyticsRevenue: 'Buyers and revenue of the period, in total and per traffic source and campaign (needs the revenue setting of the project)',
   analyticsWeb: 'Web analytics: page views, visitors, sessions, bounce rate, top pages, sources, countries, browsers',
   analyticsDropped: 'Users who dropped at a funnel step',
+  analyticsDropErrors: 'Errors, failed requests and rage clicks met by the users who dropped at a funnel step',
 
   cohortsList: 'List cohorts',
   cohortsCreate: 'Create a cohort from rules or a static member list',

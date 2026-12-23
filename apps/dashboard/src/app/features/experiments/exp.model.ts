@@ -2,14 +2,18 @@
 import { parseDecimal } from '../../core/forms';
 import type { ExperimentAnalysis, ExperimentEstimateRequest, FlagRow, FlagVariant, FlagWrite, NewExperiment } from '../../core/api-product';
 
-export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel'; event: string; steps: string; hypothesis: string; durationDays: string; mde: string; /** Current rate typed by hand (%), only when the goal has no history; not saved. */ baseline: string }
-export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', hypothesis: '', durationDays: '14', mde: '10', baseline: '' });
+export interface ExpForm { name: string; flagId: string; kind: 'event' | 'funnel' | 'revenue'; event: string; steps: string; /** Of a revenue goal; empty while it cannot be used. */ currency: string; hypothesis: string; durationDays: string; mde: string; /** Current rate typed by hand (%), only when the goal has no history; not saved. */ baseline: string }
+export const emptyExpForm = (): ExpForm => ({ name: '', flagId: '', kind: 'event', event: '', steps: '', currency: '', hypothesis: '', durationDays: '14', mde: '10', baseline: '' });
 
 export const parseSteps = (text: string): string[] => text.split('\n').map((s) => s.trim()).filter(Boolean);
+
+/** Field and code of the error shown when the goal is incomplete. */
+const GOAL_ERROR: Record<ExpForm['kind'], [string, string]> = { event: ['event', 'required'], funnel: ['steps', 'steps'], revenue: ['currency', 'currency'] };
 
 /** The goal as the server takes it; null while it is incomplete. */
 export function buildGoal(f: ExpForm): NewExperiment['goal'] | null {
   if (f.kind === 'event') return f.event.trim() ? { kind: f.kind, event: f.event.trim() } : null;
+  if (f.kind === 'revenue') return f.currency ? { kind: f.kind, currency: f.currency } : null;
   const steps = parseSteps(f.steps);
   return steps.length >= 2 && steps.length <= 10 ? { kind: f.kind, steps: steps.map((event) => ({ event })) } : null;
 }
@@ -24,7 +28,7 @@ export function parseBaseline(text: string): number | null | undefined {
 /** What to ask the server before creating: only conversion goals have a sample size. Null while the flag or the goal is missing. */
 export function estimateRequest(f: ExpForm): ExperimentEstimateRequest | null {
   const goal = buildGoal(f);
-  if (!f.flagId || !goal) return null;
+  if (!f.flagId || !goal || goal.kind === 'revenue') return null;
   const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
   if (mde !== undefined && !(mde >= 0.001 && mde <= 10)) return null;
   const baseline = parseBaseline(f.baseline);
@@ -57,7 +61,7 @@ export function buildExperiment(f: ExpForm): { body?: NewExperiment; errors: Rec
   if (!f.name.trim()) errors['name'] = 'required';
   if (!f.flagId) errors['flagId'] = 'required';
   const goal = buildGoal(f);
-  if (!goal) errors[f.kind === 'event' ? 'event' : 'steps'] = f.kind === 'event' ? 'required' : 'steps';
+  if (!goal) { const field = GOAL_ERROR[f.kind]; errors[field[0]] = field[1]; }
   const days = f.durationDays.trim() === '' ? undefined : Number(f.durationDays);
   if (days !== undefined && !(Number.isInteger(days) && days >= 1 && days <= 365)) errors['durationDays'] = 'days';
   const mde = f.mde.trim() === '' ? undefined : parseDecimal(f.mde) / 100;
@@ -90,7 +94,7 @@ export const sampleProgress = (a: ExperimentAnalysis): number | null =>
   a.minSampleSizePerVariant && a.variants.length ? Math.min(1, Math.min(...a.variants.map((v) => v.exposed)) / a.minSampleSizePerVariant) : null; // no variant yet: Math.min() of nothing is Infinity, which read as 100 %
 
 /** Number of variants that share the threshold because each is compared with the control; 0 when there is only one (nothing to explain). */
-export const sharedComparisons = (a: ExperimentAnalysis): number => (a.alphaPerComparison && a.alphaPerComparison < a.alpha ? Math.round(a.alpha / a.alphaPerComparison) : 0);
+export const sharedComparisons = (a: Pick<ExperimentAnalysis, 'alpha' | 'alphaPerComparison'>): number => (a.alphaPerComparison && a.alphaPerComparison < a.alpha ? Math.round(a.alpha / a.alphaPerComparison) : 0);
 
 /** Exposed variants with too few conversions for the test to be trusted. */
 export const thinVariants = (a: ExperimentAnalysis): string[] => a.variants.filter((v) => v.exposed > 0 && v.frequentist?.reliable === false).map((v) => v.variant);

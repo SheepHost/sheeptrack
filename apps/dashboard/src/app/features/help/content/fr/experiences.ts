@@ -26,6 +26,7 @@ const guide: Guide = {
 - 3. **Objectif** :
 - **Événement** : le nom d'un événement, par exemple \`purchase\`.
 - **Entonnoir** : de 2 à 10 étapes, un événement par ligne. L'utilisateur convertit s'il suit les étapes dans l'ordre après son exposition.
+- **Revenu** : ce que rapporte en moyenne chaque utilisateur exposé. Il faut d'abord avoir configuré le [revenu](/help/revenu). Si vous vendez en plusieurs devises, choisissez celle à comparer : les achats dans une autre sont laissés de côté.
 - 4. **Durée (jours)** : de 1 à 365, 14 par défaut. C'est un repère : l'expérience ne s'arrête pas toute seule, la page affiche « N jours restants ».
 - 5. **Effet minimal détectable %** : la plus petite différence relative qui vous intéresse, de 0,1 à 1000, 10 par défaut. Elle sert à calculer l'échantillon minimal.
 - 6. **Hypothèse** : texte libre, pour garder la raison du test.
@@ -71,6 +72,8 @@ Le tableau, une ligne par variante :
 Le **contrôle** est la variante nommée \`control\` si elle existe, sinon la première variante du flag.
 
 Un avertissement s'affiche si **la répartition observée ne suit pas les poids du flag** : l'affectation ou le suivi a un problème, ne vous fiez pas aux résultats tant qu'il n'est pas corrigé.
+
+Avec un objectif **Revenu**, le tableau compare le **revenu par personne** : la somme des achats faits après l'exposition, remboursements déduits, divisée par le nombre d'utilisateurs exposés. Ceux qui n'achètent rien comptent pour zéro. Le test est celui de Welch, adapté à des montants très dispersés. Aucun verdict n'est donné sous 30 acheteurs par variante, et l'échantillon minimal est souvent bien plus grand que pour une conversion.
 
 Deux règles simples : attendez l'échantillon minimal avant de conclure, et ne vous fiez pas à un « Significatif » isolé sur quelques dizaines d'utilisateurs.`,
     },

@@ -1,5 +1,6 @@
 import { FROM_EVENTS, UID, avoidNestedLoops, join, propFilterSql, raw, sql, whereSql, type PropFilter, type Run, type Scope, type Sql } from './common.js';
 import { checkSteps, seCte, strictChain, type StepSpec } from './funnel.js';
+import { revenueOutcomes, type RevenueOutcomes, type RevenueSpec } from './revenue.js';
 
 export type CohortRule =
   | { type: 'person'; key: string; op: PropFilter['op']; value?: unknown }
@@ -66,7 +67,7 @@ export interface ExposureSpec {
 export interface VariantOutcome { variant: string; exposed: number; converted: number }
 
 /** First `$feature_flag_called` per user = exposure. Users who saw several variants are left out (they pollute both arms). */
-const expoCte = (s: Scope, q: ExposureSpec): Sql => sql`expo AS MATERIALIZED (
+const expoCte = (s: Scope, q: Omit<ExposureSpec, 'goal'>): Sql => sql`expo AS MATERIALIZED (
   SELECT uid, (array_agg(v ORDER BY ts))[1] AS variant, min(ts) AS t0 FROM (
     SELECT ${UID} AS uid, e.ts, COALESCE(e.props ->> 'variant', e.props ->> 'enabled') AS v
     FROM ${FROM_EVENTS}
@@ -98,4 +99,10 @@ export async function exposureOutcomes(run: Run, s: Scope, q: ExposureSpec): Pro
   await avoidNestedLoops(run);
   const rows = await run<VariantOutcome>(body);
   return rows.map((r) => ({ variant: r.variant, exposed: Number(r.exposed), converted: Number(r.converted) })).sort((a, b) => a.variant.localeCompare(b.variant));
+}
+
+/** Revenue goal: what each exposed person bought after the exposure (inside the window when there is one), per variant. */
+export async function exposureRevenue(run: Run, s: Scope, q: Omit<ExposureSpec, 'goal'>, r: RevenueSpec): Promise<RevenueOutcomes> {
+  await avoidNestedLoops(run);
+  return revenueOutcomes(run, s, { from: q.from, to: q.to, environment: q.environment }, r, expoCte(s, q), q.windowSeconds);
 }

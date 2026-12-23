@@ -61,7 +61,9 @@ A correlation is not a cause. It tells you where to look, then you must check, f
 
 The chart and table compare, for each value, the conversions credited to the user's **first touch** and **last touch**.
 
-A touch is an event carrying a \`utm_source\` or a referrer from a site other than yours. Without a touch, the conversion goes to \`(direct)\`. \`utm_\` parameters are read from the page URL by the SDK. Once the visitor has accepted measurement, the SDK keeps them for the tab (30 minutes of inactivity at most), so the next pages of a multi-page site still carry the campaign. Without consent they are only read on the landing page.`,
+When [revenue](/help/revenu) is set up, the table adds the buyers and amounts of each value.
+
+A touch is an event carrying a \`utm_source\` or a referrer from a site other than yours (the hosts your site is served from, such as \`shop.example.com\` and \`checkout.example.com\`, do not count). Without a touch, the conversion goes to \`(direct)\`. \`utm_\` parameters are read from the page URL by the SDK. Once the visitor has accepted measurement, the SDK keeps them for the tab (30 minutes of inactivity at most), so the next pages of a multi-page site still carry the campaign. Without consent they are only read on the landing page.`,
     },
     {
       id: 'limits',

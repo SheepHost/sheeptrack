@@ -72,7 +72,7 @@ async function funnelMeasure(ctx: ReadCtx): Promise<Measure> {
   const { analytics, orgId, projectId, d, from, to, compare } = ctx;
   const f = d.funnel as { steps: unknown[]; windowSeconds?: number; order?: 'strict' | 'loose' };
   const q = { steps: f.steps, windowSeconds: funnelWindowSeconds(f.windowSeconds, d.window), ...(f.order ? { order: f.order } : {}), filters: ctx.filters(from, to), ...(compare ? { compare: true } : {}) };
-  const r = await analytics.run(projectId, 'funnel', q, orgId) as FunnelOut;
+  const r = await analytics.run(projectId, 'funnel', q, orgId, { revenue: false }) as FunnelOut;
   const pct = (x: number | null | undefined) => (x === null || x === undefined ? null : x * 100);
   return { value: pct(r.groups[0]?.conversionRate), previous: compare ? pct(r.previous?.groups[0]?.conversionRate) : null };
 }

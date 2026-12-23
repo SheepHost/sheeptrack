@@ -22,6 +22,57 @@ Measurement machine: 12 cores, 15 GB, PostgreSQL 17 in Docker, shared with other
 | Stickiness | 2638 / 2671 | 782 / 1056 | 882 / 996 |
 | Web analytics | 14565 / 14609 | 2458 / 2983 | 2482 / 3650 |
 
+### Revenue (December 2026)
+
+Measured apart, on a project of 1.19 M events over 30 days with 5,847 purchases (p50 / p95 in ms, loaded machine):
+
+| Query | Time |
+|---|---|
+| Revenue by source and campaign | 513 / 549 (2547 / 2671 with 71,000 purchases) |
+| Strict funnel + breakdown + revenue | 1139 / 1404 (1238 / 1386 without revenue) |
+| Loose funnel + revenue | 1241 / 1719 |
+| Attribution of purchases + revenue | 1352 / 1518 (1428 / 1612 before, without revenue) |
+| Attribution of 24,000 conversions + revenue | 5090 / 6501 (3586 / 3817 before, without revenue) |
+| Preview of a setting, suggestions | 32 / 39, 48 / 50 |
+
+Purchases are read through the `(project_id, name, ts)` index, for the period only. The touches of a buyer are found with index walks of one row
+(`LIMIT 1`, one per raw id) instead of a join over every page view. The overview asks for revenue in its own request, so its other figures do not wait for it.
+
+### Problems met before a funnel drop (December 2026)
+
+Project of 1.7 M events over 30 days, of which 474,000 `$network`, 38,000 `$error` and 19,000 `$rageclick`. Median of 5 runs in ms, on a machine busy
+with other work (load average near 30, PostgreSQL held to 2 CPUs), so compare the two columns with each other and not with the tables above:
+
+| Step (people who dropped) | List of dropped users | Problems they met |
+|---|---|---|
+| Strict, step 2 (81) | 4383 | 3657 |
+| Strict, step 3 (5,314) | 6449 | 7342 |
+| Strict, step 4 (10,956) | 7332 | 10379 |
+| Loose, step 2 (57) | 3429 | 5795 |
+| Loose, step 3 (3,459) | 3553 | 6627 |
+| Loose, step 4 (9,135) | 7972 | 5408 |
+
+Most of the time goes to the funnel itself, which both compute. The sessions are read by `(project_id, session_id, ts)`, one index walk per person,
+for the 2,000 latest drops at most and one day on each side of the last event: about 320 ms of the plan at that limit.
+
+### Session list filtered by cohort (December 2026)
+
+Project of 1 M sessions over 30 days and 80,000 identity links. Median of 7 runs in ms for the first page (50 sessions), on a machine busy with other
+work (load average near 27):
+
+| Filter | Time |
+|---|---|
+| None | 4 |
+| In / not in a cohort of 10 people | 7 / 5 |
+| In an empty cohort | 12 |
+| In / not in a cohort of 100,000 people | 590 / 638 |
+| In a cohort of 100,000 people none of whom has a session | 2350 (5540 at worst) |
+
+A session keeps the id it was recorded with, so the members are first turned into every id they were seen under. Up to 5,000 ids, they are passed to the
+list as an array and the planner starts from `(project_id, distinct_id)`. Above, they are a subquery hashed once (64 MB of `work_mem` for that transaction)
+and the list is walked from its latest session. A join, or one `EXISTS` per session, took more than 16 s on the same data. The last row of the table walks
+every session of the period: on a slower machine it can reach the 8 s limit of the list, which answers 503 and asks for a narrower period.
+
 Only web analytics remains at the limit (≈ 2 to 2.5 s, 3.4 s of cumulative time across its queries); see "Remaining work".
 
 ## What changed

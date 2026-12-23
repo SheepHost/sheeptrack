@@ -78,7 +78,7 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
 - **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings, Project](/settings/project), Data retention section. With these values, the replay disappears long before the session's events.
 - **The replay stays blank** (self-hosting): the player needs a second domain, see "PLAYER_ORIGIN" in the self-hosting guide.
 - **Different fonts**: the player loads the site's own web fonts from the site, and browsers refuse a font from another domain unless its server allows it. Without the \`Access-Control-Allow-Origin\` header on the font files (\`*\`, or the player's origin), the text shows in a default font. The recording itself is complete.
-- The period filters on the session start. A collection lists all its sessions, whatever the period, environment and version.
+- The period filters on the session start. A collection lists all its sessions, whatever the period, environment, version and cohort.
 - Content filters (URL, event, error...) search the session's events, ±10 minutes around it.
 - A shared link gives access to the recorded content. Check masking before distributing it.`,
     },

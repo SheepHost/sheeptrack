@@ -322,6 +322,8 @@ model Project {
   replayQuotaMonth    Int?               @map("replay_quota_month")
   /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
   settings            Json               @default("{}")
+  /// { event, amountProperty, currency | currencyProperty }: the purchase event revenue is read from (null = not set up)
+  revenue             Json?
   /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
   mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations", "get_dashboard_results", "list_heatmap_pages", "get_heatmap"]) @map("mcp_tools")

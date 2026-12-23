@@ -200,6 +200,10 @@ test('experiments: draft, running and stopped (frozen) results', async () => {
   const stop = await A.client.req('POST', '/api/v1/projects/' + project.id + '/experiments/' + e1.json.id + '/stop', { winner: 'test', ship: false });
   assert.equal(stop.status, 201, stop.text);
   await call('experimentsResults', { params: { id: e1.json.id } }); // stopped: frozen
+  assert.equal((await A.client.req('PATCH', `/api/v1/projects/${project.id}`, { revenue: { event: 'purchase', amountProperty: 'n', currency: 'EUR' } })).status, 200);
+  const paid = await call('experimentsCreate', { body: { name: 'paid', flagId, goal: { kind: 'revenue' } } });
+  await call('experimentsStart', { params: { id: paid.json.id } });
+  await call('experimentsResults', { params: { id: paid.json.id } }); // revenue goal
   const e2 = await call('experimentsCreate', { body: { name: 'gone', flagId, goal } });
   await call('experimentsRemove', { params: { id: e2.json.id } });
 });
@@ -215,6 +219,7 @@ test('events and analyses', async () => {
   await call('analyticsFunnel', { body: { steps, compare: true } });
   await call('analyticsFunnel', { body: { steps, breakdown: { property: 'url' } } });
   await call('analyticsDropped', { body: { steps, step: 3 } });
+  await call('analyticsDropErrors', { body: { steps, step: 3 } });
   await call('analyticsRetention', { body: { startEvent: '$pageview', returnEvent: '$pageview', period: 'day' } });
   await call('analyticsPaths', { body: {} });
   await call('analyticsLifecycle', { body: { interval: 'day' } });
@@ -222,6 +227,13 @@ test('events and analyses', async () => {
   await call('analyticsCorrelation', { body: { steps: steps.slice(0, 2), minUsers: 1 } });
   await call('analyticsAttribution', { body: { conversionEvent: 'purchase', dimension: 'source' } });
   await call('analyticsWeb', { body: {} });
+  await call('analyticsRevenue', { body: {} }); // not set up
+  const revenue = { event: 'purchase', amountProperty: 'n', currencyProperty: 'currency' };
+  assert.equal((await A.client.req('PATCH', `/api/v1/projects/${project.id}`, { revenue })).status, 200);
+  await call('projectsGet');
+  await call('analyticsRevenue', { body: {} });
+  await call('analyticsFunnel', { body: { steps, compare: true } });
+  await call('analyticsAttribution', { body: { conversionEvent: 'signup', dimension: 'source' } });
 });
 
 test('sessions, replay, comments, playlists, issues, share links', async () => {

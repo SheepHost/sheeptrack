@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
 import { rangeBounds } from './api-observe';
-import { Filters, dayEnd, dayStart, orderedDates } from './filters';
+import { cohortFilter, Filters, dayEnd, dayStart, orderedDates } from './filters';
 
 // ---------- query model (mirrors apps/server/src/analytics/dto.ts) ----------
 export const PROP_OPS = ['eq', 'neq', 'contains', 'gt', 'gte', 'lt', 'lte', 'in', 'set', 'not_set'] as const;
@@ -26,11 +26,28 @@ export interface TrendsQuery { interval: Interval; series: SeriesDef[]; breakdow
 export interface RetentionQuery { startEvent: string; returnEvent: string; startProperties?: PropFilter[]; period: 'day' | 'week'; periods?: number; filters?: QueryFilters }
 export interface PathsQuery { startPath?: string; endPath?: string; steps?: number; limit?: number; groupPatterns?: string[]; events?: string[]; filters?: QueryFilters }
 
+// ---------- revenue ----------
+/** Project setting: which event is a purchase, where its amount is, and its currency (one code, or the property that holds it). */
+export interface RevenueSetting { event: string; amountProperty: string; currency?: string; currencyProperty?: string }
+/** `currency` null: amounts sent without a readable currency. */
+export interface Money { currency: string | null; amount: number }
+/** One amount per currency, refunds deducted. */
+export interface Revenue { buyers: number; purchases: number; amounts: Money[] }
+export interface RankedRevenue extends Revenue { value: string }
+export interface RevenueResult extends Revenue { configured: boolean; sources: RankedRevenue[]; campaigns: RankedRevenue[] }
+export interface RevenuePreview extends Revenue { events: number; refunds: number; ignored: number }
+export interface RevenueSuggestions { events: { name: string; count: number }[]; amounts: { key: string; count: number; likely: boolean }[]; currencies: { key: string; codes: string[] }[] }
+
 // ---------- results ----------
 export interface FunnelStep { index: number; event: string; optional: boolean; count: number; reached: number; conversionFromPrevious: number | null; conversionFromFirst: number; dropOff: number; medianSecondsFromFirst: number | null }
-export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number; medianConversionSeconds: number | null }
+export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number; medianConversionSeconds: number | null; /** Purchases of the people who reached the last step; absent when revenue is not set up. */ revenue?: Revenue }
 export interface FunnelResult { order: 'strict' | 'loose'; windowSeconds: number; groups: FunnelGroup[]; previous?: { groups: FunnelGroup[] } }
 export interface DroppedUser { distinctId: string; sessionId: string | null; lastEventAt: string }
+/** What the people who dropped at a step met in the session where they stopped; every figure counts people among `examined`. */
+export interface DropErrors {
+  total: number; examined: number; withoutSession: number; affected: number; errors: number; failedRequests: number; rageClicks: number;
+  topErrors: { issueId: string | null; title: string; users: number }[]; topRequests: { method: string; host: string | null; path: string; status: number; users: number }[];
+}
 export interface DroppedResult { total: number; users: DroppedUser[] }
 export interface TrendSeries { id: string; label: string; breakdown?: string; /** null: an empty bucket (an average of nothing) */ data: (number | null)[]; total: number | null }
 export interface TrendsResult { interval: Interval; buckets: string[]; series: TrendSeries[]; formula?: TrendSeries; previous?: { buckets: string[]; series: TrendSeries[]; formula?: TrendSeries } }
@@ -44,7 +61,7 @@ export interface StickinessResult { interval: string; periodLength: number; tota
 export interface CorrelationItem { kind: 'property' | 'event'; key: string; value?: string; successWith: number; successWithout: number; failureWith: number; failureWithout: number; oddsRatio: number | null; correlation: 'success' | 'failure' }
 /** `propertiesWithheld`: the member's custom role hides personal data, so only event items came back. */
 export interface CorrelationResult { successUsers: number; failureUsers: number; items: CorrelationItem[]; propertiesWithheld?: boolean }
-export interface AttributionResult { conversions: number; rows: { label: string; firstTouch: number; lastTouch: number }[] }
+export interface AttributionResult { conversions: number; rows: { label: string; firstTouch: number; lastTouch: number; /** Absent when revenue is not set up. */ revenue?: { first: Revenue; last: Revenue } }[] }
 
 export interface Cohort { id: string; name: string; kind: 'dynamic' | 'static'; definition: CohortDefinition | null; lastComputedAt: string | null; createdAt: string; memberCount?: number }
 export interface CohortRule { type: 'person' | 'event'; key?: string; op?: PropOp | 'gt' | 'gte' | 'eq' | 'lte' | 'lt'; value?: unknown; event?: string; countOp?: 'gte' | 'gt' | 'eq' | 'lte' | 'lt'; count?: number; days?: number; properties?: PropFilter[] }
@@ -79,7 +96,7 @@ export interface Frustration { path: string; rageClicks: number; deadClicks: num
 export interface HeatmapSnapshot { sessionId: string; seq: number; showSeq: number; showAt: string; url: string; href: string; pageViewAt: string }
 
 /** Global filters -> server FiltersDto. `tz` is the project's time zone: custom days are its days. */
-export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version'>, tz?: string): QueryFilters {
+export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' | 'version' | 'cohort' | 'notCohort'>, tz?: string): QueryFilters {
   const out: QueryFilters = {};
   const [from, to] = orderedDates(f.from, f.to);
   const start = f.range === 'custom' ? dayStart(from, tz) : null;
@@ -91,7 +108,7 @@ export function toQueryFilters(f: Pick<Filters, 'range' | 'from' | 'to' | 'env' 
   else out.lastDays = ({ '24h': 1, '7d': 7, '30d': 30, '90d': 90 } as Record<string, number>)[f.range] ?? 7;
   if (f.env) out.environment = f.env;
   if (f.version) out.appVersion = f.version;
-  return out;
+  return Object.assign(out, cohortFilter(f));
 }
 
 @Injectable({ providedIn: 'root' })
@@ -101,7 +118,10 @@ export class AnalyticsApi {
   private p = (project: string, path: string) => apiUrl(`/projects/${seg(project)}${path}`);
 
   run<T>(project: string, type: string, body: object) { return this.http.post<T>(this.p(project, `/analytics/${seg(type)}`), body); }
+  dropErrors(project: string, body: object) { return this.http.post<DropErrors>(this.p(project, '/analytics/funnel/dropped/errors'), body); }
   dropped(project: string, body: object) { return this.http.post<DroppedResult>(this.p(project, '/analytics/funnel/dropped'), body); }
+  revenuePreview(project: string, body: RevenueSetting) { return this.http.post<RevenuePreview>(this.p(project, '/analytics/revenue/preview'), body); }
+  revenueSuggestions(project: string, event?: string) { return this.http.get<RevenueSuggestions>(this.p(project, '/analytics/revenue/suggestions'), { params: event ? { event } : {} }); }
   /** Event names for autocompletion, cached per project. A failure gives no suggestions this time but is not cached: the next call asks again. */
   eventNames(project: string): Promise<string[]> {
     const hit = this.names.get(project);

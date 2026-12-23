@@ -4,16 +4,33 @@ const guide: Guide = {
   slug: 'cohortes',
   category: 'analytics',
   title: 'Cohortes',
-  summary: 'Regrouper des utilisateurs par règles ou par liste d\'identifiants, pour cibler des feature flags.',
+  summary: 'Regrouper des utilisateurs par règles ou par liste d\'identifiants, pour filtrer les analyses et les replays, ou cibler des feature flags.',
   sections: [
     {
       id: 'questions',
       title: 'À quoi ça sert',
-      body: `Une cohorte est un groupe nommé d'utilisateurs : « abonnés Pro », « ont acheté au moins 2 fois ce mois-ci », « testeurs bêta ». Une fois créée, vous la choisissez comme condition dans les règles d'un [feature flag](/flags) pour réserver une fonctionnalité à ce groupe.
+      body: `Une cohorte est un groupe nommé d'utilisateurs : « abonnés Pro », « ont acheté au moins 2 fois ce mois-ci », « testeurs bêta ». Une fois créée, elle sert à deux choses : regarder ce que fait ce groupe dans vos analyses et vos replays, et réserver une fonctionnalité à ce groupe dans les règles d'un [feature flag](/flags).
 
-Les cohortes se gèrent dans [Cohortes](/cohorts).
+Les cohortes se gèrent dans [Cohortes](/cohorts).`,
+    },
+    {
+      id: 'filter',
+      title: 'Filtrer une analyse ou les replays par cohorte',
+      body: `Le plus court : ouvrez la cohorte, puis cliquez sur **Voir la rétention** ou **Voir les replays**. Le filtre est déjà posé.
 
-Les analyses de l'interface (tendances, entonnoirs...) ne proposent pas encore de filtre par cohorte. L'API l'accepte (\`filters.cohortIds\` pour garder, \`filters.excludeCohortIds\` pour exclure).`,
+Depuis une analyse :
+
+1. Cliquez sur « Filtres », en haut de la page.
+2. Dans **Dans la cohorte**, choisissez le groupe à garder. Dans **Pas dans la cohorte**, choisissez celui à laisser de côté. Vous pouvez utiliser les deux : « abonnés Pro » sans « équipe interne », par exemple.
+3. Une ligne en haut de la page rappelle la cohorte choisie. « Retirer le filtre » revient à tout le monde.
+
+Le filtre vous suit d'une page à l'autre : aperçu, tendances, événements, entonnoirs, rétention, parcours, tableaux de bord et replays. Il est aussi dans l'adresse de la page, donc un lien partagé avec un collègue ouvre la même vue. Une analyse ajoutée à un tableau de bord garde sa cohorte.
+
+Les erreurs et les heatmaps n'ont pas ce filtre : leurs chiffres ne sont pas gardés par utilisateur. La page le dit quand une cohorte est choisie.
+
+Le filtre porte sur les membres actuels de la cohorte, même si vous regardez une période ancienne.
+
+Par l'API : \`filters.cohortIds\` pour garder et \`filters.excludeCohortIds\` pour exclure dans les analyses, \`cohortIds\` et \`excludeCohortIds\` dans la liste des sessions.`,
     },
     {
       id: 'dynamic',
@@ -57,10 +74,11 @@ Pour changer la liste plus tard, ouvrez la cohorte et utilisez « Remplacer les 
 - Les règles de comportement comptent les événements. Elles ne peuvent pas retrouver les personnes qui n'ont **jamais** fait un événement. Avec « < », « <= » ou « est », la comparaison ne porte que sur les personnes qui l'ont fait au moins une fois : « < 3 fois » signifie 1 ou 2 fois.
 - Les règles sur les propriétés de la personne ne voient que les utilisateurs identifiés, avec les propriétés envoyées par \`identify\`. Cela suppose le consentement « Personnalisation » : voir Identifier les utilisateurs.
 - Les identifiants d'une cohorte statique doivent être exactement ceux envoyés à \`identify\` (majuscules comprises).
+- Si votre rôle ne donne pas accès aux données personnelles, vous ne pouvez filtrer qu'avec les cohortes bâties sur des événements. Les listes fixes et les règles sur les propriétés désignent des personnes précises.
 - Dans un flag, une cohorte exige une évaluation côté serveur : le flag n'est alors pas envoyé aux SDK.`,
     },
   ],
-  related: ['retention', 'feature-flags', 'identifier-utilisateurs', 'parcours'],
+  related: ['retention', 'replays', 'feature-flags', 'identifier-utilisateurs', 'parcours'],
 };
 
 export default guide;

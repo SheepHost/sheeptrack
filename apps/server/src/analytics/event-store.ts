@@ -6,6 +6,8 @@ import type { EventRow, FrustrationRow, HeatmapDevice, HeatmapRow, ListSpec, Pag
 import type { DroppedUser, FunnelResult, FunnelSpec } from './sql/funnel.js';
 import type { LifecycleResult, LifecycleSpec, StickinessResult, StickinessSpec } from './sql/lifecycle.js';
 import type { PathsResult, PathsSpec } from './sql/paths.js';
+import type { DropErrors } from './sql/funnel-errors.js';
+import type { RevenueOutcomes, RevenuePreview, RevenueResult, RevenueSpec, RevenueSuggestions } from './sql/revenue.js';
 import type { RetentionResult, RetentionSpec } from './sql/retention.js';
 import type { TrendsResult, TrendsSpec } from './sql/trends.js';
 import type { WebResult, WebSpec } from './sql/web.js';
@@ -25,6 +27,8 @@ export abstract class EventStore {
 
   abstract trends(s: Scope, q: TrendsSpec): Promise<TrendsResult>;
   abstract funnel(s: Scope, q: FunnelSpec): Promise<FunnelResult>;
+  /** Errors, failed requests and rage clicks met by those users. `requests: false` leaves out the addresses of the requests. */
+  abstract funnelDropErrors(s: Scope, q: FunnelSpec, step: number, requests: boolean): Promise<DropErrors>;
   abstract funnelDropped(s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }>;
   abstract retention(s: Scope, q: RetentionSpec): Promise<RetentionResult>;
   abstract paths(s: Scope, q: PathsSpec): Promise<PathsResult>;
@@ -34,12 +38,22 @@ export abstract class EventStore {
   abstract attribution(s: Scope, q: AttributionSpec): Promise<AttributionResult>;
   abstract web(s: Scope, q: WebSpec): Promise<WebResult>;
 
+  /** Buyers and revenue of the period, in total and per traffic source and campaign. */
+  abstract revenue(s: Scope, f: Filters, r: RevenueSpec): Promise<RevenueResult>;
+  /** Figures a revenue setting would give on the period. */
+  abstract revenuePreview(s: Scope, f: Filters, r: RevenueSpec): Promise<RevenuePreview>;
+  /** Likely purchase events and, for `event`, the properties that can be its amount or its currency. */
+  abstract revenueSuggestions(s: Scope, f: Filters, event?: string): Promise<RevenueSuggestions>;
+
   /** Unified ids that currently match a dynamic cohort definition (at most `limit`). */
   abstract cohortUids(s: Scope, d: CohortDefinition, limit: number): Promise<string[]>;
   /** Per variant: exposed users ($feature_flag_called) and how many reached the goal afterwards. */
   abstract exposureOutcomes(s: Scope, q: ExposureSpec): Promise<VariantOutcome[]>;
   /** Traffic and goal rate of a period, to size an experiment before it starts. */
   abstract goalReach(s: Scope, q: ReachSpec): Promise<GoalReach>;
+
+  /** Same exposures with a revenue goal: what each exposed person bought afterwards, summed up per variant. */
+  abstract exposureRevenue(s: Scope, q: Omit<ExposureSpec, 'goal'>, r: RevenueSpec): Promise<RevenueOutcomes>;
 
   abstract frustration(s: Scope, f: Filters, limit: number): Promise<FrustrationRow[]>;
   /** One local day (YYYY-MM-DD) of click / scroll heatmap bins. */

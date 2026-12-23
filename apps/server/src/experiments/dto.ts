@@ -4,11 +4,12 @@ import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt,
 import { PropFilterDto, StepDto } from '../analytics/dto.js';
 
 export class GoalDto {
-  @ApiProperty({ enum: ['event', 'funnel'] }) @IsIn(['event', 'funnel']) kind: 'event' | 'funnel';
+  @ApiProperty({ enum: ['event', 'funnel', 'revenue'], description: 'revenue: money spent per exposed person, read with the revenue setting of the project' }) @IsIn(['event', 'funnel', 'revenue']) kind: 'event' | 'funnel' | 'revenue';
   @ApiPropertyOptional({ description: 'kind=event: goal event name' }) @ValidateIf((g: GoalDto) => g.kind === 'event') @IsString() @Length(1, 200) event?: string;
   @ApiPropertyOptional({ type: [PropFilterDto] }) @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => PropFilterDto) properties?: PropFilterDto[];
   @ApiPropertyOptional({ type: [StepDto], description: 'kind=funnel: 2..10 steps, counted after the exposure' }) @ValidateIf((g: GoalDto) => g.kind === 'funnel') @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps?: StepDto[];
   @ApiPropertyOptional({ description: 'Conversion window after exposure, seconds (default: until the end of the experiment)' }) @IsOptional() @IsInt() @Min(1) @Max(90 * 86_400) windowSeconds?: number;
+  @ApiPropertyOptional({ example: 'EUR', description: 'kind=revenue: the currency compared. Required when the project reads the currency from a property; amounts in other currencies are left out' }) @IsOptional() @IsIn(Intl.supportedValuesOf('currency'), { message: 'currency must be an ISO 4217 code such as EUR' }) currency?: string;
 }
 
 export class ExperimentFieldsDto {

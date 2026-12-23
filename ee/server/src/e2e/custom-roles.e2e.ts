@@ -371,11 +371,11 @@ async function personalFixture() {
   await ev('$error', { message: 'boom', fingerprint: `fp-${randomUUID()}`, url: `https://shop.example.com/pay?email=${who}` }, 35);
   await ev('$console', { level: 'log', message: `user ${who} logged in` }, 34);
   await ev('purchase', { email: who, amount: 12 }, 20);
-  return { sid, who };
+  return { sid, who, ev };
 }
 
 test('personal data: without view_personal_data, breakdowns and property filters are refused everywhere they reach the data; aggregates stay', async () => {
-  const { who } = await personalFixture();
+  const { who, ev } = await personalFixture();
   const X = await member('member', 'no-pd');
   assert.equal((await assign(X.userId, (await createRole('member', ['view_personal_data'], `no-pd-${randomUUID().slice(0, 4)}`)).id)).status, 200);
   const Y = await member('member', 'keeps-pd');
@@ -429,6 +429,18 @@ test('personal data: without view_personal_data, breakdowns and property filters
     const r = await an(X.client, type, body);
     assert.equal(r.status, 201, `${type} without personal data still runs: ${r.text}`);
   }
+  // Problems met before a drop: the counts and the errors, no request address; a breakdown or a property filter is refused as in the funnel.
+  await ev('$network', { method: 'GET', url: `https://shop.example.com/users/${who}`, status: 500 }, 34);
+  const drop = { steps: [{ event: '$error' }, { event: 'never' }], step: 2 };
+  const [hidden, shown] = [await an(X.client, 'funnel/dropped/errors', drop), await an(A.client, 'funnel/dropped/errors', drop)];
+  assert.equal(hidden.status, 201, hidden.text);
+  assert.deepEqual([hidden.json.topRequests, hidden.text.includes(who)], [[], false]);
+  assert.ok(hidden.json.failedRequests >= 1);
+  assert.deepEqual({ ...hidden.json, topRequests: 0 }, { ...shown.json, topRequests: 0 }, 'the same counts for both');
+  assert.ok(shown.json.topRequests.length >= 1);
+  assert.equal((await an(X.client, 'funnel/dropped', drop)).status, 403, 'the names stay closed');
+  assert.equal((await an(X.client, 'funnel/dropped/errors', { ...drop, breakdown: { property: 'plan' }, breakdownValue: 'pro' })).status, 403);
+  assert.equal((await an(X.client, 'funnel/dropped/errors', { ...drop, filters: { lastDays: 2, properties: [{ key: 'email', op: 'eq', value: who }] } })).status, 403);
   // Correlation: event items only, and the answer says so; the owner gets the property items.
   const corr = { steps: [{ event: '$pageview' }, { event: 'purchase' }], minUsers: 1 };
   const mine = await an(X.client, 'correlation', corr);
@@ -531,6 +543,14 @@ test('personal data: share links, cohort rules on values, API keys and MCP of a 
     assert.equal((await byCohort(A.client, id, key)).status, 201, 'the owner');
   }
   assert.equal((await byCohort(X.client, plain.json.id)).status, 201, 'a cohort built on events only');
+  // Same rule for the session list: its rows hide who the person is, a named cohort would tell.
+  const sessionsOf = (c: Client, id: string, key = 'cohortIds') => c.req('GET', `/api/v1/projects/${P.id}/sessions?${key}=${id}`);
+  for (const [id, key] of [[ownFixed.json.id, 'cohortIds'], [ownFixed.json.id, 'excludeCohortIds'], [`${plain.json.id},${traits.json.id}`, 'cohortIds']] as const) {
+    const r = await sessionsOf(X.client, id, key);
+    assert.deepEqual([r.status, r.json.reason], [403, 'cohort'], `sessions ${key} ${r.text}`);
+    assert.equal((await sessionsOf(A.client, id, key)).status, 200);
+  }
+  assert.equal((await sessionsOf(X.client, plain.json.id)).status, 200);
   // An API key created by this member carries the restriction, over REST and MCP.
   const key = await X.client.req('POST', `/api/v1/projects/${P.id}/api-keys`, { name: 'pd', scopes: ['read'] });
   assert.equal(key.status, 201, key.text);

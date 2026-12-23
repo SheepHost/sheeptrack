@@ -27,7 +27,7 @@ export class AnalyticsController {
   async list(@Param('projectId') pid: string, @Query() q: D.EventsListQueryDto) {
     const s = await this.svc.scope(pid);
     // The query string carries them as JSON / CSV: validate them as the body filters of the other analyses are.
-    const extra = { properties: parseJson<D.PropFilterDto[]>(q.properties, 'properties'), cohortIds: q.cohortIds?.split(',').filter(Boolean) };
+    const extra = { properties: parseJson<D.PropFilterDto[]>(q.properties, 'properties'), cohortIds: q.cohortIds?.split(',').filter(Boolean), excludeCohortIds: q.excludeCohortIds?.split(',').filter(Boolean) };
     const errors = await validationErrors(D.FiltersDto, extra);
     if (errors.length) throw new BadRequestException(errors);
     const filters = resolveFilters({ dateFrom: q.dateFrom, dateTo: q.dateTo, environment: q.environment, appVersion: q.appVersion, ...extra }, s.tz);
@@ -87,6 +87,20 @@ export class AnalyticsController {
   @NoCapability()
   @Post('analytics/web') web(@Param('projectId') pid: string, @Body() q: D.WebQueryDto) { return this.svc.run(pid, 'web', q); }
 
+  // ---- revenue ----
+  @NoCapability()
+  @Post('analytics/revenue') revenue(@Param('projectId') pid: string, @Body() q: D.RevenueQueryDto) { return this.svc.revenue(pid, q); }
+
+  /** For the person who fills in the setting: likely purchase events, and the properties that can be the amount or the currency. */
+  @MinRole('admin')
+  @Capability('manage_project')
+  @Get('analytics/revenue/suggestions') revenueSuggestions(@Param('projectId') pid: string, @Query() q: D.RevenueSuggestionsQueryDto) { return this.svc.revenueSuggestions(pid, q.event); }
+
+  /** Total of the last 30 days with a setting that is not saved yet. */
+  @MinRole('admin')
+  @Capability('manage_project')
+  @Post('analytics/revenue/preview') revenuePreview(@Param('projectId') pid: string, @Body() r: D.RevenueSettingDto) { return this.svc.revenuePreview(pid, r); }
+
   /** Users who dropped at a funnel step, with their last session (link to the replay, FR-ANA-04 / RPW-08). */
   @Capability('view_personal_data') // lists the persons who dropped
   @Post('analytics/funnel/dropped')
@@ -99,4 +113,9 @@ export class AnalyticsController {
       throw e;
     }
   }
+
+  /** Errors, failed requests and rage clicks met by the people who dropped at a step. Counts only: names are in funnel/dropped. */
+  @NoCapability()
+  @Post('analytics/funnel/dropped/errors')
+  dropErrors(@Param('projectId') pid: string, @Body() q: D.FunnelDropErrorsQueryDto) { return this.svc.funnelDropErrors(pid, q); }
 }

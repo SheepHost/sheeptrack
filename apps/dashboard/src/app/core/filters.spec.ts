@@ -1,14 +1,24 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { inTimezone } from '../testing/tz';
-import { GlobalFilters, activeParams, dayEnd, dayStart, defaultCustom, limitRange, localDay, shiftDays, parseFilters, serializeFilters } from './filters';
+import { GlobalFilters, activeParams, cohortFilter, dayEnd, dayStart, defaultCustom, limitRange, localDay, shiftDays, parseFilters, serializeFilters } from './filters';
 
 describe('global filters <-> URL', () => {
   it('parses defaults and ignores garbage', () => {
-    expect(parseFilters({})).toEqual({ org: null, project: null, range: '7d', from: null, to: null, env: null, version: null });
+    expect(parseFilters({})).toEqual({ org: null, project: null, range: '7d', from: null, to: null, env: null, version: null, cohort: null, notCohort: null });
     expect(parseFilters({ range: 'bogus', from: '2026-01-01' }).range).toBe('7d');
     expect(parseFilters({ range: 'custom', from: '2026-01-01', to: 'nope' })).toMatchObject({ range: 'custom', from: '2026-01-01', to: null });
     expect(parseFilters({ range: '7d', from: '2026-01-01' }).from).toBeNull();
+  });
+
+  it('cohorts: ids only, removed with a null, sent as lists to the analyses', () => {
+    const id = '3f2b8c1e-9a4d-4c2e-8b1a-1d2e3f4a5b6c', f = parseFilters({ cohort: id, notCohort: 'x' });
+    expect([f.cohort, f.notCohort, parseFilters({ cohort: [id, id] }).cohort]).toEqual([id, null, null]);
+    expect(activeParams(f)).toEqual({ cohort: id });
+    expect(serializeFilters({ cohort: null })).toEqual({ cohort: null });
+    expect(cohortFilter(f)).toEqual({ cohortIds: [id] });
+    expect(cohortFilter({ notCohort: id })).toEqual({ excludeCohortIds: [id] });
+    expect(cohortFilter({ cohort: null, notCohort: null })).toEqual({});
   });
 
   it('puts reversed custom dates in order and drops days that do not exist', () => {
@@ -91,6 +101,19 @@ describe('global filters <-> URL', () => {
     expect(filters.value()).toMatchObject({ project: 'p1', env: 'prod', range: '90d' });
     await filters.set({ env: null, range: '7d' });
     expect(router.url).toBe('/sessions?q=abc&project=p1');
+  });
+
+  it('changing project drops the cohort, which belongs to the other one; a project restored into a link keeps it', async () => {
+    const id = '3f2b8c1e-9a4d-4c2e-8b1a-1d2e3f4a5b6c';
+    TestBed.configureTestingModule({ providers: [provideRouter([{ path: 'retention', children: [] }])] });
+    const router = TestBed.inject(Router), filters = TestBed.inject(GlobalFilters);
+    await router.navigateByUrl(`/retention?cohort=${id}`);
+    await filters.set({ org: 'o1', project: 'p1' });
+    expect(filters.value()).toMatchObject({ project: 'p1', cohort: id });
+    await filters.set({ project: 'p1', env: 'prod' });
+    expect(filters.value().cohort).toBe(id);
+    await filters.set({ project: 'p2' });
+    expect(filters.value()).toMatchObject({ project: 'p2', env: 'prod', cohort: null, notCohort: null });
   });
 
   it('keeps the same value object when only an unrelated param changes, so nothing refetches', async () => {

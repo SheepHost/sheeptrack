@@ -67,7 +67,7 @@ describe('ProjectsPage.create', () => {
     const { page, ws, router, toasts, i18n } = await setup(true);
     await page.create(new Event('submit'));
     expect(ws.refresh).toHaveBeenCalledTimes(1);
-    expect(router.navigate).toHaveBeenCalledWith(['/settings/install'], { queryParams: { org: 'o1', project: 'new' }, queryParamsHandling: 'merge' });
+    expect(router.navigate).toHaveBeenCalledWith(['/settings/install'], { queryParams: { org: 'o1', project: 'new', cohort: null, notCohort: null }, queryParamsHandling: 'merge' });
     expect(toasts.show).toHaveBeenCalledWith(i18n.t('projects.created.toast'), 'success');
   });
 

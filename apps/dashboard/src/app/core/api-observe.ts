@@ -155,8 +155,8 @@ export class ObserveApi {
     return firstValueFrom(defer(() => this.http.get<T>(apiUrl(`/share/${seg(token)}${path}`), { params: toParams(q), headers: grant ? { 'X-Share-Unlock': grant } : {} })));
   };
 
-  static filters(b: Bounds, env: string | null, version: string | null) {
-    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}) };
+  static filters(b: Bounds, env: string | null, version: string | null, cohorts: { cohortIds?: string[]; excludeCohortIds?: string[] } = {}) {
+    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}), ...cohorts };
   }
   web(project: string, filters: object, interval: 'hour' | 'day') { return this.post<WebResult>(`${this.p(project)}/analytics/web`, { interval, filters }); }
   trends(project: string, filters: object, interval: 'hour' | 'day', series: TrendSeries[], compare = true) {

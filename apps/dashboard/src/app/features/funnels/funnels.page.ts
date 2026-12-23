@@ -1,27 +1,32 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
-import { AnalyticsApi, FunnelResult, toQueryFilters } from '../../core/api-analytics';
+import { AnalyticsApi, FunnelResult, Money, toQueryFilters } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
 import { deniedText } from '../observe/denied';
 import { personalDataGuard } from '../analytics-shared/personal-data';
 import { ListFilter } from 'lucide-angular';
-import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table } from '../../ui';
+import { Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Skeleton, Stat, Table } from '../../ui';
 import { analysis, persisted, runAnalysis } from '../analytics-shared/analysis';
 import { SaveWidget } from '../analytics-shared/save-widget';
 import { AnalysisState, EventInput, PropFilters } from '../analytics-shared/parts';
 import { DEFAULT_DRAFT, FunnelDraft, normalizeDraft, StepDraft, WindowUnit, barRows, buildQuery, droppedBody, stepUrl, withStepUrl, clampWindow, maxWindow, moveOpen } from './funnels.logic';
 import { FunnelStarter } from './funnel-starter';
 import { eventLabel, groupLabel } from '../analytics-shared/parts';
+import { DropErrorsView } from './drop-errors';
 import { HelpLink } from '../help/help-link';
 import { ProjectGate } from '../observe/project-gate';
 import { patchAt, removeAt, toggleIn } from '../../core/list';
+import { MoneyList } from '../revenue/money';
+import { RevenueInvite } from '../revenue/revenue-invite';
+import { moneyText } from '../revenue/revenue.logic';
 
 /** Funnel builder (FR-ADV funnels): 2-10 steps, window, strict/loose order, optional steps, breakdown, period comparison, drop-off drill-down. */
 @Component({
   selector: 'st-funnels-page',
-  imports: [FunnelStarter, ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink],
+  imports: [FunnelStarter, ProjectGate, HelpLink, SaveWidget, AnalysisState, EventInput, PropFilters, Button, EmptyState, Icon, IconButton, Select, SegmentedControl, Stat, Table, RouterLink, Skeleton, NgTemplateOutlet, MoneyList, RevenueInvite, DropErrorsView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -87,7 +92,12 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
               <st-stat [label]="t('funnels.converted')" [value]="grp.steps[grp.steps.length - 1].count" />
               <st-stat [label]="t('funnels.conversion')" [value]="round(grp.conversionRate * 100)" [suffix]="i18n.pctSign()" [delta]="delta()" />
               <div class="med"><span class="small muted">{{ t('funnels.median') }}</span><span class="v num">{{ dur(grp.medianConversionSeconds) }}</span></div>
+              @if (grp.revenue; as r) {
+                <div class="med" data-test="funnel-revenue"><span class="small muted">{{ t('funnels.revenue') }}</span><span class="v num" [class.many]="r.amounts.length > 1"><st-money [amounts]="r.amounts" [round]="true" /></span>
+                  <span class="small muted num">{{ t('funnels.buyers', { n: fmt(r.buyers) }) }}</span></div>
+              }
             </div>
+            @if (grp.revenue) { <p class="small muted under">{{ t('funnels.revenueRule') }}</p> } @else { <st-revenue-invite class="card-gap" /> }
 
             <section class="card" [attr.aria-label]="t('nav.funnels')">
               <ul class="bars">
@@ -113,7 +123,9 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
             </section>
 
             @if ((res()?.groups?.length ?? 0) > 1) {
-              <st-table [columns]="groupCols()" [rows]="groupRows()" [caption]="t('funnels.breakdown')" csvName="funnel-breakdown" />
+              <st-table [columns]="groupCols()" [rows]="groupRows()" [stack]="!!g()?.revenue" [caption]="t('funnels.breakdown')" csvName="funnel-breakdown">
+                <ng-template #stCell let-row let-col="col">@if (col.key === 'revenue') { <st-money [amounts]="row.amounts" /> } @else { {{ row[col.key] }} }</ng-template>
+              </st-table>
             }
           }
         </st-analysis-state>
@@ -122,9 +134,11 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
           <section class="card" [attr.aria-label]="t('funnels.dropped')">
             @if (!ws.can('view_personal_data')) {
               <div class="page-head"><h2>{{ t('funnels.droppedTitle') }}</h2></div>
+              <ng-container [ngTemplateOutlet]="trouble" />
               <p class="muted" role="status" data-test="capability-notice">{{ droppedDenied() }}</p>
             } @else {
             <div class="page-head"><h2>{{ t('funnels.dropped', { n: fmt(d.data()?.total ?? 0), s }) }}</h2></div>
+            <ng-container [ngTemplateOutlet]="trouble" />
             <st-analysis-state [loading]="d.loading()" [error]="d.error()" [hasData]="!!d.data()" [empty]="d.data()?.users?.length === 0" (retry)="d.reload()">
               <st-table [columns]="dropCols()" [rows]="d.data()?.users ?? []" [caption]="t('funnels.dropped', { n: d.data()?.total ?? 0, s })" csvName="funnel-dropped">
                 <ng-template #stCell let-row let-col="col">
@@ -138,6 +152,11 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
               }
             </st-analysis-state>
             }
+            <ng-template #trouble>
+              @if (e.error(); as msg) { <p class="small muted trouble" role="status">{{ t('funnels.trouble.failed') }} {{ msg }} <button st-button size="sm" type="button" (click)="e.reload()">{{ t('ana.retry') }}</button></p> }
+              @else if (e.loading()) { <st-skeleton class="trouble" [loading]="true" [lines]="2" /> }
+              @else { <st-drop-errors [data]="e.data()" /> }
+            </ng-template>
           </section>
         }
       }
@@ -165,6 +184,8 @@ import { patchAt, removeAt, toggleIn } from '../../core/list';
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--sp-4); }
     .stats > * { background: var(--surface); border-radius: var(--r-card); box-shadow: var(--elev-1); padding: var(--sp-4); align-content: start; }
     .med { display: grid; gap: var(--sp-1); } .med .v { font-size: var(--fs-28); line-height: var(--lh-28); font-weight: 650; letter-spacing: var(--track-28); }
+    .med .v.many { font-size: var(--fs-17); line-height: var(--lh-17); letter-spacing: var(--track-17); } .under { margin: var(--sp-2) 0 0; }
+    .trouble { display: block; margin: 0 0 var(--sp-4); }
     .groups { display: grid; gap: var(--sp-3); overflow-x: auto; }
     .bars { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-3); }
     .bar { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(80px, 200px) 1fr minmax(96px, auto); gap: var(--sp-3); align-items: center; width: 100%; min-height: var(--hit); cursor: pointer; border-radius: var(--r-control); padding: var(--sp-1) var(--sp-2); }
@@ -229,8 +250,9 @@ export class FunnelsPage {
   protected readonly groupCols = computed(() => [
     { key: 'name', label: (this.pd.allowed() && this.draft().breakdown) || this.t('funnels.breakdown'), wrap: 'anywhere' as const }, { key: 'entered', label: this.t('funnels.entered'), num: true },
     { key: 'converted', label: this.t('funnels.converted'), num: true }, { key: 'rate', label: this.t('funnels.conversion'), num: true }, { key: 'median', label: this.t('funnels.median'), num: true },
+    ...(this.g()?.revenue ? [{ key: 'buyers', label: this.t('overview.buyers'), num: true }, { key: 'revenue', label: this.t('funnels.revenue'), num: true, value: (r: { amounts: Money[] }) => moneyText(r.amounts, this.i18n.money) }] : []),
   ]);
-  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: groupLabel(this.t, x.breakdown), entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds) })));
+  protected readonly groupRows = computed(() => (this.res()?.groups ?? []).map((x) => ({ name: groupLabel(this.t, x.breakdown), entered: x.steps[0].count, converted: x.steps.at(-1)!.count, rate: this.pct(x.conversionRate), median: this.dur(x.medianConversionSeconds), buyers: x.revenue?.buyers ?? 0, amounts: x.revenue?.amounts ?? [] })));
 
   // Not a computed: read again on reload, so a "last hour" range starts from the current time.
   private readonly dreq = () => {
@@ -241,6 +263,13 @@ export class FunnelsPage {
   /** Who dropped out is personal data: a custom role without view_personal_data sees the counts only. */
   protected readonly droppedDenied = computed(() => deniedText(this.t, this.ws.restriction(), 'view_personal_data'));
   protected readonly d = analysis(this.dreq, (r) => this.api.dropped(r.p, r.body), 0);
+  /** What they met: counts only, so also without view_personal_data (its breakdown and property filters are then left out, as in the bars). */
+  protected readonly e = analysis(() => {
+    const p = this.ws.project()?.id, q = this.query(), s = this.selected(), body = q && s ? droppedBody(q, s, 0, this.g()) : null;
+    if (!p || !body) return null;
+    const { limit: _, ...rest } = body;
+    return { p, body: rest };
+  }, (r) => this.api.dropErrors(r.p, r.body), 0);
   protected readonly dropCols = computed(() => [{ key: 'distinctId', label: this.t('funnels.user'), wrap: 'anywhere' as const }, { key: 'lastEventAt', label: this.t('funnels.lastEvent') }, { key: 'sessionId', label: this.t('funnels.session') }]);
 
   protected patch(p: Partial<FunnelDraft>) { this.draft.update((d) => ({ ...d, ...p })); this.selected.set(null); if ('breakdown' in p) this.group.set(0); }

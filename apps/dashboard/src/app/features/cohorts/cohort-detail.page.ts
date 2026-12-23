@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AnalyticsApi, Cohort } from '../../core/api-analytics';
 import { GlobalFilters } from '../../core/filters';
@@ -11,6 +11,7 @@ import { BackLink, Badge, Button, ConfirmSheet, DetailHead, Table, Toasts } from
 import { analysis, failureText } from '../analytics-shared/analysis';
 import { Gone } from '../analytics-shared/gone';
 import { AnalysisState } from '../analytics-shared/parts';
+import { cohortNamesPeople } from '../../shell/cohort-filter';
 import { CohortRules } from './cohort-rules';
 import { roleNotice } from '../analytics-shared/personal-data';
 import { leaveOnProjectChange } from '../analytics-shared/leave';
@@ -19,7 +20,7 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, ruleWithoutValue, 
 /** One cohort: rules (dynamic) or CSV replacement (static), recompute, paginated members, CSV export, delete. */
 @Component({
   selector: 'st-cohort-detail-page',
-  imports: [AnalysisState, BackLink, Table, Button, Badge, ConfirmSheet, CohortRules, DetailHead, Gone],
+  imports: [AnalysisState, BackLink, Table, Button, Badge, ConfirmSheet, CohortRules, DetailHead, Gone, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -28,6 +29,10 @@ import { RulesDraft, emptyRules, fromDefinition, parseCsvIds, ruleWithoutValue, 
       <st-detail-head>
         <h1>{{ cohort()?.name ?? '...' }}</h1>
         <div dh-actions>
+          @if (usable()) {
+            <a st-button variant="secondary" routerLink="/retention" [queryParams]="filtered()">{{ t('cohorts.seeRetention') }}</a>
+            @if (ws.can('view_replays')) { <a st-button variant="secondary" routerLink="/sessions" [queryParams]="filtered()">{{ t('cohorts.seeReplays') }}</a> }
+          }
           @if (ws.can('manage_cohorts') && cohort()?.kind === 'dynamic') { <button st-button variant="secondary" type="button" [loading]="busy()" (click)="recompute()">{{ t('cohorts.recompute') }}</button> }
           @if (ws.can('export_data') && ws.can('view_personal_data')) { <a st-button variant="secondary" [href]="csvUrl()" download="cohort.csv">{{ t('cohorts.exportCsv') }}</a> }
           @if (ws.can('manage_cohorts')) { <button st-button variant="danger" type="button" (click)="del.set(true)">{{ t('ana.delete') }}</button> }
@@ -87,6 +92,10 @@ export class CohortDetailPage {
 
   protected readonly c = analysis(() => { const p = this.ws.project()?.id; return p ? { p, id: this.id() } : null; }, (r) => this.api.cohort(r.p, r.id), 0);
   protected readonly cohort = this.c.data;
+  /** This role may filter by it: without view_personal_data, not by a cohort that points to specific people. */
+  protected readonly usable = computed(() => { const co = this.cohort(); return !!co && (this.ws.can('view_personal_data') || !cohortNamesPeople(co)); });
+  /** The current filters, with this cohort as the only one. */
+  protected readonly filtered = computed(() => { const { notCohort: _, ...rest } = this.filters.params(); return { ...rest, cohort: this.id() }; });
   protected readonly limit = signal(200);
   /** Member ids are personal data: without view_personal_data the list is not requested (the server would refuse it). */
   protected readonly staticDenied = computed(() => roleNotice(this.ws, this.t, 'cohorts.staticDenied'));
