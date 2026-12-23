@@ -106,7 +106,7 @@ export class RevenueForm {
 
   protected readonly sug = analysis(
     () => { const p = this.projectId(); return p ? { p, event: this.event().trim() } : null; },
-    (r) => this.api.revenueSuggestions(r.p, r.event || undefined).pipe(map((s): RevenueSuggestions & { of: string } => ({ ...s, of: r.event }))),
+    (r) => this.api.revenueSuggestions(r.p, r.event || undefined).pipe(map((s): RevenueSuggestions & { of: string } => ({ events: s?.events ?? [], amounts: s?.amounts ?? [], currencies: s?.currencies ?? [], of: r.event }))),
   );
   protected readonly events = computed(() => (this.sug.data()?.events ?? []).slice(0, 5));
   /** Properties of the event as it is typed now (not of the one before). */
