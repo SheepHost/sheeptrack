@@ -57,3 +57,4 @@ ln "$tmp" "$env_file" 2>/dev/null || die "$env_file already exists, nothing was 
 
 echo "Wrote $env_file"
 echo "Point $domain and $player to this server (ports 80 and 443 open), then: docker compose up -d --build"
+echo "Then create your account at once on https://$domain/signup: the first person to sign up owns the instance."

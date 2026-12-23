@@ -78,9 +78,9 @@ Database migrations run by themselves at each start. All commands below are run 
 
   Without `SMTP_URL` no e-mail is sent: invitation links are shown to the person who invites, and a forgotten password cannot be reset by e-mail. Other settings (several organizations, licence key, single sign-on) are listed in [install.md](install.md).
 
-Caddy writes no access log, and IP addresses and request headers are removed from its error messages.
+Caddy writes no access log. IP addresses, request headers and page addresses (which can hold a token) are removed from its error messages.
 
-The containers use the private network `10.231.57.0/24`. If your server already uses it, set `PROXY_SUBNET`, `PROXY_IP` (an address in it, for Caddy) and `PROXY_IP_RANGE` (a part of it that excludes that address) in `.env`.
+The containers use the private network `10.231.57.0/24`. If your server already uses it, set `PROXY_SUBNET`, `PROXY_IP` (an address in it, for Caddy) and `PROXY_IP_RANGE` (a part of it that excludes that address) in `.env`. The same network has an IPv6 range (`PROXY_SUBNET6`, `PROXY_IP6`, `PROXY_IP6_RANGE`), so that IPv6 visitors keep their own address. This needs Docker Engine 27 or later.
 
 ## Backups
 

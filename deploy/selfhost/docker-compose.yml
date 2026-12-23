@@ -36,7 +36,7 @@ services:
       # The replay player needs its own origin (second domain), or replays stay blank.
       PLAYER_ORIGIN: ${PLAYER_ORIGIN:-https://${PLAYER_DOMAIN:?run ./setup.sh first}}
       # Only Caddy may set X-Forwarded-For.
-      TRUST_PROXY: ${PROXY_IP:-10.231.57.2}
+      TRUST_PROXY: ${PROXY_IP:-10.231.57.2},${PROXY_IP6:-fd5e:57a1:7ac::2}
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
     networks: [front, internal]
@@ -100,16 +100,21 @@ services:
     networks:
       front:
         ipv4_address: ${PROXY_IP:-10.231.57.2}
+        ipv6_address: ${PROXY_IP6:-fd5e:57a1:7ac::2}
 
 networks:
   # Fixed, so that the app trusts Caddy alone. Chosen outside the ranges Docker hands out by itself (172.17 to 172.31 and
   # 192.168), which could otherwise take it first. Change PROXY_SUBNET, PROXY_IP and PROXY_IP_RANGE together if your server uses it already.
   front:
+    # Without IPv6 here, Docker relays IPv6 visitors through one internal address: they would all share the same rate limits.
+    enable_ipv6: true
     ipam:
       config:
         - subnet: ${PROXY_SUBNET:-10.231.57.0/24}
           # The other containers take their address here, so that none takes the one of Caddy.
           ip_range: ${PROXY_IP_RANGE:-10.231.57.128/25}
+        - subnet: ${PROXY_SUBNET6:-fd5e:57a1:7ac::/64}
+          ip_range: ${PROXY_IP6_RANGE:-fd5e:57a1:7ac::1:0/112}
   # The database and the object storage have no access to or from outside.
   internal:
     internal: true

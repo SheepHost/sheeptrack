@@ -1,5 +1,6 @@
 # HTTPS certificates are requested and renewed by Caddy for both domains.
-# No access log. SheepTrack promises not to keep IP addresses, so Caddy's own error messages lose them too.
+# No access log. SheepTrack promises not to keep IP addresses, so Caddy's own error messages lose them too,
+# along with anything that could hold a token.
 {
 	log {
 		exclude http.log.access http.stdlib
@@ -8,6 +9,8 @@
 			fields {
 				request>remote_ip delete
 				request>client_ip delete
+				# The address of the page asked for can hold a token (shared dashboard, invitation, password reset).
+				request>uri delete
 				# All of them: X-Real-IP, Forwarded or CF-Connecting-IP carry an address too.
 				request>headers delete
 				remote delete
