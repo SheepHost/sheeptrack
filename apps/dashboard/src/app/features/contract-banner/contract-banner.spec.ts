@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Workspace } from '../../core/workspace';
@@ -24,7 +24,8 @@ async function setup(s: ContractStatus | null, role = 'owner', tenancy = 'multi'
 }
 
 describe('ContractBanner', () => {
-  beforeEach(() => sessionStorage.clear());
+  beforeEach(() => { sessionStorage.clear(); localStorage.setItem('st.settings', '{"lang":"en"}'); }); // another file may have left French
+  afterEach(() => localStorage.removeItem('st.settings'));
 
   it('is for owners who have something to accept, once they have a project', async () => {
     for (const [s, role, want] of [[status(), 'owner', true], [status({ state: 'renew' }), 'owner', true], [status(), 'admin', false], [status({ state: 'done' }), 'owner', false],
