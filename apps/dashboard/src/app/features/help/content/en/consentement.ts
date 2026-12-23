@@ -24,7 +24,11 @@ const guide: Guide = {
     {
       id: 'textes',
       title: 'Texts and appearance',
-      body: `Texts exist per language. French and English are required. The SDK picks the browser language; if it is not found, it uses English, then the first available language.
+      body: `Texts exist per language. French and English are required, and the banner holds 20 languages at most. Each visitor sees the language of their browser: the exact variant first (\`pt-BR\`), else the language (\`pt\`), else another variant of it, else English.
+
+**Adding a language.** In the Texts block, click **Add a language**. German, Spanish, Italian, Dutch, Portuguese and Polish come with ready-made texts that say the same thing as the default French and English ones. They are a starting point: read them, or have them read, before publishing. For another language, type its code (\`sv\`, \`pt-BR\`) and fill in the fields. **Remove this language** deletes its texts.
+
+The editor points out a language with empty texts, and a language whose texts are older than the French or English ones. If you read them and they are still right, click **These texts are still right**. With exempt measurement, the sentence added to the message is in English for a language without ready-made texts.
 
 For each language:
 

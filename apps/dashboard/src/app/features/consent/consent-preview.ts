@@ -66,13 +66,15 @@ export class ConsentPreview {
   readonly lang = input('en');
   readonly dark = input(false);
   readonly expanded = input(false);
+  /** The project's setting: the replay text only says fields are masked when they are. */
+  readonly maskInputs = input(true);
   /** As the SDK: a colour the browser does not know counts as not set. */
   protected readonly style = computed(() => { const s = this.content().settings.style, ok = (c?: string) => (c && isColor(c) ? c : undefined); return { ...s, primary: ok(s.primary), background: ok(s.background), text: ok(s.text) }; });
   protected readonly pos = computed(() => this.style().position ?? 'bottom');
   /** The texts as the SDK gets them from the server: {days}, and with exempt measurement on, the note and the refusal control. */
   protected readonly t = computed(() => {
     const c = this.content(), lang = c.texts[this.lang()] ? this.lang() : 'en';
-    return servedText(c.texts[lang], lang, c.settings);
+    return servedText(c.texts[lang], lang, c.settings, this.maskInputs());
   });
   protected readonly pf = computed(() => onPrimary(this.style().primary ?? ''));
   // Same guard as the SDK: https URLs or absolute paths only.

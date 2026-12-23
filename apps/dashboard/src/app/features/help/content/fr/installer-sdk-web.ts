@@ -21,7 +21,7 @@ ${fence}
 - \`data-host\` : l'adresse de votre instance. Sans elle, le SDK prend l'origine du script.
 - \`data-env="dev"\` : envoie les événements dans l'environnement \`dev\` (défaut : l'« Environnement par défaut » du projet).
 
-Le script charge \`replay.js\`, \`consent.js\`, \`fingerprint.js\` et \`hints.js\` à la demande, depuis le même dossier. Servez les cinq fichiers ensemble : l'instance le fait déjà sous \`/sdk/\`.
+Le script charge \`replay.js\`, \`consent.js\`, \`fingerprint.js\` et \`hints.js\` à la demande, depuis le même dossier. Servez ces fichiers ensemble : l'instance le fait déjà sous \`/sdk/\`.
 
 Le script définit \`window.SheepTrack\`. Comme il est chargé en différé, appelez-le avec \`?.\` ou depuis un gestionnaire d'événement :
 
@@ -30,6 +30,56 @@ ${fence}html
 ${fence}
 
 Sans \`data-key\`, appelez vous-même \`SheepTrack.init('pk_xxx', { host: 'https://VOTRE-HOTE' })\`.`,
+    },
+    {
+      id: 'sans-code',
+      title: 'WordPress, Shopify, Webflow et Google Tag Manager',
+      body: `[Paramètres > Installation](/settings/install) propose ces outils en tête de la liste **Votre site est fait avec**. Choisissez le vôtre : le code et les étapes s'affichent, et **Copier un message à envoyer** prépare le tout pour la personne qui gère le site.
+
+**WordPress et WooCommerce**
+
+- 1. Extensions > Ajouter une extension (Plugins > Add Plugin) : installez puis activez **WPCode**.
+- 2. Extraits de code > En-tête et pied de page (Code Snippets > Header & Footer).
+- 3. Collez la balise dans la case **Entête** (Header), puis **Enregistrer les modifications** (Save Changes). Videz le cache du site s'il en a un.
+
+**Shopify**
+
+- 1. Boutique en ligne > Thèmes (Online Store > Themes).
+- 2. Menu « … » du thème en ligne > **Modifier le code** (Edit code).
+- 3. Dans \`layout/theme.liquid\`, collez la balise juste avant \`</head>\`, puis **Enregistrer**.
+
+Les pages de paiement, de remerciement et de suivi de commande de Shopify n'exécutent pas le code du thème : les achats n'y sont pas vus.
+
+**Webflow**
+
+- 1. Site settings, onglet **Custom code**.
+- 2. Collez la balise dans **Head code**, puis **Save changes**.
+- 3. **Publish** : le code n'agit que sur le site publié.
+
+Le code personnalisé demande un abonnement Webflow payant (Site plan actif ou Workspace payant).
+
+**Google Tag Manager**
+
+Google Tag Manager retire les attributs \`data-…\` des balises : ne collez pas la balise HTML, mais ce code.
+
+\`\`\`html
+<script>
+  (function () {
+    var s = document.createElement('script');
+    s.src = 'https://VOTRE-HOTE/sdk/sheeptrack.js';
+    s.setAttribute('data-key', 'pk_xxx');
+    s.setAttribute('data-host', 'https://VOTRE-HOTE');
+    document.head.appendChild(s);
+  })();
+</script>
+\`\`\`
+
+- 1. Balises > Nouvelle (Tags > New).
+- 2. Configuration de la balise > **HTML personnalisé** (Custom HTML), collez le code.
+- 3. Déclenchement (Triggering) : **All Pages**.
+- 4. **Enregistrer**, puis **Envoyer** (Submit) et **Publier**.
+
+**Essayer l'installation.** Avec la bannière par défaut, une visite n'est comptée qu'après l'avoir acceptée : ouvrez le site, cliquez sur **Tout accepter**, puis regardez l'étape 3.`,
     },
     {
       id: 'origines',
@@ -68,8 +118,23 @@ Le paquet exporte aussi \`identify\`, \`reset\`, \`optIn\`, \`optOut\`, \`consen
     },
     {
       id: 'frameworks',
-      title: 'Astro, Angular et React',
+      title: 'Vue, Nuxt, Astro, Angular et React',
       body: `Initialisez le SDK dans le navigateur, une fois, au démarrage de l'application.
+
+${fence}ts
+// Vue, src/main.ts
+import { init } from '@sheeptrack/web';
+init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
+// createApp(App).use(router).mount('#app');
+${fence}
+
+${fence}ts
+// Nuxt, plugins/sheeptrack.client.ts (app/plugins/ in Nuxt 4)
+import { init } from '@sheeptrack/web';
+export default defineNuxtPlugin(() => {
+  init('pk_xxx', { host: 'https://VOTRE-HOTE' });
+});
+${fence}
 
 ${fence}astro
 ---

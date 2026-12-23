@@ -672,3 +672,16 @@ it("clicks on SheepTrack's own banner and cookies button are not captured (they 
   const clicks = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$autocapture');
   expect(clicks.map((e: any) => e.props.tag)).toEqual(['a']); // the site's own link still counts
 });
+
+describe('banner language', () => {
+  const base = consentCfg().texts.en;
+  const texts = Object.fromEntries(['en', 'fr', 'pt', 'pt-BR', 'es-mx'].map((l) => [l, { ...base, accept_all: l }]));
+  it.each([['pt-BR', 'pt-BR'], ['pt-PT', 'pt'], ['pt', 'pt'], ['es-ES', 'es-mx'], ['ES-MX', 'es-mx'], ['fr-CA', 'fr'], ['fil-PH', 'en'], ['de-DE', 'en']])('a browser in %s reads %s', async (language, want) => {
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    mockFetch(baseCfg({ consent: consentCfg({ texts }) }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect((await shown())[2].textContent).toBe(want);
+  });
+});

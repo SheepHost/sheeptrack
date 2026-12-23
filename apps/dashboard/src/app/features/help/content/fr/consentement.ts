@@ -24,7 +24,11 @@ const guide: Guide = {
     {
       id: 'textes',
       title: 'Textes et apparence',
-      body: `Les textes existent par langue. Le français et l'anglais sont obligatoires. Le SDK choisit la langue du navigateur ; s'il ne la trouve pas, il prend l'anglais, puis la première langue disponible.
+      body: `Les textes existent par langue. Le français et l'anglais sont obligatoires, et la bannière accepte 20 langues au maximum. Chaque visiteur voit la langue de son navigateur : d'abord la variante exacte (\`pt-BR\`), sinon la langue (\`pt\`), sinon une autre variante de la même langue, sinon l'anglais.
+
+**Ajouter une langue.** Dans le bloc Textes, cliquez sur **Ajouter une langue**. L'allemand, l'espagnol, l'italien, le néerlandais, le portugais et le polonais arrivent avec des textes tout prêts, qui disent la même chose que les textes français et anglais par défaut. C'est une base de départ : relisez-les ou faites-les relire avant de publier. Pour une autre langue, saisissez son code (\`sv\`, \`pt-BR\`) et remplissez les champs. **Retirer cette langue** supprime ses textes.
+
+L'éditeur signale une langue dont des textes sont vides, et une langue dont les textes sont plus anciens que le français ou l'anglais. Si après relecture ils sont toujours justes, cliquez sur **Ces textes sont toujours justes**. Avec la mesure exemptée, la phrase ajoutée au message est en anglais pour une langue sans texte tout prêt.
 
 Pour chaque langue :
 

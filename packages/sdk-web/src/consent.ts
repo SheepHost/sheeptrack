@@ -74,7 +74,13 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
   parent?.appendChild(e);
   return e;
 };
-const texts = (cfg: ConsentCfg) => cfg.texts[(navigator.language || 'en').slice(0, 2)] ?? cfg.texts.en ?? Object.values(cfg.texts)[0];
+/** The browser's exact language (pt-BR), else its base one (pt), else another region of it (pt-PT), else English. */
+const texts = (cfg: ConsentCfg) => {
+  const lang = (navigator.language || 'en').toLowerCase(), base = lang.split('-')[0], keys = Object.keys(cfg.texts);
+  const find = (ok: (k: string) => boolean) => keys.find((k) => ok(k.toLowerCase()));
+  const key = find((k) => k === lang) ?? find((k) => k === base) ?? find((k) => k.split('-')[0] === base) ?? 'en';
+  return cfg.texts[key] ?? Object.values(cfg.texts)[0];
+};
 
 /** Themed wrapper inside a fresh Shadow DOM host. */
 function themed(cfg: ConsentCfg, attr: string, cls: string) {

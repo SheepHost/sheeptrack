@@ -1,5 +1,5 @@
 import { ConflictException, Injectable } from '@nestjs/common';
-import { CATEGORY_KEYS, csvCell, defaultContent, mergeSettings, normalizeContent, type ConsentContent } from './consent.lib.js';
+import { CATEGORY_KEYS, csvCell, defaultContent, mergeSettings, normalizeContent, readyTexts, type ConsentContent } from './consent.lib.js';
 import type { ConsentConfig, Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -25,6 +25,8 @@ export class ConsentService {
       draft, published,
       /** What the editor starts from: the draft, else the published version, else the CNIL-aligned defaults. */
       working: { version: draft?.version ?? (rows[0]?.version ?? 0) + 1, ...(base ? content(base) : defaultContent()) },
+      /** Ready-made texts by language, the editor's starting point when a language is added. */
+      templates: readyTexts(),
       versions: rows.filter((r) => r.publishedAt).map((r) => ({ version: r.version, publishedAt: r.publishedAt, categories: content(r).categories.map((c) => c.key) })),
     };
   }

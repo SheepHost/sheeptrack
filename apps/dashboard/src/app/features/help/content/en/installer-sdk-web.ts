@@ -21,7 +21,7 @@ ${fence}
 - \`data-host\`: your instance address. Without it, the SDK uses the script origin.
 - \`data-env="dev"\`: sends events to the \`dev\` environment (default: the project "Default environment").
 
-The script loads \`replay.js\`, \`consent.js\`, \`fingerprint.js\` and \`hints.js\` on demand, from the same folder. Serve the five files together: the instance already does under \`/sdk/\`.
+The script loads \`replay.js\`, \`consent.js\`, \`fingerprint.js\` and \`hints.js\` on demand, from the same folder. Serve these files together: the instance already does under \`/sdk/\`.
 
 The script defines \`window.SheepTrack\`. Because it loads deferred, call it with \`?.\` or from an event handler:
 
@@ -30,6 +30,56 @@ ${fence}html
 ${fence}
 
 Without \`data-key\`, call \`SheepTrack.init('pk_xxx', { host: 'https://YOUR-HOST' })\` yourself.`,
+    },
+    {
+      id: 'sans-code',
+      title: 'WordPress, Shopify, Webflow and Google Tag Manager',
+      body: `[Settings > Installation](/settings/install) lists these tools first under **Your site is built with**. Pick yours: the code and the steps appear, and **Copy a message to send** packs it all for whoever runs the site.
+
+**WordPress and WooCommerce**
+
+- 1. Plugins > Add Plugin: install and activate **WPCode**.
+- 2. Code Snippets > Header & Footer.
+- 3. Paste the tag in the **Header** box, then **Save Changes**. Empty the site cache if it has one.
+
+**Shopify**
+
+- 1. Online Store > Themes.
+- 2. "…" menu of the live theme > **Edit code**.
+- 3. In \`layout/theme.liquid\`, paste the tag just before \`</head>\`, then **Save**.
+
+Shopify's checkout, thank you and order status pages do not run theme code: purchases are not seen there.
+
+**Webflow**
+
+- 1. Site settings, **Custom code** tab.
+- 2. Paste the tag in **Head code**, then **Save changes**.
+- 3. **Publish**: the code only works on the published site.
+
+Custom code needs a paid Webflow plan (an active Site plan or a paid Workspace).
+
+**Google Tag Manager**
+
+Google Tag Manager strips \`data-…\` attributes from script tags: do not paste the HTML tag, paste this instead.
+
+\`\`\`html
+<script>
+  (function () {
+    var s = document.createElement('script');
+    s.src = 'https://YOUR-HOST/sdk/sheeptrack.js';
+    s.setAttribute('data-key', 'pk_xxx');
+    s.setAttribute('data-host', 'https://YOUR-HOST');
+    document.head.appendChild(s);
+  })();
+</script>
+\`\`\`
+
+- 1. Tags > New.
+- 2. Tag Configuration > **Custom HTML**, paste the code.
+- 3. Triggering: **All Pages**.
+- 4. **Save**, then **Submit** and **Publish**.
+
+**Try your install.** With the default banner, a visit only counts once it has been accepted: open the site, click **Accept all**, then look at step 3.`,
     },
     {
       id: 'origines',
@@ -68,8 +118,23 @@ The package also exports \`identify\`, \`reset\`, \`optIn\`, \`optOut\`, \`conse
     },
     {
       id: 'frameworks',
-      title: 'Astro, Angular and React',
+      title: 'Vue, Nuxt, Astro, Angular and React',
       body: `Initialize the SDK in the browser, once, when the app starts.
+
+${fence}ts
+// Vue, src/main.ts
+import { init } from '@sheeptrack/web';
+init(import.meta.env.VITE_ST_KEY, { host: import.meta.env.VITE_ST_HOST });
+// createApp(App).use(router).mount('#app');
+${fence}
+
+${fence}ts
+// Nuxt, plugins/sheeptrack.client.ts (app/plugins/ in Nuxt 4)
+import { init } from '@sheeptrack/web';
+export default defineNuxtPlugin(() => {
+  init('pk_xxx', { host: 'https://YOUR-HOST' });
+});
+${fence}
 
 ${fence}astro
 ---

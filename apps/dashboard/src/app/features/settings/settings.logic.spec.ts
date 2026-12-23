@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Project } from '../../core/models';
-import { agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, githubError, hasEvents, isSelectorList, mcpSnippet, nameProblem, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
+import fr from '../../i18n/fr.json';
+import { FRAMEWORKS, NO_CODE_STEPS, agentPrompt, agentPrompts, siteOrigin, diffPatch, firstEvent, fromPercent, githubError, hasEvents, isSelectorList, mcpSnippet, nameProblem, parseNumber, parseOrigins, parseRepo, parseParentOrigins, snippetFor, toPercent } from './settings.logic';
 
 describe('parseOrigins', () => {
   it('accepts hosts, wildcards and ports, drops trailing slashes and duplicates', () => {
@@ -79,7 +80,14 @@ describe('install', () => {
     expect(snippetFor('android', 'pk_1', 'https://h')).toContain('Options(host = "https://h")');
   });
   it('every snippet that imports a package says how to install it', () => {
-    for (const fw of ['npm', 'astro', 'angular', 'react'] as const) expect(snippetFor(fw, 'pk_1', 'https://h'), fw).toMatch(/^npm install @sheeptrack\/web\n/);
+    for (const fw of FRAMEWORKS) expect(snippetFor(fw, 'pk_1', 'https://h'), fw).toContain('pk_1');
+    for (const fw of ['wordpress', 'shopify', 'webflow'] as const) expect(snippetFor(fw, 'pk_1', 'https://h')).toBe(snippetFor('html', 'pk_1', 'https://h'));
+    // Google Tag Manager strips data-* from tags: they are set in ES5, on an element built by the script.
+    const gtm = snippetFor('gtm', 'pk_1', 'https://h');
+    expect(gtm).not.toMatch(/<script[^>]+data-|=>|\b(const|let) /);
+    expect(gtm).toContain("setAttribute('data-key', 'pk_1')");
+    for (const [fw, n] of Object.entries(NO_CODE_STEPS)) for (let i = 1; i <= n!; i++) expect(Object.keys(fr), `${fw} step ${i}`).toContain(`install.steps.${fw}.${i}`);
+    for (const fw of ['npm', 'vue', 'nuxt', 'astro', 'angular', 'react'] as const) expect(snippetFor(fw, 'pk_1', 'https://h'), fw).toMatch(/^npm install @sheeptrack\/web\n/);
     expect(snippetFor('android', 'pk_1', 'https://h')).toMatch(/jitpack\.io[^]*implementation\("com\.github\.SheepHost\.sheeptrack:sheeptrack:/);
   });
   it('detects received events in the tolerated shapes', () => {

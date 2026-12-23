@@ -2,15 +2,19 @@
 import { BadRequestException } from '@nestjs/common';
 import { CONSENT_CATEGORIES, type ConsentCategory } from '@sheeptrack/protocol';
 import { isObject as isObj } from '../ingest/ingest.lib.js';
+import { OTHER_NOTES, OTHER_TEXTS } from './consent.languages.js';
 
 export const CATEGORY_KEYS = CONSENT_CATEGORIES;
 /** 13 months: the longest lifetime the CNIL accepts for an audience-measurement tracker (FR-CMP-04). */
 export const MAX_VALIDITY_DAYS = 395;
+export const MAX_LANGUAGES = 20;
 
 export interface BannerText {
   title: string; body: string; accept_all: string; reject_all: string; customize: string; save: string; manage: string;
   /** Label of the banner's own "refuse the exempt measurement too" control (optional: a default is served when exempt measurement is on). */
   refuse_measurement?: string;
+  /** Set by the editor on languages other than French and English: fingerprint of the French and English texts it was written from. */
+  based_on?: string;
   categories: Partial<Record<ConsentCategory, { label: string; description: string }>>;
 }
 export interface ConsentSettings {
@@ -77,9 +81,10 @@ export const DEFAULT_TEXTS: Record<string, BannerText> = {
 
 /**
  * Added to the message of the banner when the project turns on exempt measurement: it goes on after "Reject all", and the banner
- * must say so. Not stored: a banner saved before the option was turned on becomes truthful too. Other languages get the English one.
+ * must say so. Not stored: a banner saved before the option was turned on becomes truthful too. Languages without their own get the English one.
  */
 export const EXEMPT_NOTE: Record<string, string> = {
+  ...OTHER_NOTES,
   fr: 'Une mesure d’audience limitée fonctionne sans votre accord et continue si vous refusez : pages vues, clics et défilement, sans rien écrire dans votre navigateur et sans enregistrer votre navigation. Vous pouvez la refuser aussi.',
   en: 'A limited audience measurement runs without your consent and continues if you refuse: pages viewed, clicks and scrolling, without writing anything in your browser or recording your browsing. You can refuse it too.',
 };
@@ -89,7 +94,13 @@ export const EXEMPT_NOTE: Record<string, string> = {
  * the banner's own refusal control. Stored texts that are not the expected shape are passed through as they are.
  */
 /** Sentences of the default replay description that stop being true when the project records form fields as typed. */
-const MASK_SENTENCES = [' Les champs de saisie sont masqués.', ' Form fields are masked.'];
+const MASK_SENTENCES = [
+  ' Les champs de saisie sont masqués.', ' Form fields are masked.', ' Eingabefelder werden maskiert.', ' Los campos de formulario se ocultan.',
+  ' I campi dei moduli sono mascherati.', ' Formuliervelden worden afgeschermd.', ' Os campos de formulário são ocultados.', ' Pola formularzy są maskowane.',
+];
+
+/** Every ready-made text: the French and English defaults, then the languages the editor can add. */
+export const readyTexts = (): Record<string, BannerText> => structuredClone({ ...DEFAULT_TEXTS, ...OTHER_TEXTS });
 
 export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; validity_days?: number }, maskInputs = true): Record<string, unknown> {
   if (!isObj(texts)) return {};
@@ -97,6 +108,7 @@ export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; val
   for (const [lang, raw] of Object.entries(texts)) {
     if (!isObj(raw)) { out[lang] = raw; continue; }
     const t: Record<string, unknown> = { ...raw }, base = lang.slice(0, 2);
+    delete t.based_on; // editor bookkeeping, of no use to a visitor
     if (typeof t.body === 'string') {
       const body = t.body.replaceAll(DAYS_TOKEN, String(s.validity_days ?? DEFAULT_SETTINGS.validity_days)), note = EXEMPT_NOTE[base] ?? EXEMPT_NOTE.en;
       t.body = s.exempt_analytics && !body.includes(note) ? `${body} ${note}` : body;
@@ -106,7 +118,7 @@ export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; val
       const description = MASK_SENTENCES.reduce((d, m) => d.replace(m, ''), replay.description);
       t.categories = { ...(t.categories as object), replay: { ...replay, description } };
     }
-    if (s.exempt_analytics && !(typeof t.refuse_measurement === 'string' && t.refuse_measurement.trim())) t.refuse_measurement = (DEFAULT_TEXTS[base] ?? DEFAULT_TEXTS.en).refuse_measurement;
+    if (s.exempt_analytics && !(typeof t.refuse_measurement === 'string' && t.refuse_measurement.trim())) t.refuse_measurement = (DEFAULT_TEXTS[base] ?? OTHER_TEXTS[base] ?? DEFAULT_TEXTS.en).refuse_measurement;
     out[lang] = t;
   }
   return out;
@@ -174,11 +186,13 @@ export function normalizeContent(input: { categories?: unknown; texts?: unknown;
   for (const lang of ['fr', 'en']) if (!isObj(texts[lang])) throw bad(`texts.${lang} is required (French and English at minimum)`);
   const outTexts: Record<string, BannerText> = {};
   for (const [lang, raw] of Object.entries(texts)) {
-    if (!/^[a-z]{2}(-[A-Za-z]{2})?$/.test(lang) || Object.keys(texts).length > 20) throw bad(`texts: invalid language "${lang}"`);
+    if (Object.keys(texts).length > MAX_LANGUAGES) throw bad(`texts: at most ${MAX_LANGUAGES} languages`);
+    if (!/^[a-z]{2}(-[A-Za-z]{2})?$/.test(lang)) throw bad(`texts: invalid language "${lang}"`);
     if (!isObj(raw)) throw bad(`texts.${lang} must be an object`);
     const t = {} as BannerText;
     for (const f of TEXT_FIELDS) t[f] = str(raw[f], f === 'body' ? 3000 : 200, `texts.${lang}.${f}`);
     if (raw.refuse_measurement !== undefined && raw.refuse_measurement !== '') t.refuse_measurement = str(raw.refuse_measurement, 200, `texts.${lang}.refuse_measurement`);
+    if (typeof raw.based_on === 'string' && /^[a-z0-9]{1,32}$/.test(raw.based_on)) t.based_on = raw.based_on;
     t.categories = {};
     const rc = isObj(raw.categories) ? raw.categories : {};
     for (const c of cats) {

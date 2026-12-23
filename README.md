@@ -12,6 +12,7 @@
 <p align="center">
   <a href="https://tracking.sheephost.fr">Website</a> ·
   <a href="docs/install.md">Install</a> ·
+  <a href="docs/self-hosting.md">Self-hosting</a> ·
   <a href="docs/api.md">API and MCP</a> ·
   <a href="docs/ops.md">Operations</a> ·
   <a href="SECURITY.md">Security</a>
@@ -62,7 +63,7 @@ pnpm --filter @sheeptrack/server start      # http://localhost:3000
 
 The published Docker image includes the commercial `ee/` modules; they stay inactive without a licence key. Set `SHEEPTRACK_EE=off` to run without that code.
 
-Quick trial without Node: `docker compose up --build` (full stack, http://localhost:3000). The port only listens on `127.0.0.1` and the secrets are dev values: for production, see [docs/install.md](docs/install.md).
+Quick trial without Node: `docker compose up --build` (full stack, http://localhost:3000). The port only listens on `127.0.0.1` and the secrets are dev values: for production, see [docs/self-hosting.md](docs/self-hosting.md) (your own server) or [docs/install.md](docs/install.md) (Dokploy).
 
 Demo data (optional): add `http://localhost:3000` to a project's allowed origins, then
 `node apps/server/scripts/seed-demo.mjs --key pk_xxx` (sessions, funnel, errors, returning visitors over 14 days).
@@ -87,6 +88,7 @@ For an AI assistant (Claude, Cursor…): MCP server `POST /mcp` with the same ke
 ## Documentation
 
 - [Installing on Dokploy](docs/install.md): going to production in under 15 minutes.
+- [Self-hosting on one server](docs/self-hosting.md): without Dokploy, with the memory and disk to plan for.
 - [API and MCP](docs/api.md): authentication, scopes, rate limits, pagination, OpenAPI, compatibility policy, MCP tools.
 - [Operations](docs/ops.md): scheduled tasks, backups, metrics, Stripe billing (SaaS mode).
 - SDK references: [web SDK](docs/sdk-web.md) (options, methods, events, limits, framework recipes), [Android SDK](docs/sdk-android.md) and the [ingestion protocol](docs/ingestion-protocol.md) (`/i/v1`, for third-party clients).

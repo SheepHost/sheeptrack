@@ -476,3 +476,16 @@ class ClientConsentTest {
         assertFalse(s2.client.allowed("analytics")); assertFalse(s2.client.strict())
     }
 }
+
+class ConsentLanguageTest {
+    private val keys = listOf("fr", "en", "pt", "pt-BR", "es-mx")
+    private fun key(tag: String) = ConsentSheet.textsKey(keys, java.util.Locale.forLanguageTag(tag))
+
+    @Test fun exactThenBaseThenAnotherRegionThenEnglish() {
+        assertEquals("pt-BR", key("pt-BR"))
+        assertEquals("pt", key("pt-PT"))
+        assertEquals("es-mx", key("es-ES"))
+        assertEquals("fr", key("fr-CA"))
+        assertEquals("en", key("de-DE"))
+    }
+}
