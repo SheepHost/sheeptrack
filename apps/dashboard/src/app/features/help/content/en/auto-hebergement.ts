@@ -4,7 +4,7 @@ const guide: Guide = {
   slug: 'auto-hebergement',
   category: 'admin',
   title: 'Self-hosting',
-  summary: 'Deploy SheepTrack with Dokploy and Docker, set the important environment variables, schedule backups and monitor the instance.',
+  summary: 'Deploy SheepTrack on your own server, with or without Dokploy: set the important environment variables, schedule backups and monitor the instance.',
   sections: [
     {
       id: 'sans-dokploy',
