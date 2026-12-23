@@ -102,4 +102,16 @@ describe('DomEngine', () => {
     engine.pause();
     expect(engine.playing()).toBe(false);
   });
+
+  it('chunks added then a seek in the same tick (whole session delivered at once, jump to the live moment): the seek already has their events', () => {
+    engine = new DomEngine(document.body.appendChild(document.createElement('div')));
+    const t = Date.now();
+    engine.addChunk(0, chunk(t));
+    const inner = (engine as unknown as { replayer: { service: { state: { context: { events: { timestamp: number }[] } } }; wrapper: HTMLElement } }).replayer;
+    engine.addChunk(1, { first_ts: t + 5000, last_ts: t + 6000, events: [{ type: 3, data: { source: 6, positions: [{ x: 1, y: 1, id: 4, timeOffset: 0 }] }, timestamp: t + 5000 }, { type: 3, data: { source: 2, type: 2, id: 4, x: 1, y: 1 }, timestamp: t + 6000 }] });
+    expect(inner.service.state.context.events.map((e) => e.timestamp - t)).toEqual([0, 1, 2000, 5000, 6000]);
+    expect(inner.wrapper.querySelector('.replayer-mouse')!.classList.contains('touch-device')).toBe(true);
+    engine.seek(6000);
+    expect(engine.current()).toBe(6000);
+  });
 });
