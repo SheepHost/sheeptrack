@@ -15,6 +15,8 @@ export const TABLES = [
   'replay_ai_summaries', 'session_views', 'session_comments', 'session_playlists', 'session_playlist_items', 'invitations', 'project_members', 'org_domains', 'support_access_grants',
   // Credit points: what was bought, used, refunded or granted.
   'credit_purchases', 'credit_ledger', 'credit_charges',
+  // Scheduled reports: who gets them, people outside the organization included (their e-mails).
+  'report_schedules', 'report_recipients', 'report_external_recipients',
   // Data processing agreement: who accepted which version, with the exact text.
   'dpa_acceptances',
   'events',

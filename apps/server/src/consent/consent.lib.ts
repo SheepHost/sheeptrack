@@ -89,10 +89,6 @@ export const EXEMPT_NOTE: Record<string, string> = {
   en: 'A limited audience measurement runs without your consent and continues if you refuse: pages viewed, clicks and scrolling, without writing anything in your browser or recording your browsing. You can refuse it too.',
 };
 
-/**
- * The texts as the SDK shows them: {days} replaced by the validity, and with exempt measurement on, the note above and a label for
- * the banner's own refusal control. Stored texts that are not the expected shape are passed through as they are.
- */
 /** Sentences of the default replay description that stop being true when the project records form fields as typed. */
 const MASK_SENTENCES = [
   ' Les champs de saisie sont masqués.', ' Form fields are masked.', ' Eingabefelder werden maskiert.', ' Los campos de formulario se ocultan.',
@@ -102,6 +98,10 @@ const MASK_SENTENCES = [
 /** Every ready-made text: the French and English defaults, then the languages the editor can add. */
 export const readyTexts = (): Record<string, BannerText> => structuredClone({ ...DEFAULT_TEXTS, ...OTHER_TEXTS });
 
+/**
+ * The texts as the SDK shows them: {days} replaced by the validity, and with exempt measurement on, the note above and a label for
+ * the banner's own refusal control. Stored texts that are not the expected shape are passed through as they are.
+ */
 export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; validity_days?: number }, maskInputs = true): Record<string, unknown> {
   if (!isObj(texts)) return {};
   const out: Record<string, unknown> = {};
