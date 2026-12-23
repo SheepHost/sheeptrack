@@ -1,10 +1,14 @@
-import { mock, test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { LIMITS } from '@sheeptrack/protocol';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
 import { IngestController } from './ingest.controller.js';
 import { IngestService } from './ingest.service.js';
+
+// The budgets refill with the clock: it stands still, or a slow machine gives a token back in the middle of a test.
+beforeEach(() => mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 }));
+afterEach(() => mock.timers.reset());
 
 const GOOD = 'pk_good';
 
@@ -274,7 +278,6 @@ const ipN = (i: number) => `198.51.${100 + (i >> 8)}.${i & 255}`; // a different
 const receipt = (consent_id: string, over: Record<string, unknown> = {}) => ({ consent_id, policy_version: 1, source: 'banner', choices: { analytics: true }, ...over });
 
 test('consent receipts: the per-project limit is 50 a second with a burst of 200; two projects do not share it', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup({}, { keys: { [GOOD]: [], pk_other: [] } });
     const a = await svc.gate(req('203.0.113.50'), GOOD, false);
@@ -296,7 +299,6 @@ test('consent receipts: the per-project limit is 50 a second with a burst of 200
 });
 
 test('consent receipts: an identical repeat for the same consent id is answered with the stored row, not stored again, not charged', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.51'), GOOD, false);
@@ -328,7 +330,6 @@ test('consent receipts: an identical repeat for the same consent id is answered 
 });
 
 test('consent receipts: a withdrawal or a change for a known consent id is stored while the project budget for new ids is empty', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.52'), GOOD, false);
@@ -352,7 +353,6 @@ test('consent receipts: a withdrawal or a change for a known consent id is store
 });
 
 test('consent receipts: the project backstop (150 a second, burst 600) stops changes, never a withdrawal, and gives room back', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.54'), GOOD, false);
@@ -381,7 +381,6 @@ test('consent receipts: the project backstop (150 a second, burst 600) stops cha
 });
 
 test('consent receipts: one consent id may change 5 times in a burst, then once every 10 seconds; other ids are not affected', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.57'), GOOD, false);
@@ -410,7 +409,6 @@ test('consent receipts: one consent id may change 5 times in a burst, then once 
 });
 
 test('consent receipts: a withdrawal of a stored grant is stored past the per-id budget; one that takes nothing back is a repeat or a 429', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.58'), GOOD, false);
@@ -438,7 +436,6 @@ test('consent receipts: a withdrawal of a stored grant is stored past the per-id
 });
 
 test('consent receipts: a partial withdrawal keeps what it keeps and is stored; one that only repeats "necessary" takes nothing back', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.59'), GOOD, false);
@@ -460,7 +457,6 @@ test('consent receipts: a partial withdrawal keeps what it keeps and is stored; 
 });
 
 test('consent receipts: over the per-IP limit, a withdrawal of a stored grant is still stored, read from the database (cold instance too)', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup({}, { consentVersion: 1 });
     const p = await svc.gate(req('203.0.113.61'), GOOD, false);
@@ -505,7 +501,6 @@ test('consent receipts: over the per-IP limit, a withdrawal of a stored grant is
 });
 
 test('consent receipts: grant, withdraw, grant again are all stored, and a repeat is judged against the newest stored row only', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 });
   try {
     const { svc, consentCreates } = setup();
     const p = await svc.gate(req('203.0.113.55'), GOOD, false);
