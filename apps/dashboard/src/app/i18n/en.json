@@ -1164,6 +1164,7 @@
   "prefs.language": "Language",
   "offline.message": "Connection lost.",
   "offline.retry": "Retry",
+  "pageload.message": "This page did not load.",
   "table.empty": "Nothing to show",
   "table.export": "Export CSV",
   "table.exportFailed": "Could not export the table. Try again.",

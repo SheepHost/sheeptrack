@@ -1164,6 +1164,7 @@
   "prefs.language": "Langue",
   "offline.message": "Connexion perdue.",
   "offline.retry": "Réessayer",
+  "pageload.message": "Cette page ne s'est pas chargée.",
   "table.empty": "Rien à afficher",
   "table.export": "Exporter en CSV",
   "table.exportFailed": "Impossible d'exporter le tableau. Réessayez.",
