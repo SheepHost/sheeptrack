@@ -19,11 +19,15 @@ export const isInvalidUuid = (e: unknown): boolean => {
   return sqlstate(e) === '22P02' && /type uuid/i.test(String((e as Error | null)?.message ?? ''));
 };
 
-export const TIMEOUT_MESSAGE = 'The database took too long to answer. Try again in a moment; for a report, a shorter period or fewer filters helps';
+/** Only the report and list queries set a statement timeout: there, a smaller request helps. */
+export const TIMEOUT_MESSAGE = 'The query took too long: narrow the period or the filters, then try again';
+/** A transaction timeout can hit any request, a sign-up included. */
+export const SLOW_DATABASE_MESSAGE = 'The database took too long to answer. Try again in a moment; for a report, a shorter period or fewer filters helps';
 
 /** The HTTP answer for a database error the caller can do something about, or undefined for any other error. */
 export function httpFromDbError(e: unknown): HttpException | undefined {
   if (isInvalidUuid(e)) return new NotFoundException();
-  if (isStatementTimeout(e) || isTransactionTimeout(e)) return new ServiceUnavailableException(TIMEOUT_MESSAGE);
+  if (isStatementTimeout(e)) return new ServiceUnavailableException(TIMEOUT_MESSAGE);
+  if (isTransactionTimeout(e)) return new ServiceUnavailableException(SLOW_DATABASE_MESSAGE);
   return undefined;
 }
