@@ -22,7 +22,7 @@ const guide: Guide = {
       body: `Open [Experiments](/experiments), then **New experiment**.
 
 - 1. **Name** of the experiment.
-- 2. **Multivariate flag**: the list only shows flags with at least two variants (see below for an on/off flag). The "Split" line reminds you of the weights set in the flag; you change them in the flag, not here.
+- 2. **Flag with two or more versions**: the list only shows flags with at least two variants (see below for an on/off flag). The "Split" line reminds you of the weights set in the flag; you change them in the flag, not here.
 - 3. **Goal**:
 - **Event**: the name of an event, for example \`purchase\`.
 - **Funnel**: 2 to 10 steps, one event per line. A user converts by going through the steps in order after their exposure.

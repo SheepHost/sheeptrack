@@ -22,7 +22,7 @@ const guide: Guide = {
       body: `Ouvrez [Expériences](/experiments) puis **Nouvelle expérience**.
 
 - 1. **Nom** de l'expérience.
-- 2. **Flag multivarié** : la liste n'affiche que les flags avec au moins deux variantes (voir ci-dessous pour un flag activé ou désactivé). Le champ « Répartition » rappelle les poids définis dans le flag ; ils se règlent dans le flag, pas ici.
+- 2. **Flag à deux versions ou plus** : la liste n'affiche que les flags avec au moins deux variantes (voir ci-dessous pour un flag activé ou désactivé). Le champ « Répartition » rappelle les poids définis dans le flag ; ils se règlent dans le flag, pas ici.
 - 3. **Objectif** :
 - **Événement** : le nom d'un événement, par exemple \`purchase\`.
 - **Entonnoir** : de 2 à 10 étapes, un événement par ligne. L'utilisateur convertit s'il suit les étapes dans l'ordre après son exposition.
