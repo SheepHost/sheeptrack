@@ -4,7 +4,7 @@ import { Filters } from '../../core/filters';
 
 export const SORTS = ['startedAt', 'durationMs', 'errorCount', 'frustrationScore'] as const;
 export const TEXT_KEYS = ['country', 'platform', 'os', 'device', 'browser', 'url', 'event', 'errorText', 'distinctId', 'flag', 'clickedSelector', 'durMin', 'durMax'] as const;
-export const TRI_KEYS = ['frustrated', 'viewed', 'hasError', 'rageClick', 'errorClick', 'hasReplay'] as const; // 'true' | 'false' | null
+export const TRI_KEYS = ['frustrated', 'viewed', 'hasError', 'rageClick', 'errorClick', 'hasReplay', 'live'] as const; // 'true' | 'false' | null
 export type TextKey = (typeof TEXT_KEYS)[number];
 export type TriKey = (typeof TRI_KEYS)[number];
 
@@ -25,6 +25,7 @@ export function parseSessionFilters(q: Params): SessionFilters {
   const f = { sort: 'startedAt', order: 'desc', playlist: null } as SessionFilters;
   for (const k of TEXT_KEYS) f[k] = k === 'durMin' || k === 'durMax' ? secs(q[k]) : str(q[k]);
   for (const k of TRI_KEYS) f[k] = q[k] === 'true' || q[k] === 'false' ? q[k] : null;
+  if (f.live === 'false') f.live = null; // "not live" is every other visit: not a filter
   // A minimum above the maximum matches nothing: the bounds are put back in order (as for the date range).
   if (f.durMin !== null && f.durMax !== null && Number(f.durMin) > Number(f.durMax)) [f.durMin, f.durMax] = [f.durMax, f.durMin];
   if (SORTS.includes(q['sort'])) f.sort = q['sort'];
@@ -50,18 +51,20 @@ export const PLAYLIST_NAME_MAX = 100;
 
 /**
  * API query of the list: session filters + the global period / environment / version / cohorts. A collection is a choice made by hand: it is listed
- * whole, whatever the global filters (a session older than the period would vanish from it without a word).
+ * whole, whatever the global filters (a session older than the period would vanish from it without a word). Live visits are the ones
+ * happening now: the period, which ends when the page was opened, does not apply.
  */
 export function toSessionQuery(f: SessionFilters, g: Pick<Filters, 'env' | 'version' | 'cohort' | 'notCohort'>, b: Bounds, cursor?: string | null, limit = 25) {
   const ms = (s: string | null) => (s === null ? undefined : Number(s) * 1000);
-  const global = f.playlist ? {} : { from: b.from.toISOString(), to: b.to.toISOString(), environment: g.env ?? undefined, appVersion: g.version ?? undefined, cohortIds: g.cohort ?? undefined, excludeCohortIds: g.notCohort ?? undefined };
+  const period = f.live ? {} : { from: b.from.toISOString(), to: b.to.toISOString() };
+  const global = f.playlist ? {} : { ...period, environment: g.env ?? undefined, appVersion: g.version ?? undefined, cohortIds: g.cohort ?? undefined, excludeCohortIds: g.notCohort ?? undefined };
   return {
     ...global,
     durationMin: ms(f.durMin), durationMax: ms(f.durMax), country: f.country?.replaceAll(' ', ''), platform: f.platform ?? undefined, os: f.os ?? undefined,
     device: f.device ?? undefined, browser: f.browser ?? undefined, url: f.url ?? undefined, event: f.event ?? undefined, hasError: f.hasError ?? undefined,
     errorText: f.errorText ?? undefined, distinctId: f.distinctId ?? undefined, flag: f.flag ?? undefined, clickedSelector: f.clickedSelector ?? undefined,
     rageClick: f.rageClick ?? undefined, errorClick: f.errorClick ?? undefined, hasReplay: f.hasReplay ?? undefined,
-    frustrated: f.frustrated ?? undefined, viewed: f.viewed ?? undefined, playlist: f.playlist ?? undefined, sort: f.sort, order: f.order, limit, cursor: cursor ?? undefined,
+    frustrated: f.frustrated ?? undefined, viewed: f.viewed ?? undefined, live: f.live ?? undefined, playlist: f.playlist ?? undefined, sort: f.sort, order: f.order, limit, cursor: cursor ?? undefined,
   };
 }
 
@@ -119,13 +122,13 @@ export function durationPatch(key: string): Partial<SessionFilters> {
   return { durMin: d?.min != null ? String(d.min) : null, durMax: d?.max != null ? String(d.max) : null };
 }
 
-/** Yes/no filters as tri-state chips: off -> first state -> second state -> off. `viewed` starts on "not viewed", the others on "yes". */
+/** Yes/no filters as tri-state chips: off -> first state -> second state -> off. `viewed` starts on "not viewed", the others on "yes"; `live` is only on or off. */
 const TRI_ORDER: Record<TriKey, ['true' | 'false', 'true' | 'false']> = {
-  frustrated: ['true', 'false'], viewed: ['false', 'true'], hasError: ['true', 'false'], rageClick: ['true', 'false'], errorClick: ['true', 'false'], hasReplay: ['true', 'false'],
+  frustrated: ['true', 'false'], viewed: ['false', 'true'], hasError: ['true', 'false'], rageClick: ['true', 'false'], errorClick: ['true', 'false'], hasReplay: ['true', 'false'], live: ['true', 'true'],
 };
 export function nextTri(key: TriKey, current: 'true' | 'false' | null): 'true' | 'false' | null {
   const [a, b] = TRI_ORDER[key];
-  return current === null ? a : current === a ? b : null;
+  return current === null ? a : current === a && b !== a ? b : null;
 }
 
 /**

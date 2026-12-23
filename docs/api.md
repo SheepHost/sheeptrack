@@ -123,6 +123,12 @@ An invalid cursor or an out-of-range `limit` returns 400. Session cursors are ti
 
 `reason` is the known cause or `null`: `disabled`, `no_consent`, `no_banner`, `out_of_region` (a banner is published, for another region), `not_sampled`, `trigger_not_met`, `paused`, `script_blocked`, `wifi_only` (reported by the SDK), `quota`, `too_large`, `storage_missing` (recorded by the server) or `expired`. When `status` is `unknown`, `possible` lists the causes the project's current settings make likely, most likely first (replay off, no consent banner, quota full in the session's month, triggers, sample rate below 100%, refused consent, blocked script); it is empty otherwise. These come from the current settings and plan, not those of the day of the session.
 
+## Live sessions
+
+`live` on a session (list and detail) is `true` while its recording keeps arriving: a chunk in the last 2 minutes, or in the last 20 seconds once a chunk was refused for good (quota, consent withdrawn, replay switched off). It is always `false` when `settings.replay.live` is `false` in the project. `GET /projects/{id}/sessions?live=true` lists only those.
+
+`GET /projects/{id}/sessions/{sessionId}/live` (module `live_replay`, commercial edition; 402 `module_required` without it) returns what the session received since the last call: `{ enabled, live, asOf, silentMs, session, chunks, events, overflow }`. Pass the `asOf` you got as `since` in the next call; the dashboard calls it every 2 seconds. Answers overlap by 15 seconds, so drop what you already have (events by `id`, chunks by `seq`). `overflow: true` means more than 1,000 events: load the session again. `enabled: false` means the project switched the live view off: stop calling. Same access rules as the session itself (area `sessions`, `view_replays`). There is no live view through a share link.
+
 ## Errors
 
 ```json

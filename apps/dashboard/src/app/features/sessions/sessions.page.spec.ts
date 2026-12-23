@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ObserveApi } from '../../core/api-observe';
 import { FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
@@ -102,5 +102,66 @@ describe('SessionsPage cursor', () => {
     global.set({ project: 'p1' });
     from = '/overview';
     expect((await show()).page.index()).toBe(0);
+  });
+});
+
+describe('SessionsPage: visits happening now', () => {
+  afterEach(() => vi.useRealTimers());
+  async function mount(sessions: ReturnType<typeof vi.fn>, params: object = {}, replay: object = {}) {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: ObserveApi, useValue: { sessions } },
+        { provide: Router, useValue: { navigate: vi.fn(), url: '/sessions', currentNavigation: () => null, lastSuccessfulNavigation: () => null } },
+        { provide: ActivatedRoute, useValue: { queryParams: new BehaviorSubject(params) } },
+        { provide: GlobalFilters, useValue: { value: signal({ project: 'p1' }), params: () => ({}) } },
+        { provide: Workspace, useValue: { project: signal({ id: 'p1', settings: { replay } }), canWrite: () => true, can: () => true, restriction: () => null } },
+        { provide: Toasts, useValue: { show: vi.fn() } },
+        { provide: ReplayQueue, useValue: {} },
+        { provide: FlagsApi, useValue: { list: () => new BehaviorSubject([]) } },
+      ],
+    });
+    TestBed.overrideComponent(SessionsPage, { set: { template: '', imports: [] } });
+    await TestBed.inject(I18n).ready;
+    vi.useFakeTimers();
+    const f = TestBed.createComponent(SessionsPage);
+    const settle = async (ms = 0) => { f.detectChanges(); await vi.advanceTimersByTimeAsync(ms); f.detectChanges(); await vi.advanceTimersByTimeAsync(0); f.detectChanges(); };
+    await settle();
+    return { settle, page: f.componentInstance as unknown as { rows(): { id: string; live?: boolean }[]; topTri(): string[]; panelOpen(): boolean; list: { error(): unknown } } };
+  }
+  const row = (live: boolean) => ({ items: [{ id: 's1', startedAt: '2026-12-01T00:00:00Z', live }], nextCursor: null });
+
+  it('reads the list again while a live visit is on it, keeps it when that fails, and stops once none is left', async () => {
+    const answers: (() => unknown)[] = [() => row(true), () => { throw new Error('network'); }, () => row(false)];
+    const sessions = vi.fn(async () => (answers.shift() ?? (() => row(false)))());
+    const m = await mount(sessions);
+    expect(m.page.rows().map((r) => r.live)).toEqual([true]);
+    await m.settle(14_000);
+    expect(sessions).toHaveBeenCalledTimes(1);
+    await m.settle(1_000);
+    expect(sessions).toHaveBeenCalledTimes(2);
+    expect(m.page.list.error()).toBeUndefined();
+    expect(m.page.rows()).toHaveLength(1);
+    await m.settle(15_000);
+    expect(m.page.rows().map((r) => r.live)).toEqual([false]);
+    await m.settle(60_000);
+    expect(sessions).toHaveBeenCalledTimes(3);
+  });
+
+  it('a plain list is not read again', async () => {
+    const sessions = vi.fn(async () => row(false));
+    const m = await mount(sessions);
+    await m.settle(60_000);
+    expect(sessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('the chip: not offered when switched off, unless a link asks for it; alone it does not open the other filters', async () => {
+    expect((await mount(vi.fn(async () => row(false)))).page.topTri()).toContain('live');
+    for (const off of [{ live: false }, { enabled: false }]) { TestBed.resetTestingModule(); expect((await mount(vi.fn(async () => row(false)), {}, off)).page.topTri()).not.toContain('live'); }
+    TestBed.resetTestingModule();
+    const linked = await mount(vi.fn(async () => row(false)), { live: 'true' }, { live: false });
+    expect(linked.page.topTri()).toContain('live');
+    expect(linked.page.panelOpen()).toBe(false);
+    TestBed.resetTestingModule();
+    expect((await mount(vi.fn(async () => row(false)), { live: 'true', country: 'FR' })).page.panelOpen()).toBe(true);
   });
 });

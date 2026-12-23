@@ -10,6 +10,7 @@ import { Client, signup, start, uuid7, type Harness } from './harness.js';
 const NOT_EXERCISED: Record<string, string> = {
   replayAiGet: 'ee/ module: its body schema is declared there and checked to exist, not against a live answer',
   replayAiGenerate: 'ee/ module, needs an AI credential: same as above',
+  liveReplayUpdates: 'ee/ module (live_replay): same as above, exercised in ee/server/src/e2e/live-replay.e2e.ts',
   githubCreateIssue: 'needs a GitHub repository (see github.e2e.ts)',
 };
 

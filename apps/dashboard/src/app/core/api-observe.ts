@@ -63,6 +63,8 @@ export interface SessionRow {
   platform: string | null; os: string | null; appVersion: string | null; country: string | null; errorCount: number; hasReplay: boolean; bytes: number;
   /** Frustration signals (absent on older servers); `viewed` only for a signed-in user. */
   rageClicks?: number; deadClicks?: number; errorClicks?: number; frustrationScore?: number; viewed?: boolean;
+  /** The visit is happening now: its recording is still arriving (absent on older servers and share links). */
+  live?: boolean;
 }
 export type PlaylistKind = 'filters' | 'collection';
 export interface Playlist {
@@ -77,6 +79,16 @@ export interface TimelineOmitted { count: number; afterIndex: number; from: stri
 export interface SessionDetail { session: SessionRow; events: TimelineEvent[]; truncated?: boolean; totalEvents?: number; omitted?: TimelineOmitted | null }
 /** hasFullSnapshot: a checkpoint, playback can start from this chunk (absent from older servers). */
 export interface ChunkInfo { seq: number; kind: 'dom' | 'frames'; bytes: number; firstTs: string; lastTs: string; hasFullSnapshot?: boolean }
+/** What a visit received since `asOf` of the previous answer. Entries can come twice: events are told apart by id, chunks by seq. */
+export interface LiveUpdates {
+  /** false: the live view is switched off for the project. */
+  enabled: boolean; live: boolean; asOf: string;
+  /** Time since the last chunk arrived. */
+  silentMs: number | null;
+  session: SessionRow; chunks: ChunkInfo[]; events: TimelineEvent[];
+  /** Too many events for one answer: load the session again. */
+  overflow: boolean;
+}
 export type IssueStatus = 'open' | 'resolved' | 'ignored' | 'regressed';
 export interface Issue {
   id: string; fingerprint: string; title: string; status: IssueStatus; firstSeen: string; lastSeen: string; count: number;
@@ -172,6 +184,7 @@ export class ObserveApi {
   session(project: string, id: string) { return this.get<SessionDetail>(`${this.p(project)}/sessions/${seg(id)}`); }
   chunks(project: string, id: string) { return this.get<ChunkInfo[]>(`${this.p(project)}/sessions/${seg(id)}/replay`); }
   chunk(project: string, id: string, seq: number) { return this.get<unknown>(`${this.p(project)}/sessions/${seg(id)}/replay/${seq}`); }
+  liveUpdates(project: string, id: string, since?: string) { return this.get<LiveUpdates>(`${this.p(project)}/sessions/${seg(id)}/live`, { since }); }
   aiSummary(project: string, id: string) { return this.get<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`); }
   generateAiSummary(project: string, id: string, lang: 'fr' | 'en') { return this.post<AiSummaryState>(`${this.p(project)}/sessions/${seg(id)}/ai-summary`, { lang }); }
   deleteSession(project: string, id: string) { return this.del(`${this.p(project)}/sessions/${seg(id)}`); }

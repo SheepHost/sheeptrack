@@ -69,6 +69,8 @@ const ZONES = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] 
               <h2>{{ t('settings.replay') }}</h2>
               <label class="row"><st-toggle [label]="t('settings.replayEnabled')" [(checked)]="replayOn" /> {{ t('settings.replayEnabled') }}</label>
               <div class="stack" [class.off]="!replayOn()">
+                <label class="row"><st-toggle [label]="t('settings.replayLive')" [(checked)]="replayLive" /> {{ t('settings.replayLive') }}</label>
+                <p class="muted small">{{ t('settings.replayLiveHint') }}</p>
                 <st-input [label]="t('settings.replayRate')" inputmode="decimal" [(value)]="replayRate" [error]="rateError(replayRate())" />
                 <label class="row"><st-toggle [label]="t('settings.maskInputs')" [(checked)]="maskInputs" /> {{ t('settings.maskInputs') }}</label>
                 <st-input [label]="t('settings.blockSelector')" [(value)]="blockSelector" [error]="selectorError()" />
@@ -145,6 +147,7 @@ export class SettingsProjectPage {
   protected readonly eventRate = signal('100');
   protected readonly sessionRate = signal('100');
   protected readonly replayOn = signal(true);
+  protected readonly replayLive = signal(true);
   protected readonly replayRate = signal('100');
   protected readonly maskInputs = signal(true);
   protected readonly blockSelector = signal('');
@@ -181,7 +184,7 @@ export class SettingsProjectPage {
     const mask = { ...savedMask, all_inputs: optionalSetting(savedMask?.all_inputs, this.maskInputs(), true), block_selector: this.blockSelector().trim() || undefined };
     // Nothing saved and everything at its default: leave the keys out, so an untouched form is not seen as a change.
     const maskEmpty = savedMask === undefined && Object.values(mask).every((v) => v === undefined);
-    const replay = { ...saved, enabled: optionalSetting(saved?.enabled, this.replayOn(), true), canvas: optionalSetting(saved?.canvas, this.replayCanvas(), false), cross_origin_iframes: optionalSetting(saved?.cross_origin_iframes, this.replayIframes(), false), iframe_parent_origins: optionalSetting(saved?.iframe_parent_origins, parents, []), mask: maskEmpty ? undefined : mask, console: consoleSetting(p.settings.replay?.console, this.consoleOn()) };
+    const replay = { ...saved, enabled: optionalSetting(saved?.enabled, this.replayOn(), true), live: optionalSetting(saved?.live, this.replayLive(), true), canvas: optionalSetting(saved?.canvas, this.replayCanvas(), false), cross_origin_iframes: optionalSetting(saved?.cross_origin_iframes, this.replayIframes(), false), iframe_parent_origins: optionalSetting(saved?.iframe_parent_origins, parents, []), mask: maskEmpty ? undefined : mask, console: consoleSetting(p.settings.replay?.console, this.consoleOn()) };
     const replayEmpty = saved === undefined && Object.values(replay).every((v) => v === undefined);
     return {
       name: this.name().trim(), allowedOrigins: parseOrigins(this.origins()).origins, allowedAppIds: parseLines(this.appIds()), timezone: this.timezone(),
@@ -193,7 +196,7 @@ export class SettingsProjectPage {
   protected readonly dirty = computed(() => !!this.patch() && Object.keys(this.patch()!).length > 0);
   /** The fields as typed, and as they were loaded: with an invalid field there is no patch to compare. */
   private readonly typed = computed(() => JSON.stringify([this.name(), this.origins(), this.appIds(), this.timezone(), this.env(), this.eventRate(), this.sessionRate(), this.replayRate(),
-    this.replayOn(), this.maskInputs(), this.blockSelector(), this.replayCanvas(), this.replayIframes(), this.iframeParents(), this.consoleOn()]));
+    this.replayOn(), this.replayLive(), this.maskInputs(), this.blockSelector(), this.replayCanvas(), this.replayIframes(), this.iframeParents(), this.consoleOn()]));
   private readonly loaded = signal('');
   /** Something to lose: a valid change, or an edit that is not valid yet. */
   protected readonly changed = computed(() => !!this.project() && (this.patch() ? this.dirty() : this.typed() !== this.loaded()));
@@ -209,7 +212,7 @@ export class SettingsProjectPage {
     this.name.set(p.name); this.origins.set(p.allowedOrigins.join('\n')); this.appIds.set(p.allowedAppIds.join('\n'));
     this.timezone.set(p.timezone); this.env.set(p.environmentDefault);
     this.eventRate.set(toPercent(p.eventSampleRate)); this.sessionRate.set(toPercent(p.sessionSampleRate)); this.replayRate.set(toPercent(p.replaySampleRate));
-    this.replayOn.set(p.settings.replay?.enabled !== false); this.maskInputs.set(p.settings.replay?.mask?.all_inputs !== false);
+    this.replayOn.set(p.settings.replay?.enabled !== false); this.replayLive.set(p.settings.replay?.live !== false); this.maskInputs.set(p.settings.replay?.mask?.all_inputs !== false);
     this.blockSelector.set(p.settings.replay?.mask?.block_selector ?? '');
     this.replayCanvas.set(p.settings.replay?.canvas === true); this.replayIframes.set(p.settings.replay?.cross_origin_iframes === true);
     this.iframeParents.set((p.settings.replay?.iframe_parent_origins ?? []).join(', '));

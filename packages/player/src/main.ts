@@ -5,15 +5,17 @@ import { DomEngine } from './dom-engine.js';
 import { FramesEngine } from './frames-engine.js';
 import { restartAt } from './checkpoints.js';
 import { labelBatches } from './labels.js';
-import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
+import { parseParentMessage, LOG_LEVELS, PROTOCOL_VERSION, SPEEDS, type ChunkEntry, type ConsoleEntry, type LoadMeta, type Marker, type NetworkEntry, type PlayerMessage, type PlayerMode, type Segment } from './messages.js';
 import { addRange, contextAt, loadedInactiveRanges, skipTarget, type Range } from './activity.js';
 import { filterConsole, filterNetwork, fmtMs, fmtSize, isFailed, reqStart, waterfall, type Level } from './panels.js';
 
 const TEXTS = {
   fr: { play: 'Lecture', pause: 'Pause', speed: 'Vitesse de lecture', skip: 'Sauter les inactivités (S)', panel: 'Réseau et console', fs: 'Plein écran', net: 'Réseau', con: 'Console', seek: 'Position de lecture', loading: 'Chargement',
-      skipped: 'Inactivité ignorée', filter: 'Filtrer', errors: 'Erreurs', empty: 'Aucune entrée', url: 'Page courante', viewport: 'Taille de la fenêtre', inactive: 'inactif' },
+      skipped: 'Inactivité ignorée', filter: 'Filtrer', errors: 'Erreurs', empty: 'Aucune entrée', url: 'Page courante', viewport: 'Taille de la fenêtre', inactive: 'inactif',
+      live: 'En direct', liveHint: 'Vous suivez la visite en direct', back: 'Revenir au direct', backShort: 'Direct', backHint: 'Revenir au direct (L)' },
   en: { play: 'Play', pause: 'Pause', speed: 'Playback speed', skip: 'Skip inactivity (S)', panel: 'Network and console', fs: 'Fullscreen', net: 'Network', con: 'Console', seek: 'Playback position', loading: 'Loading',
-      skipped: 'Inactivity skipped', filter: 'Filter', errors: 'Errors', empty: 'No entries', url: 'Current page', viewport: 'Viewport size', inactive: 'inactive' },
+      skipped: 'Inactivity skipped', filter: 'Filter', errors: 'Errors', empty: 'No entries', url: 'Current page', viewport: 'Viewport size', inactive: 'inactive',
+      live: 'Live', liveHint: 'You are following the visit live', back: 'Back to live', backShort: 'Live', backHint: 'Back to live (L)' },
 };
 /** The dashboard's language (`lang` message), the browser's until it is known. */
 let T = TEXTS[navigator.language.startsWith('fr') ? 'fr' : 'en'];
@@ -36,6 +38,8 @@ let speed = 1, skip = true, wantPlay = false, pageView = false; // inactivity sk
 let markers: Marker[] = [];
 let lastSent = 0;
 let dragging = false, dragMs = 0;
+let live = false; // the visit is still going on: the end of the data is not the end of the replay
+let following = false; // live, and the viewer watches its latest moment (not paused, not looking at an earlier one)
 const seen = new Set<string>();
 
 const total = () => meta.durationMs ?? (meta.chunks?.length ? meta.chunks[meta.chunks.length - 1].last_ts - meta.chunks[0].first_ts : engine?.loadedEnd() ?? 0);
@@ -55,6 +59,12 @@ function labels() {
   $('skip').setAttribute('aria-pressed', String(skip));
   $<HTMLInputElement>('q').placeholder = T.filter; $('q').setAttribute('aria-label', T.filter);
   $('f-err').textContent = T.errors; $('empty').textContent = T.empty;
+  $('live').toggleAttribute('hidden', !live);
+  $('live').classList.toggle('on', following);
+  $('live').title = following ? T.liveHint : T.backHint;
+  $('live-text').textContent = following ? T.live : T.back;
+  $('live-short').textContent = following ? T.live : T.backShort;
+  root.toggleAttribute('data-live', live);
   $('url').title = T.url; $('vp').title = T.viewport;
 }
 
@@ -100,7 +110,7 @@ function deliver() {
     cover(next);
     pending.delete(next++);
   }
-  engine.setComplete(next >= meta.totalChunks);
+  engine.setComplete(!live && next >= meta.totalChunks);
   // Click labels read in the recorded page: plain text only (SEC-07), so the dashboard can tell "Click on « Pay »".
   const found = engine.takeLabels?.();
   // In batches: the dashboard keeps at most LABELS_MAX per message, and a long session prefetched at once can have more clicks.
@@ -114,8 +124,75 @@ function deliver() {
   }
   if (wantPlay && engine.waiting() && !dragging) engine.play();
   request(next); // keeps buffering the rest of the session in the background
+  keepUp();
 }
 
+// ---- live visit: chunks keep arriving, a few seconds each ----
+/**
+ * How far before the latest chunk the playback may be while following. A chunk that arrives while the end of the previous one still plays is
+ * normal (no jump then); more than this is a pause of the visitor or a delay of the network, which would otherwise add up for the whole visit.
+ */
+const LIVE_LAG_MS = 3000;
+const lastStart = () => { const c = meta.chunks!; return c[c.length - 1].first_ts - c[0].first_ts; };
+/** Plays from the start of the latest chunk. */
+function toLatest() {
+  seek(lastStart());
+  if (pendingSeek === undefined) engine?.play(); else resumeAfterSeek = true;
+}
+function goLive() {
+  if (!live) return;
+  following = true; wantPlay = true;
+  setSpeed(SPEEDS.indexOf(1)); // faster than the visitor would only wait at the end
+  toLatest();
+  labels();
+}
+function keepUp() {
+  if (!live || !following || dragging || !engine || pendingSeek !== undefined || next < meta.totalChunks) return;
+  if (engine.current() < lastStart() - LIVE_LAG_MS) toLatest();
+}
+/** The viewer chose another moment (or paused): the visit goes on without them until they come back to it. */
+function unfollow() { if (following) { following = false; labels(); } }
+/** New entries of the index. Entries already known are skipped; a hole would shift every later position, so nothing is taken then. */
+function appendChunks(items: ChunkEntry[]) {
+  const c = meta.chunks;
+  if (!c?.length) return;
+  const fresh = items.filter((x) => x.seq >= c.length);
+  if (!fresh.length || fresh.some((x, i) => x.seq !== c.length + i)) return;
+  const last = c.length - 1, had = finalCovered;
+  meta = { ...meta, chunks: [...c, ...fresh], totalChunks: c.length + fresh.length, durationMs: undefined };
+  finalCovered = false;
+  if (had) cover(last); // it now reaches the start of the next one
+  engine?.setComplete(false);
+  send({ type: 'progress', loaded: loaded(), total: meta.totalChunks });
+  request(next);
+  keepUp();
+}
+function setLive(on: boolean) {
+  if (on === live || (on && !meta.chunks?.length)) return;
+  live = on; liveSent = '';
+  if (on) {
+    // The visitor came back: whoever stayed at the end keeps following, whoever watches an earlier moment is left there.
+    engine?.setComplete(false);
+    if (engine && !dragging && pendingSeek === undefined && next >= meta.totalChunks && engine.current() >= engine.loadedEnd() - 500) { following = true; wantPlay = true; engine.play(); }
+  } else {
+    following = false;
+    engine?.setComplete(next >= meta.totalChunks);
+  }
+  labels();
+}
+let liveSent = '';
+/** Tells the dashboard who follows, and since when the visitor does nothing in the recording (whole seconds). */
+function reportLive() {
+  if (!live || !engine || next < meta.totalChunks) return;
+  const c = meta.chunks!, idleMs = Math.max(0, Math.floor((engine.loadedEnd() - Math.max(lastAct, c[Math.min(base, c.length - 1)].first_ts - c[0].first_ts)) / 1000) * 1000);
+  const key = `${following}|${idleMs}`;
+  if (key === liveSent) return;
+  liveSent = key;
+  send({ type: 'live', following, idleMs });
+}
+
+/** A seek the viewer asked for. */
+function jump(ms: number) { unfollow(); seek(ms); }
 function seek(ms: number) {
   if (!engine) return;
   const to = Math.max(0, Math.min(ms, total() || ms));
@@ -155,7 +232,7 @@ function setMarkers(items: Marker[]) {
     // The kind is only for styling (data-kind): the label is the plain sentence the dashboard sent.
     b.title = m.label ? `${fmt(m.t)} — ${m.label}` : fmt(m.t);
     b.setAttribute('aria-label', b.title);
-    b.addEventListener('click', (e) => { e.stopPropagation(); seek(m.t); send({ type: 'markerClick', marker: m }); });
+    b.addEventListener('click', (e) => { e.stopPropagation(); jump(m.t); send({ type: 'markerClick', marker: m }); });
     host.append(b);
   }
   placeMarkers();
@@ -206,7 +283,7 @@ const span = (cls: string, text: string) => { const e = document.createElement('
 function row(t: number, seekTo: number, cells: HTMLElement[], cls = '') {
   const li = document.createElement('li'), b = document.createElement('button');
   b.type = 'button'; if (cls) b.className = cls;
-  b.append(...cells); b.addEventListener('click', () => seek(seekTo)); li.append(b);
+  b.append(...cells); b.addEventListener('click', () => jump(seekTo)); li.append(b);
   shownRows.push({ li, t });
   return li;
 }
@@ -285,18 +362,18 @@ function cover(seq: number) {
 }
 /** Loaded spans for the inactivity ranges: without a chunk index the engine never restarts, so what it holds is contiguous. */
 function coverage(tot: number): { spans: Range[]; finalEnd?: number } {
-  if (meta.chunks?.length) return { spans: covered, finalEnd: finalCovered ? Math.max(tot, covered[covered.length - 1]?.end ?? 0) : undefined };
+  if (meta.chunks?.length) return { spans: covered, finalEnd: finalCovered && !live ? Math.max(tot, covered[covered.length - 1]?.end ?? 0) : undefined };
   const end = engine?.loadedEnd() ?? 0, complete = meta.totalChunks > 0 && loaded() >= meta.totalChunks;
   return complete ? { spans: [{ start: 0, end: Math.max(end, tot) }], finalEnd: Math.max(end, tot) } : { spans: [{ start: 0, end }] };
 }
-let actEngine: Engine | undefined, actLen = -1, actList: number[] = [];
+let actEngine: Engine | undefined, actLen = -1, actList: number[] = [], lastAct = 0;
 function refreshActivity(tot: number) {
   if (!engine) return;
   // Called every frame: only a new engine or new entries are worth the O(n) pass (a long session holds tens of thousands of mouse moves).
   const fresh = engine.activity();
   if (engine !== actEngine || fresh.length !== actLen) {
     actEngine = engine; actLen = fresh.length;
-    for (const t of fresh) actTimes.add(t); // survives restarts from a checkpoint
+    for (const t of fresh) { actTimes.add(t); if (t > lastAct) lastAct = t; } // survives restarts from a checkpoint
     actList = [...actTimes];
   }
   const times = actList;
@@ -317,7 +394,7 @@ function refreshActivity(tot: number) {
 
 let skippedTimer = 0;
 function maybeSkip(cur: number, tot: number) {
-  if (!skip || !wantPlay || dragging || !engine?.playing()) return;
+  if (!skip || following || !wantPlay || dragging || !engine?.playing()) return;
   const to = skipTarget(ranges, cur, tot);
   if (to === null) return;
   seek(to);
@@ -346,17 +423,18 @@ function refreshInfo(cur: number) {
 function play() {
   wantPlay = true;
   // Play pressed at the end of a fully loaded recording: start over (the engine would just stay at the end).
-  if (pendingSeek === undefined && engine && meta.totalChunks > 0 && loaded() >= meta.totalChunks && engine.loadedEnd() > 0 && engine.current() >= engine.loadedEnd()) seek(0);
+  if (!live && pendingSeek === undefined && engine && meta.totalChunks > 0 && loaded() >= meta.totalChunks && engine.loadedEnd() > 0 && engine.current() >= engine.loadedEnd()) seek(0);
   if (pendingSeek !== undefined) resumeAfterSeek = true; // starts once the seek target is loaded and applied
   else engine?.play();
   if (engine?.waiting()) request(next);
   labels();
 }
-function pause() { wantPlay = false; resumeAfterSeek = false; engine?.pause(); labels(); }
+function pause() { following = false; wantPlay = false; resumeAfterSeek = false; engine?.pause(); labels(); }
 const toggle = () => (wantPlay ? pause() : play());
 const setSpeed = (i: number) => { speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i))]; engine?.setSpeed(speed); labels(); };
 const stepSpeed = (d: number) => setSpeed(SPEEDS.indexOf(speed as never) + d);
 const setSkip = (v: boolean, fromUser = false) => { skip = v; labels(); if (fromUser) send({ type: 'skipInactive', value: v }); };
+$('live').addEventListener('click', () => { if (!following) goLive(); });
 $('play').addEventListener('click', toggle);
 $('speed').addEventListener('click', () => setSpeed((SPEEDS.indexOf(speed as never) + 1) % SPEEDS.length));
 $('skip').addEventListener('click', () => setSkip(!skip, true));
@@ -369,6 +447,7 @@ track.addEventListener('pointerdown', (e) => {
   if (!engine) return;
   track.setPointerCapture(e.pointerId);
   dragging = true;
+  unfollow();
   dragMs = ratioAt(e) * total();
   engine.pause();
   resumeAfterSeek = false; // a far seek still pending from before must not restart the playback under the pointer; the release resumes (endDrag)
@@ -397,13 +476,14 @@ document.addEventListener('keydown', (e) => {
   const onButton = tag === 'BUTTON';
   const now = dragging ? dragMs : engine?.current() ?? 0;
   if (e.key === ' ' && !onButton) toggle();
-  else if (e.key === 'ArrowLeft') seek(now - 5000);
-  else if (e.key === 'ArrowRight') seek(now + 5000);
+  else if (e.key === 'ArrowLeft') jump(now - 5000);
+  else if (e.key === 'ArrowRight') jump(now + 5000);
   else if (e.key === '[') stepSpeed(-1);
   else if (e.key === ']') stepSpeed(1);
-  else if (e.key === ',') seek(now - 1000);
-  else if (e.key === '.') seek(now + 1000);
+  else if (e.key === ',') jump(now - 1000);
+  else if (e.key === '.') jump(now + 1000);
   else if (e.key === 's') setSkip(!skip, true);
+  else if (e.key === 'l' && live) { if (!following) goLive(); }
   else if (e.key === 'f') $('fs').click();
   else return;
   e.preventDefault();
@@ -418,8 +498,10 @@ new ResizeObserver(() => { trackW = track.clientWidth; }).observe(track);
 function frame(now: number) {
   engine?.tick(now);
   // The engine stopped on its own at the end of a fully loaded recording: the button must not keep saying "Pause".
-  if (wantPlay && engine && !dragging && pendingSeek === undefined && !resumeAfterSeek && !engine.playing() && meta.totalChunks > 0 && loaded() >= meta.totalChunks) { wantPlay = false; labels(); }
+  if (!live && wantPlay && engine && !dragging && pendingSeek === undefined && !resumeAfterSeek && !engine.playing() && meta.totalChunks > 0 && loaded() >= meta.totalChunks) { wantPlay = false; labels(); }
   if (engine?.waiting()) request(next);
+  // Watched up to the latest moment of a live visit: from there on it is followed.
+  if (live && !following && wantPlay && !dragging && pendingSeek === undefined && next >= meta.totalChunks && engine?.waiting()) { following = true; setSpeed(SPEEDS.indexOf(1)); }
   const tot = total();
   refreshActivity(tot);
   maybeSkip(engine?.current() ?? 0, tot);
@@ -445,6 +527,7 @@ function frame(now: number) {
     refreshInfo(cur);
     markRows(cur);
     markSegment(cur);
+    reportLive();
   }
   requestAnimationFrame(frame);
 }
@@ -487,15 +570,18 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
       segments = []; segNow = -2;
       $('panel').hidden = true; $('panel-btn').hidden = true; $('panel-btn').setAttribute('aria-pressed', 'false');
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
-      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; sized = false; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
-      mode = m.mode; meta = m.meta;
+      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; sized = false; shownRows = []; actTimes.clear(); lastAct = 0; liveSent = ''; actList = []; actEngine = undefined; covered = []; finalCovered = false;
+      mode = m.mode; meta = m.meta; live = !!m.meta.live && !!m.meta.chunks?.length; following = false;
       startEngine(0);
       labels();
       send({ type: 'progress', loaded: 0, total: meta.totalChunks });
-      request(0);
+      if (live) goLive(); // from the last checkpoint: joining a long visit does not download it from the start
+      request(next);
       break;
+    case 'chunks': appendChunks(m.items); break;
+    case 'live': setLive(m.value); break;
     case 'chunk': onChunk(m.seq, m.data); break;
-    case 'seek': seek(m.ms); break;
+    case 'seek': jump(m.ms); break;
     case 'play': play(); break;
     case 'pause': pause(); break;
     case 'speed': setSpeed(SPEEDS.indexOf(m.value)); break;
@@ -515,7 +601,7 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
     case 'network': netItems = m.items; $('panel-btn').hidden = false; renderPanel(); break;
     case 'console': conItems = m.items; $('panel-btn').hidden = false; renderPanel(); break;
   }
-  if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); reportWindow(); }
+  if (m.type === 'load' || m.type === 'chunk' || m.type === 'chunks') { placeMarkers(); reportWindow(); }
 });
 
 labels();

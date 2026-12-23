@@ -31,6 +31,19 @@ describe('parseParentMessage', () => {
     expect(chunksOf({ totalChunks: 4, chunks: [...idx(3), 'x'] })).toBeUndefined();
   });
 
+  it('a live visit: needs a chunk index, extends it with consecutive entries, and says when it ends', () => {
+    const chunks = [{ seq: 0, first_ts: 1, last_ts: 2 }];
+    const live = (meta: unknown) => { const m = parseParentMessage({ type: 'load', mode: 'dom', meta }); return m?.type === 'load' ? m.meta.live : null; };
+    expect(live({ totalChunks: 1, chunks, live: true })).toBe(true);
+    expect(live({ totalChunks: 1, live: true })).toBeUndefined();
+    expect(live({ totalChunks: 1, chunks, live: 'yes' })).toBeUndefined();
+    const items = [{ seq: 4, first_ts: 5, last_ts: 6, checkpoint: true }, { seq: 5, first_ts: 7, last_ts: 8 }];
+    expect(parseParentMessage({ type: 'chunks', items })).toEqual({ type: 'chunks', items });
+    for (const bad of [[], undefined, [...items].reverse(), [items[0], 'x'], [{ seq: 4, first_ts: NaN, last_ts: 6 }]]) expect(parseParentMessage({ type: 'chunks', items: bad })).toBeNull();
+    expect(parseParentMessage({ type: 'live', value: false })).toEqual({ type: 'live', value: false });
+    expect(parseParentMessage({ type: 'live', value: 1 })).toBeNull();
+  });
+
   it('rejects malformed input', () => {
     const bad = [null, 'play', [], {}, { type: 'nope' }, { type: 'load', mode: 'video', meta: { totalChunks: 1 } },
       { type: 'load', mode: 'dom', meta: { totalChunks: -1 } }, { type: 'chunk', seq: 1.5, data: { events: [] } },

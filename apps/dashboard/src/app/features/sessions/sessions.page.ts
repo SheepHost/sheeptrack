@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom, map } from 'rxjs';
-import { ObserveApi, SessionRow, rangeBounds } from '../../core/api-observe';
+import { ObserveApi, Page, SessionRow, rangeBounds } from '../../core/api-observe';
 import { FlagsApi } from '../../core/api-product';
 import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
@@ -25,6 +25,8 @@ import { HelpLink } from '../help/help-link';
 const TEXT_FIELDS: TextKey[] = ['url', 'distinctId', 'errorText', 'clickedSelector', 'device'];
 const DURATION_KEYS = ['lt30', '30to300', 'gt300', 'gt900'] as const;
 const PANEL_TRI: TriKey[] = ['hasError', 'rageClick', 'errorClick', 'hasReplay'];
+type ListPage = Page<SessionRow> & { query: ReturnType<typeof toSessionQuery> };
+const LIVE_REFRESH_MS = 15_000;
 /** Phones, tablets and small laptops (the sidebar leaves ~700px at 1024): the nine-column table does not fit, the two-line rows do. */
 const PHONE_QUERY = '(max-width: 1100px)';
 
@@ -42,7 +44,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
       <st-sessions-tabs active="list" />
 
       <div class="chips" role="group" [attr.aria-label]="t('sessions.filters')">
-        @for (k of topTri; track k) {
+        @for (k of topTri(); track k) {
           <button class="chip" type="button" [attr.aria-pressed]="f()[k] !== null" (click)="cycle(k)">{{ triLabel(k) }}</button>
         }
         <button class="chip" type="button" [attr.aria-expanded]="panelOpen()" aria-controls="s-filters" (click)="panel.set(!panelOpen())">
@@ -94,8 +96,8 @@ const PHONE_QUERY = '(max-width: 1100px)';
       } @else {
         @if (!(phone() && rows().length)) {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
-          [emptyTitle]="count() ? t('sessions.noMatch') : f().playlist ? t('playlists.emptyCollection') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
-          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t(byCohort() ? 'sessions.emptyCohort' : 'sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
+          [emptyTitle]="f().live && count() === 1 ? t('sessions.live.none') : count() ? t('sessions.noMatch') : f().playlist ? t('playlists.emptyCollection') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
+          [emptyText]="f().live && count() === 1 ? t('sessions.live.noneHint') : count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t(byCohort() ? 'sessions.emptyCohort' : 'sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') {
@@ -112,7 +114,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
                 <button st-button size="sm" variant="ghost" type="button" (click)="$event.stopPropagation(); removeFromCollection(row.id)" (keydown)="$event.stopPropagation()">{{ t('playlists.remove') }}</button>
               }
               @case ('errorCount') { @if (row.errorCount) { <st-badge tone="danger">{{ row.errorCount }}</st-badge> } @else { 0 } }
-              @case ('replay') { @if (row.hasReplay) { <st-badge tone="primary">{{ t('sessions.replay') }}</st-badge> } }
+              @case ('replay') { @if (row.live) { <st-badge tone="success" [attr.title]="t('sessions.live.badgeTitle')">{{ t('sessions.live.badge') }}</st-badge> } @else if (row.hasReplay) { <st-badge tone="primary">{{ t('sessions.replay') }}</st-badge> } }
               @case ('page') { <span class="page-cell" [title]="row.entryUrl">{{ row.page }}</span> }
               @case ('startedAt') { <span class="nw" [title]="row.startedExact">{{ row.startedAt }}</span> }
               @default { {{ row[col.key] }} }
@@ -133,7 +135,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
                   <span class="m-main">
                     <span class="m-top">
                       @if (row.viewed === false) { <span class="unseen"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
-                      <span class="m-user">{{ visitorName(t, row.distinctId) }}</span><span class="m-time">{{ row.startedAt }}</span>
+                      <span class="m-user">{{ visitorName(t, row.distinctId) }}</span>@if (row.live) { <st-badge tone="success">{{ t('sessions.live.badge') }}</st-badge> }<span class="m-time">{{ row.startedAt }}</span>
                     </span>
                     <!-- line 2: the facts, then the marker pushed right, so the time on line 1 always ends at the same place -->
                     <span class="m-line2">
@@ -224,7 +226,11 @@ export class SessionsPage {
 
   /** The user filter matches personal data: hidden from a custom role without view_personal_data (the API refuses it). */
   protected readonly textFields = computed(() => (this.ws.can('view_personal_data') ? TEXT_FIELDS : TEXT_FIELDS.filter((k) => k !== 'distinctId')));
-  protected readonly topTri: TriKey[] = ['frustrated', 'viewed'];
+  /** No "Live" chip for a project that records no replay or switched the live view off (unless a link asks for it: it must be possible to clear). */
+  protected readonly topTri = computed<TriKey[]>(() => {
+    const r = this.ws.project()?.settings?.replay;
+    return [...((r?.enabled === false || r?.live === false) && !this.f().live ? [] : ['live' as const]), 'frustrated', 'viewed'];
+  });
   protected readonly panelTri = PANEL_TRI;
   protected readonly durationPatch = durationPatch;
   private readonly urlFilters = toSignal(this.route.queryParams.pipe(map(parseSessionFilters)), { initialValue: parseSessionFilters({}) });
@@ -232,9 +238,9 @@ export class SessionsPage {
   protected readonly f = computed(() => { const f = this.urlFilters(); return f.distinctId !== null && !this.ws.can('view_personal_data') ? { ...f, distinctId: null } : f; });
   protected readonly count = computed(() => activeCount(this.f()));
   protected readonly filterIcon = ListFilter;
-  /** Advanced-filters panel: open on its own while filters apply, until the user toggles it. */
+  /** Advanced-filters panel: open on its own while filters apply (the "Live" chip alone does not count: it is outside), until the user toggles it. */
   protected readonly panel = signal<boolean | null>(null);
-  protected readonly panelOpen = computed(() => this.panel() ?? this.count() > 0);
+  protected readonly panelOpen = computed(() => this.panel() ?? this.count() > (this.f().live ? 1 : 0));
 
   /**
    * Cursor stack: cursors[index] is the cursor of the page on screen. Tied to the filters (`scope`) it was built for: the moment they change
@@ -259,10 +265,19 @@ export class SessionsPage {
       return g.project && this.ws.can('view_replays') ? { project: g.project, q: toSessionQuery(this.f(), g, this.bounds(), this.cursor()) } : undefined;
     },
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
-    loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
+    loader: async ({ params }): Promise<ListPage> => {
+      const kept = this.kept?.query === params.q ? this.kept : null; // same query: a refresh, not other filters
+      this.kept = null;
+      try { return { ...(await this.api.sessions(params.project, params.q)), query: params.q }; } catch (e) { if (kept) return kept; throw e; }
+    },
   });
   /** The shared cohort filter is the likely cause of an empty list, before the consent banner or the sampling. */
   protected readonly byCohort = computed(() => !!this.global.value().cohort || !!this.global.value().notCohort);
+  /** The page on screen during a refresh nobody asked for: it stays when that refresh fails. */
+  private kept: ListPage | null = null;
+  /** Visits happening now change by themselves: while some are listed (or asked for), the page on screen is read again from time to time. */
+  private readonly follows = computed(() => !!this.f().live || this.rows().some((r) => r.live));
+  private refreshLive(): void { if (document.hidden || this.list.isLoading() || !this.list.hasValue()) return; this.kept = valueOf(this.list) ?? null; this.list.reload(); }
   /** Asked for an empty list without filters; not for an empty collection, which says nothing about the project. */
   protected readonly received = everReceived(() => !this.count() && !this.f().playlist && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;
@@ -273,6 +288,7 @@ export class SessionsPage {
       mq.addEventListener('change', on);
       inject(DestroyRef).onDestroy(() => mq.removeEventListener('change', on));
     }
+    effect((onCleanup) => { if (this.follows()) { const id = setInterval(() => this.refreshLive(), LIVE_REFRESH_MS); onCleanup(() => clearInterval(id)); } });
     effect(() => { const s = this.scope(); untracked(() => { if (!['', s].includes(this.pager().scope)) this.pager.set({ scope: '', cursors: [null], index: 0 }); }); });
   }
 

@@ -42,6 +42,7 @@ export const PREMIUM_MODULES = [
   'custom_domain',
   'custom_roles',
   'scim',
+  'live_replay',
 ] as const;
 export type PremiumModule = (typeof PREMIUM_MODULES)[number];
 export type PlanKey = 'free' | 'starter' | 'premium' | 'enterprise';

@@ -55,6 +55,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .btn:active { transform: scale(.98); background: color-mix(in srgb, var(--fg) 14%, transparent); }
 .btn[aria-pressed="true"] { color: var(--primary-text); }
 .btn.txt { min-width: 44px; font-family: "JetBrains Mono", ui-monospace, monospace; }
+/* Live visit: a filled dot while the viewer follows it, a ring when they watch an earlier moment (the button then brings them back). */
+.btn.live { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 999px; font-size: 12px; white-space: nowrap; background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary-text); }
+.btn.live:hover { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.btn.live i { width: 8px; height: 8px; border-radius: 50%; border: 2px solid currentColor; }
+.btn.live.on { background: transparent; color: var(--fg); cursor: default; }
+.btn.live.on i { border-color: var(--primary); background: var(--primary); }
+#live-short { display: none; }
 .ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 :focus-visible { outline: 2px solid var(--primary-text); outline-offset: 2px; }
 .time { flex: none; min-width: 84px; color: var(--muted); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
@@ -120,6 +127,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
   /* The thumb overhangs the start of the track by its radius (7px): keep it off the last digit of the time. */
   .time { min-width: 0; font-size: 11px; margin-right: 8px; }
   #panel-btn { display: none; }
+  /* A live visit is watched at its own pace: the live button takes the place of the speed and of the inactivity switch. */
+  :root[data-live] #speed, :root[data-live] #skip { display: none; }
+  .btn.live { padding: 0 8px; }
+  #live-text { display: none; } #live-short { display: inline; }
   .seg, .seg.now { color: transparent; }
 }
 

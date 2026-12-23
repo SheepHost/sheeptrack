@@ -15,6 +15,7 @@ import { refuseNamingCohorts } from '../auth/personal-data.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { COHORT_IDS, type SessionsQuery } from './dto.js';
 import { FRUSTRATED_MIN_SCORE } from './replay-workflow.lib.js';
+import { liveSql } from './live.js';
 import { forShareLink, isActivity, replayInfo, type ProjectNow } from './replay-status.lib.js';
 
 const SORT_COLUMNS = { startedAt: 'started_at', durationMs: 'duration_ms', errorCount: 'error_count', frustrationScore: 'frustration_score' } as const;
@@ -32,17 +33,18 @@ export const LIST_STATEMENT_TIMEOUT_MS = 8000;
 export const MAX_COUNTRIES = 50;
 const likeOf = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
 
-interface Row {
+export interface SessionDbRow {
   id: string; distinct_id: string; environment: string; started_at: Date; ended_at: Date; duration_ms: number; entry_url: string | null;
   platform: string | null; os: string | null; app_version: string | null; country: string | null; error_count: number; has_replay: boolean; bytes: bigint;
   rage_clicks: number; dead_clicks: number; error_clicks: number; frustration_score: number; viewed?: boolean | null;
-  replay_state?: string | null; replay_refused?: string | null; replay_purged_at?: Date | null;
+  replay_state?: string | null; replay_refused?: string | null; replay_purged_at?: Date | null; live?: boolean;
 }
-const toSession = (r: Row) => ({
+export const toSession = (r: SessionDbRow) => ({
   id: r.id, distinctId: r.distinct_id, environment: r.environment, startedAt: r.started_at, endedAt: r.ended_at, durationMs: r.duration_ms, entryUrl: r.entry_url,
   platform: r.platform, os: r.os, appVersion: r.app_version, country: r.country, errorCount: r.error_count, hasReplay: r.has_replay, bytes: r.bytes,
   rageClicks: r.rage_clicks, deadClicks: r.dead_clicks, errorClicks: r.error_clicks, frustrationScore: r.frustration_score,
   ...(r.viewed === undefined ? {} : { viewed: r.viewed }),
+  ...(r.live === undefined ? {} : { live: r.live }),
 });
 
 /** A boolean filter given as 'true' / 'false': the condition, or its negation. */
@@ -75,12 +77,13 @@ function countryFilter(country: string): Prisma.Sql {
   return Prisma.sql`s.country = ANY(${countries}::text[])`;
 }
 
-/** The yes/no filters on the session row: a replay, errors, frustration. */
+/** The yes/no filters on the session row: a replay, errors, frustration, being live. */
 function sessionFlagFilters(q: SessionsQuery): Prisma.Sql[] {
   const where: Prisma.Sql[] = [];
   if (q.hasReplay) where.push(Prisma.sql`s.has_replay = ${q.hasReplay === 'true'}`);
   if (q.hasError) where.push(q.hasError === 'true' ? Prisma.sql`s.error_count > 0` : Prisma.sql`s.error_count = 0`);
   if (q.frustrated) where.push(q.frustrated === 'true' ? Prisma.sql`s.frustration_score >= ${FRUSTRATED_MIN_SCORE}` : Prisma.sql`s.frustration_score < ${FRUSTRATED_MIN_SCORE}`);
+  if (q.live) where.push(yesNo(q.live, liveSql));
   return where;
 }
 
@@ -187,8 +190,9 @@ export class ReplayService {
    * `userId` (dashboard users only) adds `viewed` to each row and enables the `viewed` filter; share links and API keys pass none.
    * `pathOnlyUrls` (custom role without view_personal_data): the `url` filter matches the address without its query string and
    * fragment, which often carry e-mails or tokens, so it cannot probe them one guess at a time.
+   * `live` adds whether the visit is happening now; share links do not ask for it.
    */
-  async list(orgId: string, projectId: string, q: SessionsQuery, userId?: string, opts: { pathOnlyUrls?: boolean } = {}) {
+  async list(orgId: string, projectId: string, q: SessionsQuery, userId?: string, opts: { pathOnlyUrls?: boolean; live?: boolean } = {}) {
     const sort = q.sort ?? 'startedAt';
     const dir = q.order === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
     const col = Prisma.raw(`s.${SORT_COLUMNS[sort]}`); // whitelisted above, never user text
@@ -204,10 +208,10 @@ export class ReplayService {
     const kept = cohortIdsOf(q.cohortIds, 'cohortIds'), dropped = cohortIdsOf(q.excludeCohortIds, 'excludeCohortIds');
     const rows = await this.prisma.withOrg(orgId, async (tx) => {
       where.push(...await cohortFilter(tx, projectId, kept, false), ...await cohortFilter(tx, projectId, dropped, true));
-      return tx.$queryRaw<Row[]>`
+      return tx.$queryRaw<SessionDbRow[]>`
       SELECT s.id, s.distinct_id, s.environment, s.started_at, s.ended_at, s.duration_ms, s.entry_url, s.platform, s.os, s.app_version,
              s.country, s.error_count, s.has_replay, s.bytes, s.rage_clicks, s.dead_clicks, s.error_clicks, s.frustration_score,
-             ${seen ?? Prisma.sql`NULL::boolean`} AS viewed
+             ${seen ?? Prisma.sql`NULL::boolean`} AS viewed${opts.live ? Prisma.sql`, ${liveSql} AS live` : Prisma.empty}
       FROM sessions s WHERE ${Prisma.join(where, ' AND ')}
       ORDER BY ${col} ${dir}, s.id ${dir} LIMIT ${limit + 1}`;
     }, { statementTimeoutMs: LIST_STATEMENT_TIMEOUT_MS })
@@ -234,7 +238,7 @@ export class ReplayService {
    */
   async detail(orgId: string, projectId: string, id: string, opts: { share?: boolean } = {}) {
     return this.prisma.withOrg(orgId, async (tx) => {
-      const [s] = await tx.$queryRaw<Row[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
+      const [s] = await tx.$queryRaw<SessionDbRow[]>`SELECT s.*${opts.share ? Prisma.empty : Prisma.sql`, ${liveSql} AS live`} FROM sessions s WHERE s.project_id = ${projectId}::uuid AND s.id = ${id}`;
       if (!s) throw new NotFoundException('Session not found');
       type Ev = { id: string; ts: Date; name: string; distinct_id: string; props: unknown };
       const where = Prisma.sql`project_id = ${projectId}::uuid AND session_id = ${id} AND ts BETWEEN ${s.started_at}::timestamptz - interval '10 minutes' AND ${s.ended_at}::timestamptz + interval '10 minutes'`;
@@ -282,7 +286,7 @@ export class ReplayService {
    * sample rate, triggers, published banner, and whether a replay quota (org plan or project) was full in the month the session started.
    * The plan limits are today's: a plan changed since then is not taken into account.
    */
-  protected async projectNow(tx: Prisma.TransactionClient, orgId: string, projectId: string, s: Row): Promise<ProjectNow> {
+  protected async projectNow(tx: Prisma.TransactionClient, orgId: string, projectId: string, s: SessionDbRow): Promise<ProjectNow> {
     const p = await tx.project.findFirst({ where: { id: projectId, organizationId: orgId }, include: { organization: { include: { plan: true } } } });
     if (!p) throw new NotFoundException('Project not found');
     const replay = isObject(p.settings) && isObject(p.settings.replay) ? p.settings.replay : {};
@@ -348,7 +352,7 @@ export class ReplayService {
   /** Deletes the session, its chunks (rows then blobs) and its events. */
   async remove(orgId: string, projectId: string, id: string) {
     const keys = await this.prisma.withOrg(orgId, async (tx) => {
-      const [s] = await tx.$queryRaw<Row[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
+      const [s] = await tx.$queryRaw<SessionDbRow[]>`SELECT * FROM sessions WHERE project_id = ${projectId}::uuid AND id = ${id}`;
       if (!s) throw new NotFoundException('Session not found');
       const chunks = await tx.replayChunk.findMany({ where: { projectId, sessionId: id }, select: { s3Key: true } });
       await tx.replayChunk.deleteMany({ where: { projectId, sessionId: id } });

@@ -411,3 +411,139 @@ describe('player: markers, page segments and the technical panel', () => {
     expect(document.getElementById('panel-btn')!.hidden).toBe(true);
   });
 });
+
+describe('player: live visit', () => {
+  const liveBtn = () => document.getElementById('live')!;
+  const all = busy(0, 40);
+  const entry = (i: number, first = T0 + i * 10_000) => ({ seq: i, first_ts: first, last_ts: first + 9_999 });
+  const asked: number[] = [];
+  /** Answers every request until none is left; `asked` keeps the positions. */
+  const answer = () => {
+    for (let round = 0; round < 20; round++) {
+      const need = sent.splice(0).filter((m) => m.type === 'needChunk');
+      if (!need.length) break;
+      for (const m of need) { asked.push(m.seq as number); post({ type: 'chunk', seq: m.seq, data: framesChunk(m.seq as number, all[m.seq as number] ?? []) }); }
+      step(16);
+    }
+  };
+  const join = (chunks: unknown[] = index) => { asked.length = 0; sent.length = 0; post({ type: 'load', mode: 'frames', meta: { totalChunks: chunks.length, chunks, live: true } }); answer(); step(16, 20); };
+  const state = () => sent.filter((m) => m.type === 'live').at(-1) as { following: boolean; idleMs: number } | undefined;
+  const play = (ms: number) => step(100, ms / 100);
+
+  it('joins at the latest chunk, from the last checkpoint, without downloading the visit from its start', () => {
+    join();
+    expect(Math.min(...asked)).toBe(12);
+    const t = lastTime()!;
+    expect(t.playing).toBe(true);
+    expect(t.current).toBeGreaterThanOrEqual(130_000);
+    expect(liveBtn().hidden).toBe(false);
+    expect(liveBtn().classList.contains('on')).toBe(true);
+    expect(state()).toMatchObject({ following: true });
+  });
+
+  it('a visit of a single chunk can be joined', () => {
+    join([entry(0)]);
+    expect(asked).toEqual([0]);
+    expect(lastTime()!.playing).toBe(true);
+  });
+
+  it('waits at the end instead of stopping, and goes on with the next chunk', () => {
+    join();
+    play(15_000);
+    expect(playBtn().getAttribute('aria-label')).toBe('Pause');
+    post({ type: 'chunks', items: [entry(14)] });
+    answer(); play(1000);
+    const t = lastTime()!;
+    expect(t.playing).toBe(true);
+    expect(t.current).toBeGreaterThan(139_000);
+  });
+
+  it('jumps ahead when chunks pile up or the visitor was away, so the delay never adds up', () => {
+    join();
+    post({ type: 'chunks', items: [entry(14), entry(15), entry(16), entry(17)] });
+    answer(); play(500);
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(170_000);
+    expect(lastTime()!.current).toBeLessThan(172_000);
+  });
+
+  it('does not jump for a chunk that arrives while the previous one still plays', () => {
+    join();
+    play(8000); // about 138 s
+    post({ type: 'chunks', items: [entry(14)] });
+    answer(); play(300);
+    expect(lastTime()!.current).toBeLessThan(140_000);
+  });
+
+  it('pausing or going back leaves the live; new chunks do not move the viewer; the button brings them back at 1x', () => {
+    join();
+    post({ type: 'seek', ms: 125_000 });
+    step(16, 20);
+    expect(liveBtn().classList.contains('on')).toBe(false);
+    expect(state()).toMatchObject({ following: false });
+    post({ type: 'speed', value: 2 });
+    post({ type: 'chunks', items: [entry(14), entry(15)] });
+    answer(); play(500);
+    expect(lastTime()!.current).toBeLessThan(130_000);
+    liveBtn().click(); play(500);
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(150_000);
+    expect(document.getElementById('speed')!.textContent).toMatch(/^1/);
+    post({ type: 'pause' }); play(500);
+    const at = lastTime()!.current;
+    post({ type: 'chunks', items: [entry(16)] });
+    answer(); play(500);
+    expect(lastTime()).toMatchObject({ current: at, playing: false });
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true })); play(500);
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(160_000);
+  });
+
+  it('coming back from the very start of the visit works before the middle is loaded', () => {
+    join();
+    post({ type: 'seek', ms: 0 });
+    liveBtn().click(); answer(); play(500);
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(130_000);
+    expect(lastTime()!.playing).toBe(true);
+  });
+
+  it('playing up to the latest moment follows again', () => {
+    join();
+    post({ type: 'seek', ms: 136_000 });
+    expect(liveBtn().classList.contains('on')).toBe(false);
+    play(5000);
+    expect(liveBtn().classList.contains('on')).toBe(true);
+  });
+
+  it('ignores entries already known and refuses a hole', () => {
+    join();
+    post({ type: 'chunks', items: [entry(12), entry(13)] });
+    post({ type: 'chunks', items: [entry(15)] });
+    answer();
+    expect(asked).not.toContain(15);
+    post({ type: 'chunks', items: [entry(13), entry(14), entry(15)] });
+    answer();
+    expect(asked).toEqual(expect.arrayContaining([14, 15]));
+  });
+
+  it('the end of the visit makes it a plain replay; the visitor coming back resumes the live for who stayed at the end', () => {
+    join();
+    play(12_000);
+    post({ type: 'live', value: false });
+    play(500);
+    expect(liveBtn().hidden).toBe(true);
+    expect(playBtn().getAttribute('aria-label')).not.toBe('Pause');
+    post({ type: 'live', value: true });
+    post({ type: 'chunks', items: [entry(14, T0 + 400_000)] });
+    sent.splice(0).filter((m) => m.type === 'needChunk').forEach((m) => post({ type: 'chunk', seq: m.seq, data: { first_ts: T0 + 400_000, last_ts: T0 + 409_999, frames: [{ ts: T0 + 400_000, w: 100, h: 200, mime: 'image/webp', data: 'AAAA' }, { ts: T0 + 409_000, w: 100, h: 200, mime: 'image/webp', data: 'AAAA' }], events: [] } }));
+    play(500);
+    expect(liveBtn().hidden).toBe(false);
+    expect(lastTime()!.current).toBeGreaterThanOrEqual(400_000);
+    expect(lastTime()!.playing).toBe(true);
+    expect(state()!.idleMs).toBeGreaterThan(200_000); // nothing done since the last touch at 139 s
+  });
+
+  it('a plain replay shows no live button and the key does nothing', () => {
+    loadAll(all);
+    expect(liveBtn().hidden).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true })); play(500);
+    expect(lastTime()?.playing).toBe(false);
+  });
+});

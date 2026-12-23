@@ -7,7 +7,9 @@ export interface Marker { t: number; kind: MarkerKind; label?: string }
 export interface NetworkEntry { t: number; method: string; url: string; status: number; durationMs?: number; size?: number }
 export interface ConsoleEntry { t: number; level: 'log' | 'info' | 'warn' | 'error' | 'debug'; text: string }
 /** chunks[].checkpoint: playback can start from that chunk (the player seeks from the last one before the target). */
-export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[]; base?: string }
+export interface ChunkEntry { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }
+/** live: the visit is still going on, the player starts at its latest moment and follows it. */
+export interface LoadMeta { totalChunks: number; durationMs?: number; chunks?: ChunkEntry[]; live?: boolean; base?: string }
 /** A page of the visit on the progress bar: [start, end] in player time, labelled with its path (plain text, max 80 chars). `url`: its address, shown above the replay. */
 export interface Segment { start: number; end: number; label: string; url?: string }
 /** Text of a clicked element, read by the player in the recorded page at time `t` (plain text, max LABEL_MAX chars, masked text stays masked); '' = a click on something without a text. */
@@ -19,6 +21,8 @@ export const LABELS_MAX = 5000;
 export type ParentMessage =
   | { type: 'load'; v?: number; mode: 'dom' | 'frames'; meta: LoadMeta }
   | { type: 'chunk'; seq: number; data: unknown } // seq = position 0..totalChunks-1, not the stored seq
+  | { type: 'chunks'; items: ChunkEntry[] } // live visit: what follows the index sent so far
+  | { type: 'live'; value: boolean } // the visit ended, or its visitor came back
   | { type: 'seek'; ms: number }
   | { type: 'play' }
   | { type: 'pause' }
@@ -41,6 +45,7 @@ export type PlayerMessage =
   | { type: 'progress'; loaded: number; total: number }
   | { type: 'time'; current: number; total: number; playing: boolean }
   | { type: 'markerClick'; marker: Marker }
+  | { type: 'live'; following: boolean; idleMs: number } // live visit: does the viewer follow it, and since when the recording shows no gesture
   | { type: 'needChunk'; seq: number }
   | { type: 'skipInactive'; value: boolean }
   | { type: 'pageSize'; width: number; height: number }; // CSS px: recorded document ('page' view), or recorded window ('player' view, once per load)
@@ -68,6 +73,7 @@ export function parsePlayerMessage(data: unknown): PlayerMessage | null {
     case 'time': return num(data['current']) && num(data['total']) && typeof data['playing'] === 'boolean' ? { type: 'time', current: data['current'], total: data['total'], playing: data['playing'] } : null;
     case 'pageSize': return num(data['width']) && num(data['height']) && data['width'] > 0 && data['height'] > 0 ? { type: 'pageSize', width: data['width'], height: data['height'] } : null;
     case 'needChunk': return Number.isInteger(data['seq']) && (data['seq'] as number) >= 0 ? { type: 'needChunk', seq: data['seq'] as number } : null;
+    case 'live': return typeof data['following'] === 'boolean' && num(data['idleMs']) && data['idleMs'] >= 0 ? { type: 'live', following: data['following'], idleMs: data['idleMs'] } : null;
     case 'skipInactive': return typeof data['value'] === 'boolean' ? { type: 'skipInactive', value: data['value'] } : null;
     case 'error': return data['code'] === 'unsupported_version' && typeof data['message'] === 'string' ? { type: 'error', code: 'unsupported_version', message: data['message'].slice(0, 500) } : null;
     case 'labels': {

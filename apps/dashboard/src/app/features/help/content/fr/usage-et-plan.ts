@@ -58,7 +58,7 @@ Un plan peut aussi activer ou non des fonctions. Par exemple, sans la fonction S
 
 - **Gratuit** : 1 projet, les quotas gratuits, aucun module premium.
 - **Starter** : 5 projets, des quotas plus larges que le plan gratuit, aucun module premium. Un prix fixe par mois, sans siège. Il n'apparaît que si l'instance le vend.
-- **Premium** : projets illimités, les résumés IA des sessions (avec une limite mensuelle fixée par l'opérateur de l'instance), replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
+- **Premium** : projets illimités, les résumés IA des sessions (avec une limite mensuelle fixée par l'opérateur de l'instance), suivi des visites en direct, replays longue durée et export vers S3, avec des quotas plus larges. Un prix fixe par mois.
 - **Entreprise** : tout Premium, plus le SSO et le journal d'audit avancé, avec les quotas les plus larges. Le prix est **par siège** et par mois.
 
 Sur chaque carte : le prix, les quotas, les modules inclus et un bouton.

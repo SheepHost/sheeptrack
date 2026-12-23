@@ -370,7 +370,7 @@ Model: self-hosted is 100 % free with no limit (`TENANCY_MODE` ≠ `multi`: neve
 | | Free | Starter | Premium | Enterprise |
 |---|---|---|---|---|
 | Projects | 1 | 5 | unlimited | unlimited |
-| Modules | none | none | `extended_replay` and `s3_export` | Premium + `sso`, `audit_log_advanced` and `scim` |
+| Modules | none | none | `live_replay`, `extended_replay` and `s3_export` | Premium + `sso`, `audit_log_advanced` and `scim` |
 | Monthly quotas | 50,000 events, 100 replays, 500 MB | 250,000 events, 500 replays, 5 GB | 1,000,000 events, 2,000 replays, 20 GB | 5,000,000 events, 10,000 replays, 100 GB |
 | Credits past the quotas | no | no | yes | yes |
 | Billing | – | one subscription, quantity 1 | one subscription, quantity 1 | per seat, quantity = seats, **minimum 3** |
@@ -542,6 +542,8 @@ SSO of an organization is a module of the commercial edition (`ee/`). When the o
 Without the commercial code, the SSO code is absent: no `ee/` folder, or `SHEEPTRACK_EE=off`. Then nothing is enforced and members of a formerly enforced domain sign in with their password again, and the SSO routes answer 404. The stored configuration stays in the database and applies again when `ee/` is loaded. Sessions of the domain that were revoked when enforcement was switched on are not restored. Do not use `SHEEPTRACK_EE=off` on an instance that has organizations with enforced SSO unless you accept that.
 
 Extended replay (`extended_replay`): the replay duration of a project is `retention_replay_days` (at most 90 for new settings), or `retention_replay_extended_days` (91 to 730) while the organization has the module. The daily `retention` task asks the gate for each project that has an extended value. When the module is lost (subscription ended, license expired), replays older than the base duration are not deleted at once: the retention job stores the date it first saw the loss (`projects.retention_replay_extended_lost_at`), keeps them for a 30-day grace period (`EXTENDED_REPLAY_GRACE_DAYS`), then applies the base duration and purges them. If the module comes back during the grace period, the date is cleared and nothing is lost. The date is also cleared when the extended value is set or removed through the route. If the gate cannot answer (for example the subscription cannot be read), the replay purge skips that project and retries at the next run; the purge of session rows keeps them.
+
+Live view (`live_replay`): nothing to configure, no new table and no change in the SDKs. A session is live while `replay_chunks` keeps getting rows for it (2 minutes, `apps/server/src/replay/live.ts`), so any replica can answer and no connection is held open. Each person watching sends one request every 2 seconds (three short indexed reads), plus one read of the replay storage per new chunk, about one every 5 seconds while the visitor is active; nothing is sent while their tab is hidden. The screen is 5 to 8 seconds behind the visitor, mostly because the SDK sends a chunk every 5 seconds. Without the module, or with `settings.replay.live = false` on the project, the session opens as a plain replay.
 
 ## /metrics
 

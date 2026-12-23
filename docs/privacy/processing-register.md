@@ -10,7 +10,7 @@
 | Name of the processing | Audience measurement and session replay [project name] |
 | Controller | [customer or publisher], [contact] |
 | Processor | [SheepTrack publisher], [contact] |
-| Purposes | usage analysis, error diagnosis, replay, feature flags |
+| Purposes | usage analysis, error diagnosis, replay (including while the visit is in progress, if the live view is on), feature flags |
 | Data subjects | visitors of the site or application [name] |
 | Categories of data | usage events, random browser identifier (pseudonymous), session recording with form fields masked, user identifier and traits (if consent), consent log; the IP address is used for the country and not stored |
 | Sensitive data | none collected deliberately; masking of inputs and sensitive content by default |
