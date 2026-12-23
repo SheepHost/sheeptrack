@@ -224,3 +224,48 @@ test('the share link detail carries the replay status only, never the reason or 
   const other = await signup(h.base, 'rstatus-other');
   assert.ok([403, 404].includes((await other.client.req('GET', `/api/v1/projects/${t.p.id}/sessions/${sid}`)).status));
 });
+
+test('live: a visit whose recording still arrives is live on the list and the detail; not once silent for two minutes, refused, or switched off; never on a share link', async () => {
+  const t = await tenant();
+  const base = `/api/v1/projects/${t.p.id}`;
+  const list = async (query = '') => (await t.client.req('GET', `${base}/sessions?${query}`)).json.items as { id: string; live?: boolean }[];
+  const liveOf = async (sid: string) => (await t.client.req('GET', `${base}/sessions/${sid}`)).json.session.live as boolean;
+  const age = (sid: string, seconds: number) => q(`UPDATE replay_chunks SET created_at = now() - $3::int * interval '1 second' WHERE project_id=$1 AND session_id=$2`, [t.p.id, sid, seconds]);
+  const on = uuid7(), gone = uuid7(), eventsOnly = uuid7();
+  for (const sid of [on, gone, eventsOnly]) await send(t, [pv(sid, Date.now() - 1000)]);
+  for (const sid of [on, gone]) assert.equal((await upload(t, sid, 0, chunk(Date.now() - 1000, Date.now()))).status, 202);
+  await age(gone, 121); // just past the window
+  await age(on, 118); // just inside
+  assert.deepEqual(Object.fromEntries((await list()).map((s) => [s.id, s.live])), { [on]: true, [gone]: false, [eventsOnly]: false });
+  assert.deepEqual((await list('live=true')).map((s) => s.id), [on]);
+  assert.deepEqual((await list('live=false')).map((s) => s.id).sort(), [gone, eventsOnly].sort());
+  assert.equal((await t.client.req('GET', `${base}/sessions?live=maybe`)).status, 400);
+  assert.equal(await liveOf(on), true);
+  assert.equal(await liveOf(gone), false);
+
+  // A refused chunk (consent withdrawn) ends it within seconds; a chunk too large does not.
+  assert.equal((await upload(t, on, 1, chunk(Date.now() - 1000, Date.now(), false))).status, 403);
+  assert.equal(await liveOf(on), false);
+  await age(on, 15);
+  assert.equal(await liveOf(on), true, 'the last accepted chunk is still recent');
+  await age(on, 25);
+  assert.equal(await liveOf(on), false);
+  await q(`UPDATE sessions SET replay_refused = 'too_large' WHERE project_id=$1 AND id=$2`, [t.p.id, on]);
+  assert.equal(await liveOf(on), true);
+
+  const link = await t.client.req('POST', `${base}/share-links`, { targetKind: 'project', expiresInDays: 1 });
+  const guest = new Client(h.base), share = `/api/v1/share/${link.json.token}`;
+  const shared = (await guest.req('GET', `${share}/sessions?live=true`)).json.items as object[];
+  assert.equal(shared.length, 3, 'the filter is ignored: it would tell who is on the site');
+  assert.ok(shared.every((s) => !('live' in s)));
+  assert.ok(!('live' in (await guest.req('GET', `${share}/sessions/${on}`)).json.session));
+
+  // The switch of the project settings; the SDK configuration never mentions it.
+  assert.equal((await t.client.req('PATCH', base, { settings: { replay: { live: false } } })).status, 200);
+  assert.equal(await liveOf(on), false);
+  assert.deepEqual(await list('live=true'), []);
+  assert.equal((await list('live=false')).length, 3);
+  const cfg = await sdk().req('GET', `/i/v1/config?key=${t.p.publicKey}`);
+  assert.equal(cfg.status, 200, cfg.text);
+  assert.ok(!('live' in cfg.json.replay));
+});

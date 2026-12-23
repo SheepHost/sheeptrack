@@ -1,5 +1,5 @@
 import { ChunkInfo, SessionComment, TimelineEvent } from '../../core/api-observe';
-import { ConsoleEntry, LoadMeta, Marker, NetworkEntry } from './player-protocol';
+import { ChunkEntry, ConsoleEntry, LoadMeta, Marker, NetworkEntry } from './player-protocol';
 
 /** Replay origin: epoch ms of the first chunk (all player times are relative to it). Falls back to the session start. */
 export const replayOrigin = (chunks: ChunkInfo[], sessionStart: string): number => Date.parse(chunks[0]?.firstTs ?? sessionStart);
@@ -8,13 +8,17 @@ export const replayOrigin = (chunks: ChunkInfo[], sessionStart: string): number 
 export const pageBase = (events: TimelineEvent[]): string | undefined =>
   events.map((e) => e.props?.['url']).find((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u));
 
-export function loadMeta(chunks: ChunkInfo[], fallbackDuration: number, base?: string): LoadMeta {
+/** Index entries of the chunks from position `from` on. seq = position: the player wants 0..N-1, stored seqs can have gaps (a lost upload). */
+export const chunkEntries = (chunks: ChunkInfo[], from = 0): ChunkEntry[] =>
+  chunks.slice(from).map((c, i) => ({ seq: from + i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs), ...(c.hasFullSnapshot ? { checkpoint: true } : {}) }));
+
+export function loadMeta(chunks: ChunkInfo[], fallbackDuration: number, base?: string, live = false): LoadMeta {
   const last = chunks[chunks.length - 1];
   return {
     totalChunks: chunks.length,
-    durationMs: last ? Math.max(0, Date.parse(last.lastTs) - Date.parse(chunks[0].firstTs)) : fallbackDuration,
-    // seq = position: the player wants 0..N-1, stored seqs can have gaps (a lost upload).
-    chunks: chunks.map((c, i) => ({ seq: i, first_ts: Date.parse(c.firstTs), last_ts: Date.parse(c.lastTs), ...(c.hasFullSnapshot ? { checkpoint: true } : {}) })),
+    // A live visit has no duration yet: the player takes it from the index as it grows.
+    ...(live ? { live } : { durationMs: last ? Math.max(0, Date.parse(last.lastTs) - Date.parse(chunks[0].firstTs)) : fallbackDuration }),
+    chunks: chunkEntries(chunks),
     base,
   };
 }

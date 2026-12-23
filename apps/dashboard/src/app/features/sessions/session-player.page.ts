@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, resource, signal, untracked, viewChild } from '@angular/core';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { ObserveApi, Playlist, SessionComment, SessionDetail, ShareLink } from '../../core/api-observe';
 import { Auth } from '../../core/auth';
 import { GlobalFilters } from '../../core/filters';
@@ -27,12 +27,12 @@ export const SHARE_PASSWORD_MAX = 128;
 /** Session page: header, sandboxed player with timeline, share link and deletion. */
 @Component({
   selector: 'st-session-player-page',
-  imports: [PremiumGate, ProjectGate, SessionAiSummary, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
+  imports: [RouterLink, PremiumGate, ProjectGate, SessionAiSummary, BackLink, Button, ConfirmSheet, Icon, Input, Select, SessionComments, SessionReplay, Sheet, Toggle],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate capability="view_replays">@if (ws.can('view_replays')) {<div class="page">
       <st-back-link link="/sessions" [query]="backParams()" [label]="t('nav.sessions')" />
-      <st-session-replay #replay [source]="source()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" [aiTab]="true" (loaded)="onLoaded($event)" (ended)="onEnded()">
+      <st-session-replay #replay [source]="source()" [live]="live()" [at]="at() ?? null" [comments]="comments()" [autoplay]="chained()" [aiTab]="true" (loaded)="onLoaded($event)" (ended)="onEnded()">
         <ng-container replay-actions>
           @if (hasNext()) { <button st-button type="button" (click)="playNext(false)">{{ t('sessions.nextSession') }} &rarr;</button> }
           @if (ws.canWrite() && ws.can('view_personal_data')) { <button st-button type="button" (click)="openShare()" [disabled]="!detail()">{{ t('sessions.share') }}</button> }
@@ -45,6 +45,9 @@ export const SHARE_PASSWORD_MAX = 128;
             @if (ws.isAdmin()) { <button type="button" class="mi danger" (click)="closeMenu(); deleteOpen.set(true)" [disabled]="!detail()">{{ t('sessions.deleteSession') }}</button> }
           </div>
         </ng-container>
+        @if (liveLocked()) {
+          <p replay-live class="live-locked small">{{ t('sessions.live.locked') }} @if (ent.hosted()) { {{ t('sessions.live.lockedPlan') }} <a [routerLink]="['/organization']" [queryParams]="{ tab: 'plan' }">{{ t('premium.cta') }}</a> } @else { {{ t(ent.license()?.status === 'expired' ? 'premium.licenceExpired' : 'premium.licence') }} }</p>
+        }
         <st-session-comments replay-notes [comments]="comments()" [time]="replay.time()" [canWrite]="ws.canWrite()" [isAdmin]="ws.isAdmin()" [userId]="auth.user()?.id ?? null"
           [busy]="commentBusy()" (seek)="replay.seek($event)" (add)="addComment($event)" (remove)="removeComment($event)" />
         <st-premium-gate replay-ai module="ai_replay">
@@ -105,6 +108,7 @@ export const SHARE_PASSWORD_MAX = 128;
   `,
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
+    .live-locked { margin: 0; color: var(--text-2); }
     .new { align-items: end; } .new st-input { flex: 1; }
     .opt { flex-wrap: nowrap; min-height: var(--hit); } .opt span { min-width: 0; overflow-wrap: anywhere; }
     .coll { flex-wrap: nowrap; min-height: var(--hit); } .coll span { min-width: 0; overflow-wrap: anywhere; }
@@ -130,10 +134,18 @@ export class SessionPlayerPage {
   });
   private readonly api = inject(ObserveApi);
   protected readonly ws = inject(Workspace);
-  private readonly ent = inject(Entitlements);
+  protected readonly ent = inject(Entitlements);
   /** Module ai_replay usable (or its check failed: the server then decides). Off while the check runs, so a locked module is never fetched. */
   // Before the organization is known, Entitlements is "ready" with nothing locked: waiting for it avoids one call answered 402.
   protected readonly aiOn = computed(() => !!this.ws.org() && this.ent.state() !== 'loading' && !this.ent.locked('ai_replay'));
+  /** Module live_replay, by the same rule. */
+  private readonly liveOn = computed(() => !!this.ws.org() && this.ent.state() !== 'loading' && !this.ent.locked('live_replay'));
+  protected readonly live = computed(() => {
+    const p = this.filters.value().project, id = this.id();
+    return p && this.liveOn() ? (since?: string) => this.api.liveUpdates(p, id, since) : null;
+  });
+  /** A visit happening now that this plan (or licence) cannot follow: said on that visit only. */
+  protected readonly liveLocked = computed(() => !!this.detail()?.session.live && this.ent.locked('live_replay'));
   private readonly router = inject(Router);
   protected readonly toasts = inject(Toasts);
   protected readonly auth = inject(Auth);

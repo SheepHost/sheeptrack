@@ -11,19 +11,19 @@ const guide: Guide = {
       title: 'Retrouver une session',
       body: `[Replays](/sessions) liste les sessions du projet sur la période choisie en haut de page, 25 par page (Précédent / Suivant). Une session peut exister sans replay : son badge « Replay » indique si elle a été enregistrée.
 
-Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **Visiteur frustré** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
+Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **En direct**, **Visiteur frustré** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
 
 - **Pays**, **Navigateur**, **Système**, **Plateforme**, **Durée** : à choisir dans une liste.
 - **Événement** : la session contient cet événement.
 - **Flag** : la session a reçu cette valeur du flag.
 - **Avec erreurs**, **Avec clics répétés**, **Avec clics en erreur**, **Avec replay** : un premier clic garde les sessions qui en ont, un deuxième celles qui n'en ont pas (« Sans erreur »), un troisième retire le filtre.
-- Sous « Plus de critères », **Page ou écran** : la session a visité une adresse qui contient ce texte. **Utilisateur** : identifiant exact. **Message d'erreur** : une erreur de la session contient ce texte. **Appareil** : contient ce texte. **Sélecteur cliqué** : sélecteur CSS exact, tel que capturé.
+- Sous « Plus de critères », **Page ou écran** : la session a visité une adresse qui contient ce texte. **Visiteur** : identifiant exact. **Message d'erreur** : une erreur de la session contient ce texte. **Appareil** : contient ce texte. **Sélecteur cliqué** : sélecteur CSS exact, tel que capturé.
 
 Quelques recherches utiles :
 
 - Où les gens se frustrent : **Visiteur frustré**, ou **Avec clics répétés**.
 - Une erreur suivie d'un clic raté : **Avec clics en erreur**.
-- Ce qui s'est passé pour un client précis : **Utilisateur**.
+- Ce qui s'est passé pour un client précis : **Visiteur**.
 - Les longues sessions problématiques : tri par **Erreurs**, ordre décroissant.`,
     },
     {
@@ -33,13 +33,25 @@ Quelques recherches utiles :
 
 **Lecteur**
 - Lecture / pause, barre de progression, vitesse 0,5×, 1×, 2×, 4× ou 8×, « Sauter les inactivités », plein écran.
-- Clavier : espace (lecture/pause), flèches gauche et droite (5 secondes), \`[\` et \`]\` (vitesse), \`f\` (plein écran).
+- Clavier : espace (lecture/pause), flèches gauche et droite (5 secondes), \`[\` et \`]\` (vitesse), \`f\` (plein écran), \`l\` (revenir au direct).
 - Le panneau « Réseau et console » liste les requêtes et les messages de la console de la session.
 - Les **marqueurs** sur la barre de progression signalent les problèmes (erreurs, requêtes en échec avec un code 400 et plus ou sans réponse, clics répétés, clics sans effet et clics en erreur) et vos notes. Cliquez sur un marqueur pour y aller.
 
 **Parcours** (à droite) : ce que le visiteur a fait, page par page, en phrases simples. **Problèmes** ne garde que ce qui s'est mal passé, **Notes** contient les commentaires de votre équipe. Cliquer sur une ligne place la lecture 2 secondes avant. « Afficher le détail technique », sous le parcours, liste les événements bruts, les requêtes et les messages de la console. Le parcours est limité à 5 000 événements par session.
 
 Depuis une [erreur](/errors) (« Voir le replay ») ou depuis un événement (« Ouvrir la session »), la lecture démarre au moment de l'événement. Depuis un [entonnoir](/funnels), « Ouvrir le replay » ouvre la dernière session de l'utilisateur perdu.`,
+    },
+    {
+      id: 'live',
+      title: 'Suivre une visite en direct',
+      body: `Une visite en cours porte le badge **En direct** dans la liste. Le filtre **En direct** ne garde que celles-là, quelle que soit la période choisie. Ouvrez-en une : le lecteur montre l'écran du visiteur avec quelques secondes de retard, et le parcours se complète tout seul (pages, clics, erreurs). Le suivi en direct est inclus à partir du plan Premium ; sans lui, le badge reste visible et la session s'ouvre comme un replay ordinaire.
+
+- **Revenir en arrière** : mettez en pause ou déplacez-vous dans la barre, la visite continue de s'enregistrer. « Revenir au direct », dans le lecteur, ou la touche \`l\` ramène au dernier moment.
+- **Visiteur inactif** : affiché après 30 secondes sans geste. Un visiteur qui lit, qui a changé d'onglet ou qui est parti se ressemblent vus d'ici.
+- **Fin de visite** : après 2 minutes sans rien recevoir, la page devient un replay ordinaire, sans rechargement. Si le visiteur revient, le direct reprend.
+- **Connexion perdue** : la page réessaie seule et rattrape ce qui manque.
+
+Regarder une visite n'enregistre rien de plus : ce sont les mêmes données que le replay, avec les mêmes masquages et le même consentement. Il faut avoir le droit de voir les replays, et un lien de partage ne montre jamais le direct. Pour l'arrêter sur un projet : [Paramètres, Projet](/settings/project), section Replay de session, **Suivi en direct**. Pensez à en parler dans votre politique de confidentialité si votre équipe s'en sert.`,
     },
     {
       id: 'privacy',
@@ -78,6 +90,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
 - **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres, Projet](/settings/project), section Conservation des données. Avec ces valeurs, le replay disparaît bien avant les événements de la session.
 - **Le replay reste blanc** (auto-hébergement) : le lecteur exige un second domaine, voir « PLAYER_ORIGIN » dans le guide d'auto-hébergement.
 - **Polices différentes** : le lecteur charge les polices du site depuis le site, et les navigateurs refusent une police venue d'un autre domaine si son serveur ne l'autorise pas. Sans l'en-tête \`Access-Control-Allow-Origin\` sur les fichiers de police (\`*\`, ou l'origine du lecteur), le texte s'affiche dans une police par défaut. L'enregistrement, lui, est complet.
+- **Deux fenêtres côte à côte** : un visiteur qui garde deux fenêtres du site visibles en même temps n'a qu'une session, et le replay passe de l'une à l'autre.
 - La période filtre sur le début de la session. Une collection liste toutes ses sessions, quels que soient la période, l'environnement, la version et la cohorte.
 - Les filtres sur le contenu (URL, événement, erreur...) cherchent dans les événements de la session, ±10 minutes autour d'elle.
 - Un lien partagé donne accès au contenu enregistré. Vérifiez le masquage avant de le diffuser.`,

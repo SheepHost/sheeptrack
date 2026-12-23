@@ -14,6 +14,7 @@ export const MODULE_KEYS = [
   'custom_domain',
   'custom_roles',
   'scim',
+  'live_replay',
 ];
 const DAY = 86_400;
 

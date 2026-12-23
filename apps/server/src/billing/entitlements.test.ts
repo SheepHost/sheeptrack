@@ -18,7 +18,7 @@ const SETTINGS = { defaultCurrency: 'eur', freeLimits: FREE, starterLimits: STAR
 test('plans: what each plan is sold with; Enterprise is Premium plus its own modules; free and Starter have none', () => {
   assert.deepEqual(PLAN_OFFER.free, []);
   assert.deepEqual(PLAN_OFFER.starter, []);
-  assert.deepEqual(PLAN_OFFER.premium, ['extended_replay', 's3_export', 'ai_replay', 'alerts', 'scheduled_reports', 'custom_domain']);
+  assert.deepEqual(PLAN_OFFER.premium, ['extended_replay', 's3_export', 'ai_replay', 'alerts', 'scheduled_reports', 'custom_domain', 'live_replay']);
   assert.deepEqual(PLAN_OFFER.enterprise, [...PLAN_OFFER.premium, 'sso', 'audit_log_advanced', 'custom_roles', 'scim']);
 });
 

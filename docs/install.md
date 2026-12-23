@@ -141,6 +141,7 @@ The whole core is free and open: analytics, replay, flags, experiments, cohorts,
 | `sso` | Per-organization OIDC SSO: configuration, verified domains, enforcement and sign-in (code in `ee/`, commercial edition, absent from an AGPL instance). The instance-wide `OIDC_ISSUER` sign-in is core and free. If the module lapses, SSO sign-in and enforcement stay on and only setup changes are refused; if the code is absent (no `ee/`, `SHEEPTRACK_EE=off`), password login comes back (docs/ops.md "Modules") |
 | `s3_export` | Daily export of the organization's events (and optionally sessions) to its own S3-compatible bucket (code in `ee/`, see docs/ops.md "S3 export") |
 | `audit_log_advanced` | Audit log filters, CSV/NDJSON export and a longer retention (commercial edition) |
+| `live_replay` | Follow a visit while it happens, a few seconds behind (code in `ee/`, see docs/ops.md "Modules"). Without it, sessions in progress keep their "Live" badge and open as plain replays |
 | `extended_replay` | Per-project replay retention from 91 to 730 days (the base maximum is 90). Without the module the base duration applies |
 | `alerts` | Alerts on a metric or on new errors, by e-mail, Slack or webhook (code in `ee/`, see docs/ops.md "Alerts") |
 | `scheduled_reports` | A dashboard sent by e-mail every week or every month (code in `ee/`, needs `SMTP_URL`, see docs/ops.md "Scheduled reports") |

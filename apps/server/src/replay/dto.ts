@@ -33,6 +33,7 @@ export class SessionsQuery {
   @ApiPropertyOptional({ enum: bool, description: 'Had a rage click' }) @IsOptional() @IsIn(bool) rageClick?: 'true' | 'false';
   @ApiPropertyOptional({ enum: bool, description: 'Had a click followed by an error' }) @IsOptional() @IsIn(bool) errorClick?: 'true' | 'false';
   @ApiPropertyOptional({ enum: bool }) @IsOptional() @IsIn(bool) hasReplay?: 'true' | 'false';
+  @ApiPropertyOptional({ enum: bool, description: 'Visits happening now (true): their recording was still arriving in the last two minutes' }) @IsOptional() @IsIn(bool) live?: 'true' | 'false';
   @ApiPropertyOptional({ enum: ['prod', 'dev'] }) @IsOptional() @IsIn(['prod', 'dev']) environment?: 'prod' | 'dev';
   @ApiPropertyOptional({ enum: bool, description: 'Frustration score at least FRUSTRATED_MIN_SCORE (true) or below it (false)' }) @IsOptional() @IsIn(bool) frustrated?: 'true' | 'false';
   @ApiPropertyOptional({ enum: bool, description: 'Sessions the current user has (true) or has not (false) opened. Users only.' }) @IsOptional() @IsIn(bool) viewed?: 'true' | 'false';

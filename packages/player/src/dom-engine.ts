@@ -49,7 +49,7 @@ export class DomEngine implements Engine {
       const l = this.canvasShots.get(e);
       if (l) l.push({ id, url }); else this.canvasShots.set(e, [{ id, url }]);
     });
-    if (this.replayer) for (const e of evs) this.replayer.addEvent(e as never);
+    if (this.replayer) for (const e of evs) this.append(this.replayer, e);
     else {
       pushAll(this.events, this.events.length ? evs : fromSnapshot(evs));
       if (this.events.length >= 2) this.start();
@@ -58,6 +58,16 @@ export class DomEngine implements Engine {
     pushAll(this.acts, domActivity(evs, this.origin));
     pushAll(this.ctx, domContext(evs, this.origin, this.base));
     this.labels.apply(evs, this.origin);
+  }
+
+  /**
+   * Replayer.addEvent() hands the event over in a microtask: a seek made right after it (every chunk of a session delivered at once, a jump
+   * to the latest moment of a live visit) runs without the event, which is then applied to rrweb's virtual document and never drawn.
+   * Same call, made now.
+   */
+  private append(r: Replayer, e: Ev) {
+    if (e.type === 3 && isTouch(e.data)) r.wrapper.querySelector('.replayer-mouse')?.classList.add('touch-device');
+    r.service.send({ type: 'ADD_EVENT', payload: { event: e as never } });
   }
 
   takeLabels(): ClickLabel[] { return this.labels.take(); }
@@ -177,6 +187,9 @@ export class DomEngine implements Engine {
   }
   destroy() { clearInterval(this.settle); this.ro?.disconnect(); this.painter?.destroy(); this.replayer?.destroy(); }
 }
+
+/** A touch move, or the start of a touch: rrweb then draws a finger instead of a mouse. */
+const isTouch = (d: unknown) => { const x = d as { source?: number; type?: number } | undefined; return x?.source === 6 || (x?.source === 2 && x.type === 7); };
 
 /**
  * Events from the first full snapshot on (with the Meta just before it, which carries the viewport): a replay started from a checkpoint

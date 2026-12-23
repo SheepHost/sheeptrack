@@ -140,3 +140,14 @@ describe('duration bounds', () => {
     expect(toSessionQuery(f, { env: null, version: null }, b)).toMatchObject({ durationMin: 10_000, durationMax: 600_000 });
   });
 });
+
+describe('live filter', () => {
+  it('is only on or off, and leaves the period out (it ends when the page was opened)', () => {
+    expect([nextTri('live', null), nextTri('live', 'true')]).toEqual(['true', null]);
+    expect(parseSessionFilters({ live: 'false' }).live).toBeNull();
+    const q = toSessionQuery(parseSessionFilters({ live: 'true', country: 'FR' }), { env: 'prod', version: null }, b);
+    expect(q).toMatchObject({ live: 'true', country: 'FR', environment: 'prod' });
+    expect('from' in q || 'to' in q).toBe(false);
+    expect(toSessionQuery(parseSessionFilters({}), { env: null, version: null }, b)).toMatchObject({ from: b.from.toISOString(), live: undefined });
+  });
+});

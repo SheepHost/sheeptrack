@@ -28,6 +28,9 @@ export const LABEL_MAX = 80;
 export const LABELS_BATCH = 1000;
 export const SEGMENTS_MAX = 1000;
 
+/** One chunk of the index; `seq` is its position. */
+export interface ChunkEntry { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }
+
 export interface LoadMeta {
   totalChunks: number;
   /** Session duration; if absent, derived from `chunks` or from what is loaded. */
@@ -36,7 +39,9 @@ export interface LoadMeta {
    * Optional chunk index (seq, first_ts, last_ts) so the player can ask for the right chunk when seeking. `checkpoint`: playback can start
    * from that chunk (rrweb full snapshot, or a frame), so a far seek loads from the last checkpoint before the target instead of from 0.
    */
-  chunks?: { seq: number; first_ts: number; last_ts: number; checkpoint?: boolean }[];
+  chunks?: ChunkEntry[];
+  /** The visit is still going on: the player starts at its latest moment and follows it (`chunks` messages extend the index, `live` false ends it). Needs `chunks`. */
+  live?: boolean;
   /** Page URL of the recorded site (http/https): relative URLs in the recording resolve against it, not against the player's origin. */
   base?: string;
 }
@@ -46,6 +51,10 @@ export type ParentMessage =
   | { type: 'load'; v?: number; mode: PlayerMode; meta: LoadMeta }
   /** seq: chunk position 0..totalChunks-1, not the stored seq (which can have gaps). */
   | { type: 'chunk'; seq: number; data: DomChunk | FramesChunk }
+  /** Live visit: index entries of the chunks that arrived since, in order; the first `seq` follows the last position known (entries already known are ignored). */
+  | { type: 'chunks'; items: ChunkEntry[] }
+  /** The visit ended (it is then a plain replay, at the same position), or its visitor came back. */
+  | { type: 'live'; value: boolean }
   | { type: 'seek'; ms: number }
   | { type: 'play' }
   | { type: 'pause' }
@@ -76,6 +85,8 @@ export type PlayerMessage =
   | { type: 'labels'; items: ClickLabel[] }
   /** The viewer toggled inactivity skipping in the player (the dashboard remembers the preference). */
   | { type: 'skipInactive'; value: boolean }
+  /** Live visit, when it changes: whether the viewer follows it (false: paused or watching an earlier moment), and for how long the recording has shown no gesture of the visitor. */
+  | { type: 'live'; following: boolean; idleMs: number }
   /** CSS px. 'page' view: the recorded document (height = full scroll height when the player can read it); 'player' view: the recorded window, once per load. */
   | { type: 'pageSize'; width: number; height: number };
 
@@ -95,13 +106,18 @@ export function parseParentMessage(data: unknown): ParentMessage | null {
     case 'load': {
       const m = data.meta;
       if ((data.mode !== 'dom' && data.mode !== 'frames') || !isObj(m) || !nat(m.totalChunks)) return null;
-      return { type: 'load', ...(nat(data.v) && data.v > 0 ? { v: data.v } : {}), mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunkIndex(m.chunks, m.totalChunks), base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
+      return { type: 'load', ...(nat(data.v) && data.v > 0 ? { v: data.v } : {}), mode: data.mode, meta: { totalChunks: m.totalChunks, durationMs: num(m.durationMs) ? m.durationMs : undefined, chunks: chunkIndex(m.chunks, m.totalChunks), ...(m.live === true && Array.isArray(m.chunks) && m.chunks.length ? { live: true } : {}), base: typeof m.base === 'string' && /^https?:\/\//i.test(m.base) ? m.base : undefined } };
     }
     case 'chunk': {
       const d = data.data;
       if (!nat(data.seq) || !isObj(d) || !(Array.isArray(d.events) || Array.isArray(d.frames))) return null;
       return { type: 'chunk', seq: data.seq, data: d as unknown as DomChunk | FramesChunk };
     }
+    case 'chunks': {
+      const items = Array.isArray(data.items) ? chunkIndex(data.items, data.items.length) : undefined;
+      return items ? { type: 'chunks', items } : null;
+    }
+    case 'live': return typeof data.value === 'boolean' ? { type: 'live', value: data.value } : null;
     case 'seek': return num(data.ms) ? { type: 'seek', ms: Math.max(0, data.ms) } : null;
     case 'play': case 'pause': return { type: data.type };
     case 'speed': return (SPEEDS as readonly unknown[]).includes(data.value) ? { type: 'speed', value: data.value as Speed } : null;

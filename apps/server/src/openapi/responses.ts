@@ -71,6 +71,7 @@ const sessionProps: Record<string, S> = {
   platform: nul(str), os: nul(str), appVersion: nul(str), country: nul(str), errorCount: int, hasReplay: bool, bytes: int,
   rageClicks: int, deadClicks: int, errorClicks: int, frustrationScore: int,
   viewed: { ...bool, description: 'Seen by the signed-in user; absent for API keys' },
+  live: { ...bool, description: 'The visit is happening now: its recording was still arriving in the last two minutes' },
 };
 
 const shareLinkProps: Record<string, S> = {
@@ -188,7 +189,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   }),
   IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')), impact: obj({ people: int, occurrences: int, pages: arr(ref('IssuePlace')), pageCount: int }), seen: nref('IssueSeen') }),
 
-  Session: obj(sessionProps, ['viewed']),
+  Session: obj(sessionProps, ['viewed', 'live']),
   SessionPage: page('Session'),
   SessionEvent: obj({ id: str, ts: dt, name: str, distinctId: nul(str), props: nul(free) }),
   SessionDetail: obj({

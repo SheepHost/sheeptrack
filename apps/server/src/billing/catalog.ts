@@ -36,6 +36,7 @@ const PREMIUM_OFFER: readonly BillingModuleKey[] = [
   'alerts',
   'scheduled_reports',
   'custom_domain',
+  'live_replay',
 ];
 const ENTERPRISE_EXTRA: readonly BillingModuleKey[] = [
   'sso',

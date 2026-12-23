@@ -11,19 +11,19 @@ const guide: Guide = {
       title: 'Find a session',
       body: `[Replays](/sessions) lists the project's sessions over the period chosen at the top of the page, 25 per page (Previous / Next). A session can exist without a replay: its "Replay" badge tells whether it was recorded.
 
-Sort by **Date**, **Duration**, **Errors** or **Frustration**, ascending or descending. **Frustrated visitor** and **Not viewed** are one click away; "Filters" opens the others. They all combine, apply as soon as they are chosen, and their count is displayed.
+Sort by **Date**, **Duration**, **Errors** or **Frustration**, ascending or descending. **Live**, **Frustrated visitor** and **Not viewed** are one click away; "Filters" opens the others. They all combine, apply as soon as they are chosen, and their count is displayed.
 
 - **Country**, **Browser**, **System**, **Platform**, **Duration**: pick from a list.
 - **Event**: the session contains this event.
 - **Flag**: the session received this value of the flag.
 - **With errors**, **With repeated clicks**, **With failed clicks**, **With replay**: a first click keeps the sessions that have them, a second one those that do not ("Without errors"), a third one removes the filter.
-- Under "More criteria", **Page or screen**: the session visited an address containing this text. **User**: exact identifier. **Error message**: an error of the session contains this text. **Device**: contains this text. **Clicked selector**: exact CSS selector, as captured.
+- Under "More criteria", **Page or screen**: the session visited an address containing this text. **Visitor**: exact identifier. **Error message**: an error of the session contains this text. **Device**: contains this text. **Clicked selector**: exact CSS selector, as captured.
 
 Some useful searches:
 
 - Where people get frustrated: **Frustrated visitor**, or **With repeated clicks**.
 - An error followed by a failed click: **With failed clicks**.
-- What happened to a specific customer: **User**.
+- What happened to a specific customer: **Visitor**.
 - Long problematic sessions: sort by **Errors**, descending.`,
     },
     {
@@ -33,13 +33,25 @@ Some useful searches:
 
 **Player**
 - Play / pause, progress bar, speed 0.5×, 1×, 2×, 4× or 8×, "Skip inactivity", fullscreen.
-- Keyboard: space (play/pause), left and right arrows (5 seconds), \`[\` and \`]\` (speed), \`f\` (fullscreen).
+- Keyboard: space (play/pause), left and right arrows (5 seconds), \`[\` and \`]\` (speed), \`f\` (fullscreen), \`l\` (back to live).
 - The "Network and console" panel lists the session's requests and console messages.
 - **Markers** on the progress bar flag the problems (errors, failed requests with status 400 and above or no response, repeated clicks, clicks with no effect and failed clicks) and your notes. Click a marker to jump there.
 
 **Story** (right): what the visitor did, page by page, in plain sentences. **Problems** keeps only what went wrong, **Notes** holds your team's comments. Clicking a row moves playback to 2 seconds before it. "Show the technical detail", below the story, lists the raw events, requests and console messages. The story is limited to 5,000 events per session.
 
 From an [error](/errors) ("Watch replay") or from an event ("Open the session"), playback starts at the time of the event. From a [funnel](/funnels), "Open replay" opens the dropped user's last session.`,
+    },
+    {
+      id: 'live',
+      title: 'Follow a visit live',
+      body: `A visit in progress has the **Live** badge in the list. The **Live** filter keeps only those, whatever the period. Open one: the player shows the visitor's screen a few seconds behind, and the story fills in by itself (pages, clicks, errors). The live view is included from the Premium plan; without it, the badge stays visible and the session opens as a plain replay.
+
+- **Going back**: pause or move along the bar, the visit keeps being recorded. "Back to live", in the player, or the \`l\` key returns to the latest moment.
+- **Visitor inactive**: shown after 30 seconds without a gesture. A visitor who is reading, switched tabs or left all look the same from here.
+- **End of the visit**: after 2 minutes with nothing received, the page becomes a plain replay, without a reload. If the visitor comes back, the live view resumes.
+- **Connection lost**: the page retries by itself and catches up.
+
+Watching a visit records nothing more: it is the same data as the replay, with the same masking and the same consent. You need the right to view replays, and a share link never shows the live view. To turn it off for a project: [Settings, Project](/settings/project), Session replay section, **Live view**. Mention it in your privacy policy if your team uses it.`,
     },
     {
       id: 'privacy',
@@ -78,6 +90,7 @@ Replay is recorded only if the visitor accepted the "Session replay" category of
 - **Retention**: 30 days by default for replays, 395 for events; adjustable in [Settings, Project](/settings/project), Data retention section. With these values, the replay disappears long before the session's events.
 - **The replay stays blank** (self-hosting): the player needs a second domain, see "PLAYER_ORIGIN" in the self-hosting guide.
 - **Different fonts**: the player loads the site's own web fonts from the site, and browsers refuse a font from another domain unless its server allows it. Without the \`Access-Control-Allow-Origin\` header on the font files (\`*\`, or the player's origin), the text shows in a default font. The recording itself is complete.
+- **Two windows side by side**: a visitor who keeps two windows of the site visible at once has a single session, and the replay switches between them.
 - The period filters on the session start. A collection lists all its sessions, whatever the period, environment, version and cohort.
 - Content filters (URL, event, error...) search the session's events, ±10 minutes around it.
 - A shared link gives access to the recorded content. Check masking before distributing it.`,

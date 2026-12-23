@@ -14,6 +14,7 @@ export const MODULE_KEYS = [
   'custom_domain',
   'custom_roles',
   'scim',
+  'live_replay',
 ] as const;
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
@@ -35,6 +36,7 @@ export const MODULE_INFO: Record<ModuleKey, { label: string; implemented: boolea
   custom_domain: { label: 'Custom tracking domain', implemented: true }, // code in ee/server/src/custom-domain
   custom_roles: { label: 'Custom roles and per-project permissions', implemented: true }, // code in ee/server/src/custom-roles
   scim: { label: 'SCIM user provisioning', implemented: true }, // code in ee/server/src/scim
+  live_replay: { label: 'Live session view', implemented: true }, // code in ee/server/src/live-replay
 };
 
 export const isImplemented = (k: ModuleKey) => MODULE_INFO[k].implemented;

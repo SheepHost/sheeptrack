@@ -38,7 +38,7 @@ export interface AuthConfig { signupAllowed: boolean; oidcEnabled: boolean; /** 
 export type LogLevel = 'log' | 'info' | 'warn' | 'error' | 'debug';
 export const LOG_LEVELS: LogLevel[] = ['log', 'info', 'warn', 'error', 'debug'];
 /** console: levels the web SDK captures (absent = SDK default warn+error, false = none). */
-export interface ReplaySettings { enabled?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean; console?: LogLevel[] | false; canvas?: boolean; cross_origin_iframes?: boolean; iframe_parent_origins?: string[] }
+export interface ReplaySettings { enabled?: boolean; live?: boolean; mask?: { all_inputs?: boolean; block_selector?: string; text_selector?: string }; wifi_only?: boolean; console?: LogLevel[] | false; canvas?: boolean; cross_origin_iframes?: boolean; iframe_parent_origins?: string[] }
 export interface Project {
   id: string; organizationId: string; name: string; publicKey: string;
   /** Rotated-out public key, still accepted until previousKeyExpiresAt (null when no overlap is running). */

@@ -58,7 +58,7 @@ A plan can also switch features on or off. For example, without the SSO feature,
 
 - **Free**: 1 project, the free quotas, no premium module.
 - **Starter**: 5 projects, larger quotas than the free plan, no premium module. One fixed price per month, no seats. It only appears when the instance sells it.
-- **Premium**: unlimited projects, AI summaries of sessions (with a monthly limit set by the instance operator), extended replay and S3 export, with larger quotas. One fixed price per month.
+- **Premium**: unlimited projects, AI summaries of sessions (with a monthly limit set by the instance operator), live view of visits, extended replay and S3 export, with larger quotas. One fixed price per month.
 - **Enterprise**: everything in Premium, plus SSO and the advanced audit log, with the largest quotas. The price is **per seat** per month.
 
 Each card shows the price, the quotas, the included modules and one button.

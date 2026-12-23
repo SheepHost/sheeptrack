@@ -585,7 +585,8 @@ test('without the module: SCIM answers 402 in the SCIM format, members stay; tok
 
 test('rate limit: a burst above the per-organization limit gets 429 with Retry-After', async () => {
   const A = await org('scim-rate');
-  const results = await Promise.all(Array.from({ length: 230 }, () => scim(A, 'GET', '/ServiceProviderConfig')));
+  // Well above the burst of 200: the bucket refills by 20 per second while a slow machine works through them.
+  const results = await Promise.all(Array.from({ length: 400 }, () => scim(A, 'GET', '/ServiceProviderConfig')));
   const limited = results.filter((r) => r.status === 429);
   assert.ok(limited.length > 0, 'some requests are limited');
   isScimError(limited[0], 429);

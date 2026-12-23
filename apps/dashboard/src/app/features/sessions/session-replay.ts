@@ -1,17 +1,18 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, ElementRef, inject, input, output, resource, signal, untracked, viewChild } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
-import { ChunkInfo, SessionComment, SessionDetail } from '../../core/api-observe';
+import { ChunkInfo, LiveUpdates, SessionComment, SessionDetail } from '../../core/api-observe';
 import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
-import { Button, DetailHead, Option, SegmentedControl, Skeleton } from '../../ui';
+import { Badge, Button, DetailHead, Option, SegmentedControl, Skeleton } from '../../ui';
 import { valueOf, visitorName } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
+import { LiveChunks, LiveFeed, RESUME_WINDOW_MS, mergeEvents } from './live-feed';
 import { ReadyWatchdog } from './ready-watchdog';
 import { ClickLabel, Marker, ParentMessage, parsePlayerMessage } from './player-protocol';
-import { JUMP_LEAD_MS, buildConsole, buildNetwork, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref } from './player.logic';
+import { JUMP_LEAD_MS, buildConsole, buildNetwork, chunkEntries, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref } from './player.logic';
 import { ProblemRow, StoryRow, buildStory, indexAt, isProblem, labelAt, mergeLabels } from './story.logic';
 import { clock, duration, pageName, problemDetail, problemText, problemTone, rowDetail, rowText, seenText, sourceText } from './story.text';
 import { actionFor, missingView, replayInfo } from './replay-status';
@@ -23,11 +24,15 @@ export interface ReplaySource {
   chunks(): Promise<ChunkInfo[]>;
   chunk(seq: number): Promise<unknown>;
 }
+/** What the page shows: the session as loaded, then as it grows while the visit goes on. */
+interface ReplayData { source: ReplaySource; detail: SessionDetail; chunks: ChunkInfo[]; origin: number }
 
 /** ms from the replay origin, 0 for a date that does not parse. */
 const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
 const LEAD_MS = JUMP_LEAD_MS; // context shown before an event when jumping to it
+const IDLE_MS = 30_000; // without a gesture for this long, the visitor is said to be inactive
+const LOST_AFTER = 3; // failed calls in a row before saying so: a single one is caught up by the next
 const PAGE_SHOWN_MS = 500; // a page view is recorded a few ms before the page is drawn
 interface RowView { row: StoryRow; i: number; text: string; detail: string; tone: '' | 'bad' | 'idle'; page: string }
 
@@ -39,20 +44,20 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
  */
 @Component({
   selector: 'st-session-replay',
-  imports: [Button, DetailHead, LoadError, RouterLink, SegmentedControl, Skeleton],
+  imports: [Badge, Button, DetailHead, LoadError, RouterLink, SegmentedControl, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (data.error()) {
       <st-load-error [error]="data.error()" (retry)="data.reload()" />
     } @else {
       <st-skeleton [loading]="!data.hasValue()" [lines]="8">
-        @if (valueOf(data); as d) {
+        @if (view(); as d) {
           <!-- not .page: the routed page around this component already sets the column, padding and width -->
           <div class="body">
           <st-detail-head>
             <h1 [title]="d.detail.session.distinctId ?? ''">{{ visitorName(t, d.detail.session.distinctId) }}</h1>
             <div dh-actions><ng-content select="[replay-actions]" /></div>
-            <p dh-meta class="sub">{{ summary() }}</p>
+            <p dh-meta class="sub">@if (d.detail.session.live) { <st-badge tone="success">{{ t('sessions.live.badge') }}</st-badge> }{{ summary() }}</p>
           </st-detail-head>
 
           @if (problems().length) {
@@ -74,7 +79,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
 
           @if (visits().length) {
             <nav class="journey" [attr.aria-label]="t('sessions.journey.title')">
-              <ol>
+              <ol #journey>
                 @for (v of visits(); track v.i) {
                   <li>
                     <button type="button" class="step" [class.now]="v.i === visitNow()" [attr.aria-current]="v.i === visitNow() ? 'step' : null" (click)="showPage(v)">
@@ -100,6 +105,11 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
           <div class="layout" [style.--ratio]="ratio()">
             <div class="main" #main>
               @if (d.chunks.length) {
+                <ng-content select="[replay-live]" />
+                <!-- Always there while the page can follow a visit: a status region is announced only when its text changes. -->
+                @if (live()) {
+                  <p class="live" role="status" [class.warn]="liveState() === 'lost'">@if (liveState(); as l) { <b>{{ t('sessions.live.' + l) }}</b> {{ t('sessions.live.' + l + 'Hint') }} }</p>
+                }
                 @if (embed(); as e) {
                   <!-- sandbox must be static (Angular forbids binding it). allow-same-origin only for a player on another origin (SEC-07). -->
                   <!-- The one-item @for remounts the iframe (new key) when the player never answered and the user retries. -->
@@ -122,7 +132,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                 @if (chunkError()) {
                   <st-load-error (retry)="resume()" />
                 }
-                @if (partial(); as p) {
+                @if (!isLive() && partial(); as p) {
                   <p class="notice small" role="note">{{ t('sessions.partial') }}@if (p.reason && !shared()) { {{ ' ' + t('sessions.partialCause', { cause: t('sessions.cause.' + p.reason) }) }} }</p>
                 }
               } @else {
@@ -283,6 +293,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .t { color: var(--text-2); } .txt { overflow-wrap: anywhere; padding-top: 0.15em; } .row .t { padding-top: 0.15em; }
     .empty { margin: 0; padding: var(--sp-3); }
     .notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
+    .live { margin: 0; font-size: var(--fs-13); color: var(--text-2); } .live:empty { display: none; } .live b { color: var(--text); font-weight: 600; } .live.warn b { color: var(--warning-text); }
     .tech summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); color: var(--primary-text); font-weight: 560; }
     .vid { overflow-wrap: anywhere; }
     .tech h3 { margin: var(--sp-2) 0 var(--sp-1); font-weight: 600; }
@@ -321,15 +332,22 @@ export class SessionReplay {
   /** Show the "AI summary" tab (its content is projected as [replay-ai]). Never on a shared view. */
   readonly aiTab = input(false);
 
+  /**
+   * Asks for what the visit received since `since`: set when the visit can be followed while it happens (never on a share link).
+   * A new function means another session, or a right that changed.
+   */
+  readonly live = input<((since?: string) => Promise<LiveUpdates>) | null>(null);
+
   private readonly frame = viewChild<ElementRef<HTMLIFrameElement>>('frame');
   private readonly storyList = viewChild<ElementRef<HTMLElement>>('storyList');
+  private readonly journeyList = viewChild<ElementRef<HTMLElement>>('journey');
   private readonly mainArea = viewChild<ElementRef<HTMLElement>>('main');
   private readonly sideArea = viewChild<ElementRef<HTMLElement>>('side');
   protected readonly tab = signal<string>('story');
   protected readonly techOpen = signal(false);
   protected readonly chunkError = signal(false);
   /** Without PLAYER_ORIGIN the player runs on an opaque origin, where a recorded page cannot be drawn (Android images can): say so instead of a blank frame. */
-  protected readonly noDomain = computed(() => this.embed()?.external === false && valueOf(this.data)?.chunks[0]?.kind === 'dom');
+  protected readonly noDomain = computed(() => this.embed()?.external === false && this.view()?.chunks[0]?.kind === 'dom');
   /** The player iframe never said `ready` (unreachable PLAYER_ORIGIN, missing /player/index.html): error + retry instead of a blank frame. */
   protected readonly playerStalled = signal(false);
   private readonly frameKey = signal(0);
@@ -342,6 +360,9 @@ export class SessionReplay {
   /** Height over width of the recorded window, once the player knows it. */
   protected readonly ratio = signal<number | null>(null);
   private playing = false;
+  /** The visit ended while the viewer was following: the replay stops at its end on its own. */
+  private tail = false;
+  private chunkFailures = 0;
   private ready = false;
   /** Seek asked before the player was ready, sent once it is. */
   private pendingSeek: number | null = null;
@@ -351,33 +372,52 @@ export class SessionReplay {
   private readonly loader = new ChunkLoader(
     // async: a synchronous throw of chunk() becomes a rejected download, handled by the retry path.
     async (i) => {
-      const src = this.source(), d = valueOf(this.data);
+      const src = this.source(), d = this.view();
       // The loaded data must belong to the current source (it still holds the previous session while the next one loads).
       if (!src || !d || d.source !== src || i >= d.chunks.length) throw new Error('no chunk');
       return src.chunk(d.chunks[i].seq);
     },
-    (i, data) => { if (this.alive) this.post({ type: 'chunk', seq: i, data }); },
-    () => this.chunkError.set(true),
+    (i, data) => { this.chunkFailures = 0; if (this.alive) this.post({ type: 'chunk', seq: i, data }); },
+    // While following, the next answers retry: only a chunk that keeps failing is worth a message.
+    () => { if (!this.isLive() || ++this.chunkFailures > 5) this.chunkError.set(true); },
   );
 
   protected readonly data = resource({
     params: () => this.source() ?? undefined,
     loader: async ({ params: src }) => {
-      const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch((e: unknown) => { if (e instanceof HttpErrorResponse && e.status === 404) return [] as ChunkInfo[]; throw e; })]);
-      return { source: src, detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) };
+      const { detail, chunks } = await this.fetchAll(src);
+      return this.dataOf(src, detail, chunks);
     },
+  });
+
+  private readonly grown = signal<{ base: ReplayData; data: ReplayData } | null>(null);
+  protected readonly view = computed<ReplayData | undefined>(() => { const d = valueOf(this.data), g = this.grown(); return g && g.base === d ? g.data : d; });
+  /** The visit is being followed. */
+  protected readonly isLive = signal(false);
+  /** It was, and is over (or the visitor is away): said until another session is shown. */
+  private readonly over = signal(false);
+  private readonly silentMs = signal(0);
+  private readonly failures = signal(0);
+  /** From the player: is the viewer at the latest moment, and since when does the recording show no gesture. */
+  private readonly player = signal({ following: true, idleMs: 0 });
+  protected readonly liveState = computed<'following' | 'behind' | 'idle' | 'lost' | 'over' | null>(() => {
+    if (!this.isLive()) return this.over() ? 'over' : null;
+    if (this.failures() >= LOST_AFTER) return 'lost';
+    const p = this.player();
+    if (p.idleMs + this.silentMs() > IDLE_MS) return 'idle';
+    return p.following ? 'following' : 'behind';
   });
 
   /** Set when the server left events out of a very long session: the list is not the whole session and must say so. */
   protected readonly gap = computed(() => {
-    const d = valueOf(this.data), o = d?.detail.omitted;
+    const d = this.view(), o = d?.detail.omitted;
     if (!d || !d.detail.truncated || !o) return null;
     const total = d.detail.totalEvents ?? d.detail.events.length + o.count;
     return { shown: d.detail.events.length, total, count: o.count, from: offsetOf(o.from, d.origin), to: offsetOf(o.to, d.origin) };
   });
 
   protected readonly story = computed(() => {
-    const d = valueOf(this.data);
+    const d = this.view();
     if (!d) return { visits: [], rows: [], problems: [], source: null };
     const end = Math.max(0, Date.parse(d.detail.session.endedAt ?? '') - d.origin) || (Date.parse(d.detail.session.startedAt) - d.origin + (d.detail.session.durationMs ?? 0));
     const g = this.gap();
@@ -454,7 +494,7 @@ export class SessionReplay {
 
   /** "15 Dec 2026, 11:11 · 1 min 13 s over 5 pages. Came from the "hiver" campaign. macOS, version 2.4.1." */
   protected readonly summary = computed(() => {
-    const d = valueOf(this.data);
+    const d = this.view();
     if (!d) return '';
     const s = d.detail.session, n = this.visits().length;
     const when = this.i18n.date(s.startedAt), dur = duration(this.t, s.durationMs ?? 0);
@@ -467,14 +507,14 @@ export class SessionReplay {
     return parts.join(' ');
   });
 
-  protected readonly missing = computed(() => missingView(replayInfo(valueOf(this.data)?.detail)));
-  protected readonly partial = computed(() => { const i = replayInfo(valueOf(this.data)?.detail); return i?.status === 'partial' ? i : null; });
+  protected readonly missing = computed(() => missingView(replayInfo(this.view()?.detail)));
+  protected readonly partial = computed(() => { const i = replayInfo(this.view()?.detail); return i?.status === 'partial' ? i : null; });
 
-  protected readonly network = computed(() => { const d = valueOf(this.data); return d ? buildNetwork(d.detail.events, d.origin) : []; });
-  protected readonly consoleItems = computed(() => { const d = valueOf(this.data); return d ? buildConsole(d.detail.events, d.origin) : []; });
+  protected readonly network = computed(() => { const d = this.view(); return d ? buildNetwork(d.detail.events, d.origin) : []; });
+  protected readonly consoleItems = computed(() => { const d = this.view(); return d ? buildConsole(d.detail.events, d.origin) : []; });
   /** Raw events for the technical detail: name and the one prop that says most. */
   protected readonly techEvents = computed(() => {
-    const d = valueOf(this.data);
+    const d = this.view();
     if (!d) return [];
     const s = (v: unknown) => (typeof v === 'string' ? v.slice(0, 300) : '');
     return d.detail.events.map((e) => {
@@ -492,10 +532,12 @@ export class SessionReplay {
       else if (m.type === 'needChunk') this.loader.want(m.seq);
       else if (m.type === 'time') {
         this.time.set(m.current);
-        if (reachedEnd(this.playing, m)) this.ended.emit();
+        // The end of a live visit is no reason to go on to the next replay, neither while it happens nor when it stops under the viewer.
+        if (reachedEnd(this.playing, m)) { if (!this.isLive() && !this.tail) this.ended.emit(); this.tail = false; }
         this.playing = m.playing;
       }
       else if (m.type === 'labels') { if (m.items.length) this.labels.update((cur) => mergeLabels(cur, m.items)); }
+      else if (m.type === 'live') this.player.set({ following: m.following, idleMs: m.idleMs });
       else if (m.type === 'pageSize') this.ratio.set(m.height / m.width);
       else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
@@ -506,10 +548,25 @@ export class SessionReplay {
     effect(() => { if (this.frame()) untracked(() => { if (!this.ready) this.watchdog.arm(); }); });
 
     effect(() => { const d = valueOf(this.data); if (d) untracked(() => { this.loaded.emit(d.detail); this.reset(); }); });
-    effect(() => { const c = this.comments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers(c) }); }); });
+    // Follows the visit once the session is loaded and the view is allowed. The data of the previous session never starts it.
+    effect((onCleanup) => {
+      const d = valueOf(this.data), fetch = this.live();
+      if (!d || d.source !== this.source() || !fetch) return;
+      onCleanup(untracked(() => this.follow(d, fetch)));
+    });
+    effect(() => { const c = this.comments(); untracked(() => { if (this.view()) this.post({ type: 'markers', items: this.markers(c) }); }); });
     // Problem sentences change with the labels the player finds (and the language): the bar's tooltips follow.
-    effect(() => { this.problemViews(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'markers', items: this.markers() }); }); });
-    effect(() => { this.segments(); untracked(() => { if (valueOf(this.data)) this.post({ type: 'segments', items: this.segments() }); }); });
+    effect(() => { this.problemViews(); untracked(() => { if (this.view()) this.post({ type: 'markers', items: this.markers() }); }); });
+    effect(() => { this.segments(); untracked(() => { if (this.view()) this.post({ type: 'segments', items: this.segments() }); }); });
+    // Requests and logs of a live visit reach the player's panel as they come (a load sends them whole).
+    effect(() => { const n = this.network(), c = this.consoleItems(); untracked(() => { if (this.isLive() && !this.shared()) this.sendTechnical(n, c); }); });
+    // Following: the page being visited stays in view in the journey, where new pages are added on the right.
+    effect(() => {
+      const i = this.visitNow(), list = this.journeyList()?.nativeElement;
+      if (i < 0 || !list || !untracked(this.isLive)) return;
+      const el = list.children[i] as HTMLElement | undefined;
+      if (el) list.scrollTo?.({ left: el.offsetLeft - list.offsetLeft - (list.clientWidth - el.offsetWidth) / 2 });
+    });
     effect(() => { const lang = this.i18n.lang(); untracked(() => this.post({ type: 'lang', value: lang })); });
     effect(() => { const th = this.theme(); const rm = this.settings.reducedMotion(); untracked(() => { this.post({ type: 'theme', value: th }); this.post({ type: 'reducedMotion', value: rm }); }); });
     // A shared view never shows the notes: fall back to the story.
@@ -543,6 +600,7 @@ export class SessionReplay {
 
   private reset(): void {
     this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.pendingPlay = false; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
+    this.tail = false; this.chunkFailures = 0; this.sent = { net: 0, con: 0 };
     this.time.set(0); this.ratio.set(null); this.labels.set([]); this.techOpen.set(false);
   }
 
@@ -553,25 +611,109 @@ export class SessionReplay {
   }
 
   private onReady(): void {
-    const d = valueOf(this.data);
+    const d = this.view();
     if (!d || !d.chunks.length) return;
     this.ready = true;
     this.post({ type: 'lang', value: this.i18n.lang() });
     this.post({ type: 'theme', value: this.theme() });
     this.post({ type: 'reducedMotion', value: this.settings.reducedMotion() });
     this.post({ type: 'skipInactive', value: skipInactivePref((k) => store.get(k)) });
-    this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs, pageBase(d.detail.events)) });
-    this.post({ type: 'markers', items: this.markers() });
-    this.post({ type: 'segments', items: this.segments() });
-    if (!this.shared()) { // the technical detail never reaches a public share link
-      this.post({ type: 'network', items: this.network() });
-      this.post({ type: 'console', items: this.consoleItems() });
-    }
+    this.sendReplay(d);
     const to = jumpTarget(this.at(), d.origin);
     if (to !== null) this.post({ type: 'seek', ms: Math.max(0, to - LEAD_MS) });
     if (this.pendingSeek !== null) { this.post({ type: 'seek', ms: this.pendingSeek }); this.pendingSeek = null; }
     if (this.autoplay() || this.pendingPlay) this.post({ type: 'play' });
     this.pendingPlay = false;
+  }
+
+  /** The recording and what is drawn around it: at the start, and when the index has to be replaced. */
+  private sendReplay(d: ReplayData): void {
+    this.post({ type: 'load', mode: d.chunks[0].kind, meta: loadMeta(d.chunks, d.detail.session.durationMs, pageBase(d.detail.events), this.isLive()) });
+    this.post({ type: 'markers', items: this.markers() });
+    this.post({ type: 'segments', items: this.segments() });
+    if (!this.shared()) { this.sent = { net: -1, con: -1 }; this.sendTechnical(this.network(), this.consoleItems()); } // the technical detail never reaches a public share link
+  }
+  /** Lengths last sent: these lists only grow, and rebuilding the player's panel every two seconds for nothing would undo a scroll. */
+  private sent = { net: 0, con: 0 };
+  private sendTechnical(net: ReturnType<typeof buildNetwork>, con: ReturnType<typeof buildConsole>): void {
+    if (!this.ready) return;
+    if (net.length !== this.sent.net) { this.sent.net = net.length; this.post({ type: 'network', items: net }); }
+    if (con.length !== this.sent.con) { this.sent.con = con.length; this.post({ type: 'console', items: con }); }
+  }
+
+  // ---- live visit ----
+  private async fetchAll(src: ReplaySource): Promise<{ detail: SessionDetail; chunks: ChunkInfo[] }> {
+    const [detail, chunks] = await Promise.all([src.detail(), src.chunks().catch((e: unknown) => { if (e instanceof HttpErrorResponse && e.status === 404) return [] as ChunkInfo[]; throw e; })]);
+    return { detail, chunks };
+  }
+  private dataOf(source: ReplaySource, detail: SessionDetail, chunks: ChunkInfo[]): ReplayData { return { source, detail, chunks, origin: replayOrigin(chunks, detail.session.startedAt) }; }
+
+  /** Follows the visit of `base`, or watches for its visitor to come back when it ended a short time ago. Returns how to stop. */
+  private follow(base: ReplayData, fetch: (since?: string) => Promise<LiveUpdates>): () => void {
+    this.over.set(false); this.failures.set(0); this.silentMs.set(0); this.player.set({ following: true, idleMs: 0 });
+    const now = (): ReplayData => this.view() ?? base;
+    const first = now().detail.session, live = !!first.live;
+    if (!live && !(Date.now() - Date.parse(first.endedAt) < RESUME_WINDOW_MS)) return () => undefined;
+    const index = new LiveChunks();
+    let active = true, unfinished = false;
+    const show = (data: ReplayData): void => this.grown.set({ base, data });
+    /** The chunks the player does not have yet; the loader finds them in the view, so it is set first. */
+    const grow = (detail: SessionDetail, incoming: ChunkInfo[]): void => {
+      const cur = now(), chunks = index.add(cur.chunks, incoming, Date.now());
+      show({ ...cur, detail, chunks });
+      if (chunks !== cur.chunks) this.post({ type: 'chunks', items: chunkEntries(chunks, cur.chunks.length) });
+    };
+    const reload = async (): Promise<void> => {
+      const all = await this.fetchAll(base.source);
+      if (active) grow(all.detail, all.chunks);
+    };
+    /** The visit is over: its final state (complete list of events, why a part is missing) and the chunks that came too late for their place. */
+    const finish = async (): Promise<void> => {
+      const all = await this.fetchAll(base.source);
+      if (!active) return;
+      const cur = now(), late = index.skipped || all.chunks.length !== cur.chunks.length;
+      if (!late) { show({ ...cur, detail: all.detail }); return; }
+      index.skipped = false;
+      const at = this.time(), playing = this.playing;
+      show(this.dataOf(base.source, all.detail, all.chunks));
+      this.loader.reset(); // positions moved
+      if (!this.ready || !all.chunks.length) return;
+      this.sendReplay(now());
+      this.post({ type: 'seek', ms: at });
+      if (playing) this.post({ type: 'play' });
+    };
+    const setLive = (on: boolean, more = true): void => {
+      if (on === this.isLive()) return;
+      this.tail = !on && this.playing;
+      this.isLive.set(on); this.over.set(!on && more);
+      this.post({ type: 'live', value: on });
+    };
+    if (live) {
+      this.isLive.set(true);
+      // The right to follow became known after the replay was handed to the player: start over at the latest moment, unless it is being watched.
+      if (this.ready && !this.playing && this.time() === 0) this.sendReplay(now()); else this.post({ type: 'live', value: true });
+    }
+    const feed = new LiveFeed({
+      fetch, reload,
+      update: async (u) => {
+        const cur = now();
+        if (!cur.chunks.length && u.chunks.length) { this.data.reload(); return; } // the recording started after the page was opened
+        this.silentMs.set(u.silentMs ?? 0);
+        if (u.live) setLive(true);
+        if (u.overflow) await reload();
+        else {
+          const events = mergeEvents(cur.detail.events, u.events), added = events.length - cur.detail.events.length;
+          grow({ ...cur.detail, session: { ...u.session, viewed: cur.detail.session.viewed, live: u.live }, events, ...(cur.detail.totalEvents === undefined ? {} : { totalEvents: cur.detail.totalEvents + added }) }, u.chunks);
+        }
+        if (!active) return;
+        if (!u.live && this.isLive()) { setLive(false, u.enabled); unfinished = true; }
+        if (unfinished && !u.live) { await finish(); unfinished = false; } // a failure is tried again with the next answer
+        if (!this.chunkError()) this.loader.retry();
+      },
+      failures: (n) => this.failures.set(n),
+      stopped: () => { if (this.isLive()) { setLive(false, false); show({ ...now(), detail: { ...now().detail, session: { ...now().detail.session, live: false } } }); } },
+    }, live);
+    return () => { active = false; feed.stop(); if (this.isLive()) { this.isLive.set(false); this.post({ type: 'live', value: false }); } this.over.set(false); };
   }
 
   /** The frame finished loading: the player's countdown starts (again) from here. */
@@ -581,7 +723,7 @@ export class SessionReplay {
   protected resume(): void { this.chunkError.set(false); this.loader.retry(); }
   /** Seeks to an exact offset (comments) and gives the focus back to the player. */
   seek(ms: number): void {
-    if (!valueOf(this.data)?.chunks.length) { this.time.set(Math.max(0, ms)); return; } // no replay: the position only moves the highlight
+    if (!this.view()?.chunks.length) { this.time.set(Math.max(0, ms)); return; } // no replay: the position only moves the highlight
     if (!this.ready) { this.pendingSeek = Math.max(0, ms); return; } // still loading: applied once the player is ready
     this.post({ type: 'seek', ms: Math.max(0, ms) }); this.frame()?.nativeElement.focus();
   }
@@ -594,9 +736,9 @@ export class SessionReplay {
    * the story list instead, where the chosen row is highlighted (on a narrow screen it sits below the "no recording" panel).
    */
   protected go(ms: number, lead = true, reveal = false): void {
-    const hasReplay = !!valueOf(this.data)?.chunks.length;
+    const hasReplay = !!this.view()?.chunks.length;
     if (reveal) (hasReplay ? this.mainArea() : this.sideArea())?.nativeElement.scrollIntoView?.({ block: 'nearest', behavior: this.settings.reducedMotion() ? 'auto' : 'smooth' });
-    if (!valueOf(this.data)?.chunks.length) { this.time.set(ms); return; }
+    if (!this.view()?.chunks.length) { this.time.set(ms); return; }
     if (lead) this.seekTo(ms); else this.seek(ms);
   }
 
