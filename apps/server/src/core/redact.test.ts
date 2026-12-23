@@ -6,7 +6,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import pino from 'pino';
 import { pinoHttp } from 'pino-http';
-import { errMessage, logSerializers, redactLogArgs, maskEmail, redactLogValue, redactPath, redactText } from './redact.js';
+import express from 'express';
+import { errMessage, logSerializers, MAX_LOG_STRING, redactLogArgs, maskEmail, redactLogValue, redactPath, redactText } from './redact.js';
 import { BASE_CSP, HSTS, PERMISSIONS_POLICY, securityHeaders } from './security-headers.js';
 
 // A fake token ({"alg":"HS256"}.{"sub":"123"}.signature), joined at runtime so secret scanners do not flag the test.
@@ -94,6 +95,11 @@ test('errMessage / redactLogValue: strings, errors, nested objects, cycles', () 
   assert.ok(r instanceof Error);
   assert.equal(r.message, 'lookup [email] failed');
   assert.ok(!String(r.stack).includes('a@b.io'));
+  assert.match(r.stack!, /redact\.test/, 'the stack stays readable');
+  const getter = Object.defineProperty(new Error('x'), 'who', { get: () => 'a@b.io', enumerable: true });
+  assert.equal((redactLogValue(getter) as { who?: string }).who, '[email]');
+  const broken = Object.defineProperty(new Error('x'), 'who', { get: () => { throw new Error('no'); }, enumerable: true });
+  assert.doesNotThrow(() => redactLogValue(broken));
   assert.equal(e.message, 'lookup a@b.io failed', 'the original is untouched');
   const o: Record<string, unknown> = { msg: 'ip 1.2.3.4', nested: { list: ['a@b.io', 3, null] }, n: 5 };
   o.self = o;
@@ -140,6 +146,60 @@ test('request log: the real status is written, and no header, cookie, query stri
   assert.deepEqual(lines.map((l) => JSON.parse(l).res), [{ statusCode: 418 }, { statusCode: 404 }]);
   assert.equal(JSON.parse(lines[0]).req.url, '/api/v1/share/[token]');
   for (const secret of ['short-secret', 'csrf-secret', 'qs-secret', TOKEN, JWT, 'cookie', 'authorization']) assert.ok(!lines.join('').includes(secret), secret);
+});
+
+test('request log: a body that is not valid JSON is not written, neither whole nor quoted in the message or the stack', async () => {
+  const lines: string[] = [];
+  const sink = new Writable({ write(c, _e, cb) { lines.push(String(c)); cb(); } });
+  const log = pino({ hooks: { logMethod(args, method) { method.apply(this, redactLogArgs(args)); } } }, sink);
+  const app = express();
+  app.use(express.json({ limit: '5mb' }));
+  app.use((err: Error, _req: Request, res: Response, _next: () => void) => {
+    log.error({ err, again: err, context: 'ExceptionsHandler' });
+    log.error(err);
+    res.status(400).end();
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((ok) => server.once('listening', ok));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const bodies = ['{"password": hunter2}', 'hunter2', '{"password":"hunter2', '{"password":"hunter2"}}', '{"a":1,\n    at hunter2 (x:1:1)', '{"csv": "' + 'hunter2,'.repeat(250_000)];
+  for (const body of bodies) assert.equal((await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status, 400);
+  await new Promise((ok) => server.close(ok));
+  assert.equal(lines.length, bodies.length * 2);
+  for (const l of lines) {
+    assert.ok(!l.includes('hunter2'), l.slice(0, 500));
+    assert.ok(l.length < 10_000, `${l.length} characters`);
+    assert.equal(JSON.parse(l).err.message, 'the request body could not be read');
+  }
+});
+
+test('redactLogValue: the stack of a body error keeps its frames and drops a message line that looks like one', () => {
+  const e = Object.assign(new SyntaxError('Unexpected token in "x\n    at hunter2 (a:1:1)"'), { body: 'hunter2' });
+  const r = redactLogValue(e) as Error & { body?: string };
+  assert.ok(!Object.hasOwn(r, 'body') && !r.stack!.includes('hunter2'), r.stack);
+  assert.match(r.stack!, /redact\.test/);
+  assert.equal(e.body, 'hunter2', 'the original is untouched');
+});
+
+test('redactLogValue: long strings are cut after the redaction, just above the limit and not at it', () => {
+  const at = 'x'.repeat(MAX_LOG_STRING);
+  assert.equal(redactLogValue(at), at);
+  assert.equal(redactLogValue(at + 'y'), `${at}… [1 more characters]`);
+  const mail = redactLogValue('x '.repeat(MAX_LOG_STRING / 2 - 2) + 'alice@example.com tail'.repeat(3)) as string;
+  assert.ok(!mail.includes('alice') && !mail.includes('ali'), mail.slice(-60));
+  assert.ok((redactLogValue(new Error(at + at)) as Error).message.length < MAX_LOG_STRING + 50);
+});
+
+test('redactLogValue: an object seen twice or nested too deep is never written as it came', () => {
+  const who = { mail: 'a@b.io' };
+  assert.deepEqual(redactLogValue({ one: who, two: who, list: [who] }), { one: { mail: '[email]' }, two: { mail: '[email]' }, list: [{ mail: '[email]' }] });
+  let deep: Record<string, unknown> = { mail: 'a@b.io' };
+  for (let i = 0; i < 8; i++) deep = { deep };
+  assert.ok(!JSON.stringify(redactLogValue(deep)).includes('a@b.io'));
+  const loop: Record<string, unknown> = { mail: 'a@b.io' };
+  loop.self = loop;
+  const out = redactLogValue(loop) as Record<string, unknown>;
+  assert.equal(out.self, out, 'the copy points to itself, not to the original');
 });
 
 function run(https: boolean) {
