@@ -4,6 +4,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import './trust-proxy.js';
 import { Client, grantModules, signup, start, type Harness } from '@sheeptrack/server/e2e/harness.js'; // first: it sets the environment the config reads
 import { randomToken, sha256 } from '@sheeptrack/server/core/crypto.js';
 import { MailerService } from '@sheeptrack/server/core/mailer.service.js';
