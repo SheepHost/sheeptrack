@@ -8,6 +8,8 @@ name: release
 # (release-sdk.yml): tags created with the default token do not start other workflows, so
 # that workflow is called from here instead of relying on the sdk-web-v* tag.
 # The Android SDK only needs its android-v* tag: JitPack builds it from there (jitpack.yml).
+# All the release pull requests edit .release-please-manifest.json, so merging one conflicts with the
+# others: "always-update" (release-please-config.json) rebuilds them on each push to main.
 #
 # Manual run ("Run workflow" on main): publishes the version currently in the package's
 # package.json, for a release that was tagged but never reached npm. It refuses a version
@@ -43,6 +45,7 @@ jobs:
     outputs:
       paths_released: ${{ steps.rp.outputs.paths_released }}
       npm_paths: ${{ steps.npm.outputs.paths }}
+      npm_tags: ${{ steps.npm.outputs.tags }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: rp
@@ -50,16 +53,21 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
       # Only the npm packages go to the publish job: the Android SDK is released by its tag alone.
+      # Each one goes with its tag: when two release pull requests merge close together, the first run
+      # releases both, and its own commit does not have the second version bump yet.
       - name: released npm packages
         id: npm
         env:
           RELEASED: ${{ steps.rp.outputs.paths_released }}
+          SDK_WEB_TAG: ${{ steps.rp.outputs['packages/sdk-web--tag_name'] }}
+          CLI_TAG: ${{ steps.rp.outputs['packages/cli--tag_name'] }}
         run: |
           paths=''
           for p in packages/sdk-web packages/cli; do
             case "$RELEASED" in *"\"$p\""*) paths="$paths,\"$p\"" ;; esac
           done
           echo "paths=[${paths#,}]" >> "$GITHUB_OUTPUT"
+          echo "tags={\"packages/sdk-web\":\"$SDK_WEB_TAG\",\"packages/cli\":\"$CLI_TAG\"}" >> "$GITHUB_OUTPUT"
 
   publish:
     name: publish to npm
@@ -81,6 +89,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          # Empty on a manual run: the current commit of main.
+          ref: ${{ fromJSON(needs.release-please.outputs.npm_tags || '{}')[matrix.path] }}
           persist-credentials: false
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -122,3 +132,5 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/release-sdk.yml
+    with:
+      ref: ${{ fromJSON(needs.release-please.outputs.npm_tags || '{}')['packages/sdk-web'] }}
