@@ -4,9 +4,11 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { Client, signup, start, uuid7, type Harness } from './harness.js';
-import { UNLOCK_TRIES } from '../share-links/share-links.service.js';
+
+process.env.TRUST_PROXY = 'loopback'; // read when the app is imported: X-Forwarded-For stands for the client address
 
 let h: Harness;
+let UNLOCK_TRIES: number;
 let A: Awaited<ReturnType<typeof signup>>;
 let V: Awaited<ReturnType<typeof signup>>; // viewer of A
 let B: Awaited<ReturnType<typeof signup>>; // other organization
@@ -28,6 +30,7 @@ const routes = (token: string) => [`/api/v1/share/${token}`, `/api/v1/share/${to
 
 before(async () => {
   h = await start();
+  ({ UNLOCK_TRIES } = await import('../share-links/share-links.service.js')); // not at the top: it reads the config
   A = await signup(h.base, 'spw');
   V = await signup(h.base, 'spw-viewer');
   B = await signup(h.base, 'spw-other');

@@ -2,8 +2,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Client, signup, start, uuid7, type Harness } from './harness.js'; // first: it sets the environment the config reads
 import { COHORT_IDS_INLINE } from '../replay/replay.service.js';
-import { Client, signup, start, uuid7, type Harness } from './harness.js';
 
 let h: Harness;
 let A: Awaited<ReturnType<typeof signup>>, B: Awaited<ReturnType<typeof signup>>, V: Awaited<ReturnType<typeof signup>>;
