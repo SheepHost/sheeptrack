@@ -47,6 +47,15 @@ describe('revenue setting', () => {
     expect(update).toHaveBeenCalledWith('p', { revenue: { event: 'purchase', amountProperty: 'total', currencyProperty: 'cur' } });
   });
 
+  it('an answer without the expected lists leaves an empty form that can still be filled in', async () => {
+    const { c, settle } = await setup(RevenueForm, { suggestions: () => ({}) as RevenueSuggestions });
+    expect(c.event()).toBe('');
+    expect(c.canSave()).toBe(false);
+    c.pickEvent('order'); await settle();
+    c.pickAmount('total'); c.pickCurrency('c:EUR'); await settle();
+    expect(c.canSave()).toBe(true);
+  });
+
   it('several numbers and none named like an amount: the person chooses, nothing can be saved yet', async () => {
     const { c, settle, update, api } = await setup(RevenueForm);
     c.pickEvent('order'); await settle();
