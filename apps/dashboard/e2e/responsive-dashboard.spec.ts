@@ -169,7 +169,7 @@ test('filters popover: closes with Escape, an outside click or its button, even 
   const pop = page.locator('#st-filters');
   const more = page.locator('button.more');
   await more.click();
-  await pop.locator('select').selectOption('prod');
+  await pop.getByLabel(/^(Environnement|Environment)$/).selectOption('prod');
   await expect(page).toHaveURL(/env=prod/);
   await expect(pop).toBeVisible(); // a filter change keeps the panel open
   await page.keyboard.press('Escape');
