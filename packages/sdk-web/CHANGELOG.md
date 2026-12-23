@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.10.0...sdk-web-v0.11.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* when the project turns on exempt measurement and the visitor has not accepted analytics, the SDK no longer sends custom events (track(), data-pt-event), errors, console, network, web vitals, rage, dead and error clicks, flag exposures or utm_* and ad click ids, and sends the referrer as its site only. Flags return their default in that case. optOut() now stops the exempt measurement when a banner is published, and GPC or Do Not Track now stop the measurement without a banner. Serve strict.js next to sheeptrack.js.
+
+### Features
+
+* get the app ready for launch, with organization export and deletion, password change and Android releases ([#188](https://github.com/SheepHost/sheeptrack/issues/188)) ([8f3fcf0](https://github.com/SheepHost/sheeptrack/commit/8f3fcf0f374cf58349d00c41fbd30f01e9a67290))
+* revenue, cohorts, client reports and a simpler start for first-time users ([#204](https://github.com/SheepHost/sheeptrack/issues/204)) ([ed9b38d](https://github.com/SheepHost/sheeptrack/commit/ed9b38d55e925f4a70be3823810500d3bcfa8a66))
+
 ## [0.10.0](https://github.com/SheepHost/sheeptrack/compare/sdk-web-v0.9.1...sdk-web-v0.10.0) (2026-12-19)
 
 
