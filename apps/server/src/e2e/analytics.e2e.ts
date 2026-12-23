@@ -192,6 +192,25 @@ test('paths: entries, exits, transitions, Sankey, URL grouping, start path, web 
   assert.equal(w.countries[0].value, 'FR');
 });
 
+test('sources: page views inside the site are not arrivals, whatever read the figures (projection or raw events)', async () => {
+  const pid = await project('sources');
+  const view = (did: string, i: number, props: object): Row => ({ name: '$pageview', did, at: at(0, 10, i), session: `src_${did}`, props: { url: 'https://www.shop.test/a', plan: 'x', ...props } });
+  await insert(pid, [
+    view('g', 0, { referrer: 'https://www.google.com/search' }), view('g', 1, { referrer: 'https://www.shop.test/' }), view('g', 2, { referrer: 'https://shop.test/b' }), // www. or not: same site
+    view('d', 0, {}), view('d', 1, { referrer: 'https://www.shop.test/' }),
+    view('n', 0, { referrer: 'https://www.shop.test/', utm_source: 'newsletter' }), // a campaign link wins over the referrer
+    view('p', 0, { referrer: 'https://pay.shop.test/done' }), // another host: an arrival
+    { name: '$screen', did: 'm', at: at(0, 11), session: 'src_m', props: { screen: 'Home', plan: 'x' } },
+  ]);
+  const want = [['(direct)', 2, 2], ['www.google.com', 1, 1], ['newsletter', 1, 1], ['pay.shop.test', 1, 1]];
+  const sorted = (rows: any[][]) => [...rows].sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+  for (const extra of [{}, { properties: [{ key: 'plan', op: 'eq', value: 'x' }] }]) { // a property filter reads the raw events
+    const r = await post(pid, 'web', { filters: { ...range(at(0), at(1)), ...extra } });
+    assert.deepEqual(sorted(r.sources.map((x: any) => [x.value, x.pageviews, x.visitors])), sorted(want));
+    assert.equal(r.pageviews, 8, 'every page view still counts');
+  }
+});
+
 test('paths: lists cut at the limit in SQL, totals and node counts never cut, ties at the cut by name, deep exits (hand-computed)', async () => {
   const pid = await project('paths-limit');
   const rows: Row[] = [];
@@ -528,6 +547,19 @@ test('experiments: known effect, frequentist + Bayesian, funnel goal, stop freez
   assert.equal(rb.json.rolloutPercent, 30);
   assert.deepEqual(rb.json.filters, [{ conditions: [] }], 'fields absent from the old snapshot are kept');
   assert.equal((await A.client.req('POST', api('/experiments', pid), { name: 'w', flagId, goal: { kind: 'event', event: 'purchase', windowSeconds: 2 ** 31 } })).status, 400, 'windowSeconds bounded');
+});
+
+test('heatmaps: today and yesterday show without waiting for the nightly job, older days only through it', async () => {
+  const pid = await project('heat-fresh');
+  const click = (ts: Date): Row => ({ name: '$autocapture', did: 'f1', at: ts, session: 'f1', props: { url: 'https://example.com/now', x: 10, y: 10, doc_w: 1000, doc_h: 1000 } });
+  await insert(pid, [click(new Date(Date.now() - 1000)), click(new Date(Date.now() - 86_400_000)), click(new Date(Date.now() - 3 * 86_400_000))]);
+  // Read by several screens at once: one rebuild, no bin counted twice.
+  const [pages, clicks, scroll] = await Promise.all(['pages?x=1', 'clicks?urlPattern=/now', 'scroll?urlPattern=/now'].map((q) => A.client.req('GET', api(`/heatmaps/${q}`.replace('?x=1', ''), pid))));
+  assert.deepEqual([pages.status, clicks.status, scroll.status], [200, 200, 200], pages.text + clicks.text);
+  assert.deepEqual(pages.json, [{ urlPattern: '/now', clicks: 2, pageViewsWithScroll: 0 }]);
+  assert.equal(clicks.json.total, 2);
+  const old = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await A.client.req('GET', api(`/heatmaps/clicks?urlPattern=/now&dateFrom=${old}&dateTo=${old}`, pid))).json.total, 0, 'a past period refreshes nothing');
 });
 
 test('heatmaps: daily aggregation of clicks and scroll, frustration, replay snapshot', async () => {

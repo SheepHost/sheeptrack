@@ -107,3 +107,20 @@ export function edgeLabel(x: number, text: string, width: number): { x: number; 
   if (x + half > width) return { x: width, anchor: 'end' };
   return x - half < 0 ? { x: 0, anchor: 'start' } : { x, anchor: 'middle' };
 }
+
+const NOTE_CHARS = 30, NOTE_CHAR_PX = 6.5, NOTE_GAP = 8;
+/**
+ * Where the text of each note is written, next to its flag: on the right, else on the left, cut at 30 characters. A note without room
+ * (a neighbour, the edge of a narrow chart) gets none: its text is still in the tooltip.
+ */
+export function noteLabels(notes: readonly { x: number; text: string }[], left: number, right: number): { x: number; anchor: 'start' | 'end'; text: string }[] {
+  const sorted = [...notes].sort((a, b) => a.x - b.x), out: { x: number; anchor: 'start' | 'end'; text: string }[] = [];
+  let taken = left; // everything up to here holds a flag or a text already
+  sorted.forEach((n, i) => {
+    const chars = Array.from(n.text.trim()), text = chars.length > NOTE_CHARS ? chars.slice(0, NOTE_CHARS - 1).join('').trimEnd() + '…' : chars.join('');
+    const w = Array.from(text).length * NOTE_CHAR_PX + NOTE_GAP, next = sorted[i + 1]?.x ?? right;
+    if (text && n.x + w <= Math.min(next, right)) { out.push({ x: n.x + NOTE_GAP, anchor: 'start', text }); taken = n.x + w; }
+    else { if (text && n.x - w >= taken) out.push({ x: n.x - NOTE_GAP, anchor: 'end', text }); taken = Math.max(taken, n.x); }
+  });
+  return out;
+}

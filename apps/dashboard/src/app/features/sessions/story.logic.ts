@@ -6,7 +6,9 @@ import { TimelineEvent } from '../../core/api-observe';
 export type TargetKind = 'button' | 'link' | 'field' | 'other';
 /** What was clicked. `label` is read from the selector (`button#add-to-cart` -> "add to cart"); the player may give a better one. */
 export interface Target { kind: TargetKind; label: string | null }
-export interface FailedRequest { method: string; path: string; status: number }
+/** `count`: how many times in a row the same request failed, when more than once. */
+export interface FailedRequest { method: string; path: string; status: number; count?: number }
+const sameRequest = (a: FailedRequest, b: FailedRequest) => a.method === b.method && a.path === b.path && a.status === b.status;
 
 export interface Visit {
   /** Position in the journey. */
@@ -61,7 +63,8 @@ const FOLLOW_MS = 2500;
 export const IDLE_MS = 20_000;
 /** A custom event fired by a click (data-pt-event) carries the click's selector and the same time, give or take. */
 const SAME_CLICK_MS = 100;
-const ERROR_FOLD_MS = 5000;
+/** The same error, or the same failed request, again within this time is counted on the first row. */
+const FOLD_MS = 5000;
 
 const str = (v: unknown, max = 200): string => (typeof v === 'string' ? v.slice(0, max) : '');
 const failed = (status: unknown) => typeof status === 'number' && (status >= 400 || status === 0);
@@ -165,6 +168,8 @@ export function buildStory(events: TimelineEvent[], origin: number, endMs: numbe
   let group: Group | null = null;
   let lastError: (StoryRow & { type: 'error'; seq: number }) | null = null;
   let lastErrorAt = 0;
+  let lastRequest: (StoryRow & { type: 'request'; seq: number }) | null = null;
+  let lastRequestAt = 0;
 
   const close = () => {
     const g = group;
@@ -219,7 +224,7 @@ export function buildStory(events: TimelineEvent[], origin: number, endMs: numbe
         const message = str(p['message'], 300) || str(p['type'], 120);
         // The SDK pairs an error with the click before it ($errorclick) within 1 s; an error with no such pair is told on its own.
         if (group && (group.errorClicks > group.errorEvents || t - group.last <= 1000)) { group.errorEvents++; group.error = message || group.error; group.last = Math.max(group.last, t); break; }
-        if (lastError && lastError.message === message && lastError.visit === visit && t - lastErrorAt <= ERROR_FOLD_MS) { lastError.count++; lastErrorAt = t; break; }
+        if (lastError && lastError.message === message && lastError.visit === visit && t - lastErrorAt <= FOLD_MS) { lastError.count++; lastErrorAt = t; break; }
         lastErrorAt = t;
         lastError = { type: 'error', id: e.id, t, visit, seq, count: 1, message };
         rows.push(lastError);
@@ -228,8 +233,15 @@ export function buildStory(events: TimelineEvent[], origin: number, endMs: numbe
       case '$network': {
         if (!failed(p['status'])) break;
         const request: FailedRequest = { method: str(p['method'], 16).toUpperCase() || 'GET', path: requestPath(str(p['url'], 2000), site), status: p['status'] as number };
-        if (group && !group.request && t - group.last <= FOLLOW_MS && group.visit === visit) { group.request = request; break; }
-        rows.push({ type: 'request', id: e.id, t, visit, seq, request });
+        if (group && t - group.last <= FOLLOW_MS && group.visit === visit) {
+          if (!group.request) { group.request = request; break; }
+          // Five clicks on a broken button send five times the same request: one problem, not five.
+          if (sameRequest(group.request, request)) { group.request.count = (group.request.count ?? 1) + 1; break; }
+        }
+        if (lastRequest && lastRequest.visit === visit && t - lastRequestAt <= FOLD_MS && sameRequest(lastRequest.request, request)) { lastRequest.request.count = (lastRequest.request.count ?? 1) + 1; lastRequestAt = t; break; }
+        lastRequestAt = t;
+        lastRequest = { type: 'request', id: e.id, t, visit, seq, request };
+        rows.push(lastRequest);
         break;
       }
       default:

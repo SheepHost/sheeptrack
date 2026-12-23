@@ -76,7 +76,7 @@ export type PlayerMessage =
   | { type: 'labels'; items: ClickLabel[] }
   /** The viewer toggled inactivity skipping in the player (the dashboard remembers the preference). */
   | { type: 'skipInactive'; value: boolean }
-  /** 'page' view: size of the recorded document in CSS px (height = full scroll height when the player can read it). */
+  /** CSS px. 'page' view: the recorded document (height = full scroll height when the player can read it); 'player' view: the recorded window, once per load. */
   | { type: 'pageSize'; width: number; height: number };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

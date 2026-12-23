@@ -13,10 +13,10 @@ const guide: Guide = {
 
 **Comportement**
 
-- **Afficher la bannière** : si vous la désactivez puis publiez, le SDK ne demande rien et mesure sans cookie, sans stockage (voir plus bas).
-- **Régions d'affichage** : « Partout » (par défaut) ou « UE uniquement ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité : ses visites n'ont ni replay ni utilisateur identifié.
+- **Afficher la bannière** : si vous la désactivez puis publiez, le SDK ne demande rien et mesure sans cookie, sans stockage (voir plus bas). Pour les visiteurs de l'UE, cela demande un accord : sans bannière, activez la mesure exemptée, qui passe alors en mesure stricte. L'éditeur le signale tant que ni l'un ni l'autre n'est publié.
+- **Régions d'affichage** : « Partout » (par défaut) ou « UE uniquement ». Le SDK devine l'UE à partir du fuseau horaire du navigateur (\`Europe/...\`). Hors des régions choisies, le visiteur n'est pas sollicité : ses visites sont mesurées sans cookie, sans replay ni utilisateur identifié, et en mesure stricte si la mesure exemptée est active.
 - **Respecter Global Privacy Control** (activé par défaut) : un signal GPC du navigateur, ou Do Not Track activé, vaut refus des catégories facultatives. La bannière ne s'affiche pas.
-- **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure anonyme sans cookie, sans identifiant persistant, qui continue avant le choix du visiteur et même après un refus de la bannière. Un signal GPC (ou Do Not Track) l'arrête, comme les autres mesures. Le replay et l'identification restent soumis au consentement. Vérifiez avec votre juriste que votre usage relève bien de l'exemption.
+- **Mesure d'audience exemptée de consentement** (désactivé par défaut) : mesure stricte sans cookie, sans identifiant persistant, tant que le visiteur n'a pas accepté la mesure d'audience, avant son choix comme après un refus. Seuls partent les pages vues, les clics et la profondeur de défilement. Les paramètres de campagne (\`utm_*\`, \`gclid\`, \`fbclid\`...) sont retirés, le référent est réduit au site d'origine et le serveur ne garde que la version principale du navigateur et du système. Les événements personnalisés (\`track\`, \`data-pt-event\`), les erreurs, la console, le réseau et les Web Vitals ne sont pas envoyés et ne le seront pas plus tard ; les flags renvoient leur valeur par défaut. Un signal GPC (ou Do Not Track) l'arrête si l'option ci-dessus est active, et la bannière ajoute un petit lien « Refuser aussi la mesure d'audience » ; \`SheepTrack.optOut()\` l'arrête aussi. Les événements sont gardés 760 jours au plus (25 mois) : une durée plus longue ne peut plus être choisie dans les réglages du projet. Vérifiez avec votre juriste que votre usage relève bien de l'exemption et parlez de cette mesure dans votre politique de confidentialité.
 - **Validité du choix (jours)** : de 1 à 395, 180 par défaut. Passé ce délai, la bannière revient.
 
 **Catégories.** « Strictement nécessaires » est toujours actif. Les quatre autres peuvent être retirées de la bannière : Mesure d'audience, Relecture de sessions, Personnalisation, Marketing.`,
@@ -24,15 +24,20 @@ const guide: Guide = {
     {
       id: 'textes',
       title: 'Textes et apparence',
-      body: `Les textes existent par langue. Le français et l'anglais sont obligatoires. Le SDK choisit la langue du navigateur ; s'il ne la trouve pas, il prend l'anglais, puis la première langue disponible.
+      body: `Les textes existent par langue. Le français et l'anglais sont obligatoires, et la bannière accepte 20 langues au maximum. Chaque visiteur voit la langue de son navigateur : d'abord la variante exacte (\`pt-BR\`), sinon la langue (\`pt\`), sinon une autre variante de la même langue, sinon l'anglais.
+
+**Ajouter une langue.** Dans le bloc Textes, cliquez sur **Ajouter une langue**. L'allemand, l'espagnol, l'italien, le néerlandais, le portugais et le polonais arrivent avec des textes tout prêts, qui disent la même chose que les textes français et anglais par défaut. C'est une base de départ : relisez-les ou faites-les relire avant de publier. Pour une autre langue, saisissez son code (\`sv\`, \`pt-BR\`) et remplissez les champs. **Retirer cette langue** supprime ses textes.
+
+L'éditeur signale une langue dont des textes sont vides, et une langue dont les textes sont plus anciens que le français ou l'anglais. Si après relecture ils sont toujours justes, cliquez sur **Ces textes sont toujours justes**. Avec la mesure exemptée, la phrase ajoutée au message est en anglais pour une langue sans texte tout prêt.
 
 Pour chaque langue :
 
 - **Titre** (200 caractères au plus) et **Message** (3000).
 - Les libellés des boutons **Tout accepter**, **Tout refuser**, **Personnaliser**, **Enregistrer**, et du lien **Gérer mes cookies** (200 caractères chacun).
 - Pour chaque catégorie, un nom (200) et une description (1000).
+- Avec la mesure exemptée, le libellé du lien **Refuser aussi la mesure d'audience** (200, facultatif : un texte par défaut est utilisé).
 
-Les textes par défaut mettent « Tout refuser » au même niveau que « Tout accepter ». Ils annoncent une conservation du choix de 6 mois, ce qui correspond à la validité par défaut de 180 jours : si vous changez la validité, changez aussi le texte.
+Les textes par défaut mettent « Tout refuser » au même niveau que « Tout accepter ». Dans le message, \`{days}\` est remplacé par la validité du choix : le texte suit donc la durée réglée. Un ancien texte qui annonce « 6 mois » en dur est signalé dans l'éditeur. Avec la mesure exemptée, une phrase est ajoutée à la fin du message pour dire ce qui continue sans accord ; l'aperçu la montre.
 
 **Apparence**
 
@@ -70,13 +75,14 @@ Quand une configuration est publiée, le serveur contrôle aussi les envois : un
     {
       id: 'sdk',
       title: 'Ce que fait le SDK selon le choix',
-      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur. Avec la mesure exemptée, il n'attend pas : la mesure anonyme en mémoire démarre tout de suite (sauf signal GPC ou Do Not Track).
+      body: `- **Aucun choix encore** (bannière active) : le SDK attend. Il garde en mémoire au plus 100 événements, n'envoie rien et n'écrit rien dans le navigateur. Avec la mesure exemptée, il n'attend pas : la mesure stricte en mémoire démarre tout de suite (sauf signal GPC ou Do Not Track).
 - **Fermer la bannière sans choisir** (touche Échap) : rien n'est enregistré. Le silence compte comme un refus.
-- **Refus de la mesure d'audience** : l'identifiant persistant, la file d'attente et le cache des flags sont effacés, et plus aucun événement n'est envoyé. Exception : avec la mesure exemptée, la mesure anonyme en mémoire continue (sans cookie, sans stockage, sans replay ni identification), sauf signal GPC ou Do Not Track.
+- **Refus de la mesure d'audience** : l'identifiant persistant, la file d'attente et le cache des flags sont effacés, et plus aucun événement n'est envoyé. Exception : avec la mesure exemptée, la mesure stricte en mémoire continue (sans cookie, sans stockage, sans replay ni identification), sauf signal GPC ou Do Not Track, ou si le visiteur a aussi refusé la mesure d'audience.
+- **Acceptation après coup** : la mesure complète reprend, la page vue en cours est comptée une seule fois.
 - **Acceptation de la mesure d'audience** : le SDK écrit un identifiant anonyme persistant dans \`localStorage\` et envoie les événements.
 - **Relecture de sessions** : démarre seulement avec la catégorie « replay ». Retirer cette catégorie arrête l'enregistrement en cours.
 - **\`identify\`** : appliqué seulement avec la catégorie « personnalisation ». Sinon l'appel est mis en attente et exécuté si le visiteur accepte plus tard. Retirer la catégorie remet l'utilisateur en anonyme.
-- **Pas de bannière** (désactivée ou hors région) : mesure en mémoire seulement, sans cookie ni stockage persistant. La mesure exemptée ne supprime pas la bannière : elle s'ajoute à elle.
+- **Pas de bannière** (désactivée ou hors région) : mesure en mémoire seulement, sans cookie ni stockage persistant ; mesure stricte si la mesure exemptée est active. La mesure exemptée ne supprime pas la bannière : elle s'ajoute à elle.
 
 **Le visiteur peut changer d'avis ou retirer son consentement à tout moment** (RGPD : retirer doit être aussi simple que donner).
 
@@ -92,7 +98,7 @@ Par code :
 \`\`\`
 SheepTrack.consent.open();          // rouvre les préférences (« Gérer mes cookies »)
 SheepTrack.optIn(['analytics']);    // enregistre un choix par code
-SheepTrack.optOut();                // retrait : efface les données locales
+SheepTrack.optOut();                // retrait : efface les données locales et arrête aussi la mesure stricte
 \`\`\`
 
 **Piloter vos autres outils** (PostHog, gtag, pixels chargés depuis npm ou en JS) avec le choix SheepTrack, sans second bandeau :

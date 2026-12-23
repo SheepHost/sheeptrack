@@ -1,20 +1,29 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, resource, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { Bounds, ObserveApi, Ranked, bucketUnit, deltaPct, previousBounds, rangeBounds } from '../../core/api-observe';
-import { GlobalFilters, localDay } from '../../core/filters';
+import { cohortFilter, GlobalFilters, localDay } from '../../core/filters';
 import { I18n } from '../../core/i18n';
+import { mediaQuery } from '../../core/media';
 import { Workspace } from '../../core/workspace';
 import { Flame, Funnel, RefreshCw, TriangleAlert } from 'lucide-angular';
 import { Button, Column, EmptyState, Icon, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table } from '../../ui';
-import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
+import { countryName, fmtDuration, pageLabel, valueOf, visitorName } from '../observe/format';
 import { bucketLabel } from '../analytics-shared/analysis';
+import { annotationIndex } from '../insights/insights.logic';
+import { FirstSteps } from './first-steps';
+import { measuredBefore } from './overview.logic';
 import { LoadError } from '../observe/load-error';
 import { ProjectGate } from '../observe/project-gate';
 import { WIDE_FILTERS, everReceived } from '../observe/ever-received';
 import { funnelLink } from '../funnels/funnels.logic';
 import { HelpLink } from '../help/help-link';
 import { SeriesChart } from '../analytics-shared/series-chart';
+import { AnalyticsApi, RankedRevenue, RevenueResult } from '../../core/api-analytics';
+import { MoneyList } from '../revenue/money';
+import { RevenueInvite } from '../revenue/revenue-invite';
+import { moneyText, withRevenue } from '../revenue/revenue.logic';
 
 /** How many of the latest sessions the overview lists. */
 const RECENT = 5;
@@ -26,7 +35,7 @@ const RECENT = 5;
  */
 @Component({
   selector: 'st-overview-page',
-  imports: [HelpLink, ProjectGate, Button, EmptyState, Icon, NgTemplateOutlet, SeriesChart, LoadError, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table],
+  imports: [HelpLink, ProjectGate, Button, EmptyState, FirstSteps, Icon, NgTemplateOutlet, SeriesChart, LoadError, RouterLink, SegmentedControl, Select, Skeleton, SourceIcon, Stat, Table, MoneyList, RevenueInvite],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-project-gate><div class="page">
@@ -55,9 +64,7 @@ const RECENT = 5;
           <button st-button variant="primary" type="button" (click)="filters.set(wide)">{{ t('observe.widen') }}</button>
         </st-empty-state>
       } @else if (empty() && received() === false) {
-        <st-empty-state [title]="t('overview.empty')" [description]="t('overview.emptyHint')" [help]="'installer-sdk-web'">
-          <a st-button variant="primary" routerLink="/settings/install" [queryParams]="filters.params()">{{ t('overview.install') }}</a>
-        </st-empty-state>
+        <st-first-steps (arrived)="started()" />
       } @else {
         <st-skeleton [loading]="!data.hasValue()" [lines]="3">
           <div class="cq"><section class="kpis" [attr.aria-label]="t('overview.counters')">
@@ -80,7 +87,7 @@ const RECENT = 5;
         <!-- the chart sits straight on the page (no card), like the keynote's hero figure -->
         <section class="chart" aria-labelledby="ov-chart-title">
           <header class="ch-h"><h3 id="ov-chart-title">{{ chartTitle() }}</h3></header>
-          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" kind="area" [smooth]="true" [points]="true" [height]="260" [loading]="data.isLoading()" />
+          <st-series-chart [label]="chartTitle()" [labels]="labels()" [series]="series()" kind="area" [smooth]="true" [points]="true" [height]="260" [loading]="data.isLoading()" [annotations]="notes()" />
         </section>
 
         <div class="lower-cq"><div class="lower">
@@ -122,6 +129,7 @@ const RECENT = 5;
           }
         </div></div>
 
+        <st-revenue-invite />
         <div class="tops">
           @for (top of tops().slice(1); track top.key) { <ng-container [ngTemplateOutlet]="topCard" [ngTemplateOutletContext]="{ $implicit: top }" /> }
         </div>
@@ -141,7 +149,7 @@ const RECENT = 5;
             <st-select class="pick pu" [chip]="true" [hideLabel]="true" [options]="utmOptions()" [(value)]="utm" [label]="t('overview.utmDimension')" />
           }
         </header>
-        <st-table [columns]="top.columns" [rows]="top.rows" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t('observe.noData')">
+        <st-table [columns]="top.columns" [rows]="top.rows" [stack]="phone() && hasMoney() && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))" [loading]="!data.hasValue()" [caption]="top.title" [emptyTitle]="t(top.key === 'utm' ? 'overview.utmEmpty' : 'observe.noData')" [emptyText]="top.key === 'utm' ? t('overview.utmEmptyHint') : ''">
           <ng-template #stCell let-row let-col="col">
             @if (col.key === 'value' && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) { <st-source-icon [label]="row.label" [campaign]="top.key === 'utm'" /> }
             @else if (col.key === 'value') { <span class="val" [title]="row.label">{{ row.label }}</span> }
@@ -151,9 +159,13 @@ const RECENT = 5;
                 <a routerLink="/heatmaps" [queryParams]="pageLink('p', row.label)" [attr.aria-label]="t('overview.toHeatmap', { page: row.label })" [title]="t('nav.heatmaps')"><st-icon [icon]="icons.heatmap" [size]="16" /></a>
                 <a routerLink="/funnels" [queryParams]="pageLink('q', funnelLink('$pageview', row.label === '/' ? '' : row.label))" [attr.aria-label]="t('overview.toFunnel', { page: row.label })" [title]="t('overview.funnel')"><st-icon [icon]="icons.funnel" [size]="16" /></a>
               </span>
-            } @else { {{ row[col.key] }} }
+            } @else if (col.key === 'revenue') { <st-money [amounts]="row.amounts" /> }
+            @else { {{ row[col.key] }} }
           </ng-template>
         </st-table>
+        @if (hasMoney() && (top.key === 'sources' || (top.key === 'utm' && utm() === 'campaigns'))) {
+          @if (revenue.error()) { <st-load-error (retry)="revenue.reload()" /> } @else { <p class="small muted">{{ t('overview.revenueRule') }}</p> }
+        }
       </section>
     </ng-template>
   `,
@@ -209,7 +221,7 @@ const RECENT = 5;
     .lower-cq { container-type: inline-size; }
     .lower { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); }
     @container (min-width: 820px) { .lower { grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); } }
-    .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+    .tops { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); } .tops > :last-child:nth-child(odd) { grid-column: 1 / -1; }
     .card-head .more { display: inline-flex; align-items: center; min-height: var(--hit); padding: 0 var(--sp-2); margin-right: calc(var(--sp-2) * -1); border-radius: var(--r-pill);
       font-size: var(--fs-13); font-weight: 600; letter-spacing: var(--track-13); color: var(--primary-text); text-decoration: none; transition: background-color var(--dur-instant) var(--ease); }
     .card-head .more:hover { background: var(--hover); }
@@ -262,6 +274,7 @@ export class OverviewPage {
   private readonly i18n = inject(I18n);
   protected readonly filters = inject(GlobalFilters);
   private readonly api = inject(ObserveApi);
+  private readonly analytics = inject(AnalyticsApi);
   protected readonly ws = inject(Workspace);
 
   protected readonly refreshIcon = RefreshCw;
@@ -278,16 +291,16 @@ export class OverviewPage {
   private readonly scope = () => {
     const f = this.filters.value();
     const p = this.ws.project(); // awaited: the period is made of days of its time zone
-    return f.project && p ? { project: f.project, tz: p.timezone, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version } : undefined;
+    return f.project && p ? { project: f.project, tz: p.timezone, range: f.range, from: f.from, to: f.to, env: f.env, version: f.version, cohorts: cohortFilter(f) } : undefined;
   };
 
   protected readonly data = resource({
     // The bounds are not a param: they are taken from the clock when the loader runs, so Refresh / Retry start from the current time.
     params: this.scope,
-    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+    loader: async ({ params: { project, tz, range, from, to, env, version, cohorts } }) => {
       const bounds = rangeBounds({ range, from, to }, new Date(), tz);
       const unit = bucketUnit(bounds);
-      const cur = ObserveApi.filters(bounds, env, version), prev = ObserveApi.filters(previousBounds(bounds, tz), env, version);
+      const cur = ObserveApi.filters(bounds, env, version, cohorts), prev = ObserveApi.filters(previousBounds(bounds, tz), env, version, cohorts);
       const [web, before, trends] = await Promise.all([
         this.api.web(project, cur, unit), this.api.web(project, prev, unit),
         this.api.trends(project, cur, unit, [
@@ -302,19 +315,53 @@ export class OverviewPage {
   protected readonly recent = resource({
     // Sessions are replays: a custom role without view_replays does not get the card, nor the request.
     params: () => (this.ws.can('view_replays') ? this.scope() : undefined),
-    loader: async ({ params: { project, tz, range, from, to, env, version } }) => {
+    loader: async ({ params: { project, tz, range, from, to, env, version, cohorts } }) => {
       const b = rangeBounds({ range, from, to }, new Date(), tz);
       const page = await this.api.sessions(project, {
-        from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, sort: 'startedAt', order: 'desc', limit: RECENT,
+        from: b.from.toISOString(), to: b.to.toISOString(), environment: env ?? undefined, appVersion: version ?? undefined, cohortIds: cohorts.cohortIds?.[0], excludeCohortIds: cohorts.excludeCohortIds?.[0], sort: 'startedAt', order: 'desc', limit: RECENT,
       });
       return Array.isArray(page?.items) ? page.items : [];
     },
   });
 
-  protected refresh(): void { this.data.reload(); this.recent.reload(); }
+  /** Notes of the team on these dates ("new payment page"), drawn on the chart. Loaded apart: without them the page still reads. */
+  private readonly annotations = resource({
+    params: this.scope,
+    loader: async ({ params: { project, tz, range, from, to } }) => {
+      const b = rangeBounds({ range, from, to }, new Date(), tz);
+      const list = await firstValueFrom(this.analytics.annotations(project, b.from.toISOString(), b.to.toISOString()));
+      return Array.isArray(list) ? list : [];
+    },
+  });
+  protected readonly notes = computed(() => {
+    const d = valueOf(this.data);
+    return d ? (valueOf(this.annotations) ?? []).flatMap((n) => { const index = annotationIndex(d.trends.buckets, n.ts, d.tz, d.unit); return index === null ? [] : [{ index, text: n.text }]; }) : [];
+  });
+
+  protected refresh(): void { this.data.reload(); this.recent.reload(); this.annotations.reload(); this.revenue.reload(); }
+
+  /** False when the project was created during the previous period: comparing with a few hours of data gives "+4,558 %". */
+  private readonly comparable = computed(() => {
+    const d = valueOf(this.data);
+    return !!d && measuredBefore(this.ws.project()?.createdAt, previousBounds(d.bounds, d.tz).from, d.trends.previous?.series?.[1]?.data);
+  });
+
+  /** Phones: with buyers and revenue the table is wider than the screen, so its rows become blocks. */
+  protected readonly phone = mediaQuery('(max-width: 560px)');
+  protected readonly hasMoney = computed(() => !!this.ws.project()?.revenue);
+  /** Buyers and revenue per source and campaign, asked only when the project says what a purchase is. Loaded apart: it takes longer than the visits. */
+  protected readonly revenue = resource({
+    params: () => { const s = this.scope(), setting = this.ws.project()?.revenue; return s && setting ? { ...s, setting } : undefined; },
+    loader: ({ params: { project, tz, range, from, to, env, version, cohorts } }) =>
+      firstValueFrom(this.analytics.run<RevenueResult>(project, 'revenue', { filters: ObserveApi.filters(rangeBounds({ range, from, to }, new Date(), tz), env, version, cohorts) })),
+  });
 
   protected readonly empty = computed(() => { const d = valueOf(this.data); return !!d && d.web.pageviews === 0 && d.web.sessions === 0 && !d.trends.series?.[2]?.total; });
-  protected readonly received = everReceived(this.empty);
+  private readonly checked = everReceived(this.empty);
+  /** Project whose first event came in while this page was open. */
+  private readonly startedId = signal('');
+  protected readonly received = computed(() => (this.startedId() && this.startedId() === this.ws.project()?.id ? true : this.checked()));
+  protected started(): void { this.startedId.set(this.ws.project()?.id ?? ''); this.refresh(); }
   protected readonly wide = WIDE_FILTERS;
   protected readonly funnelLink = funnelLink;
   /** Heatmap (?p=) or funnel (?q=) of one page, keeping the global filters. */
@@ -340,7 +387,7 @@ export class OverviewPage {
    */
   protected readonly alert = computed(() => {
     const d = valueOf(this.data);
-    if (!d) return null;
+    if (!d || !this.comparable()) return null;
     const now = d.trends.series?.[2]?.total ?? 0, before = d.trends.previous?.series?.[2]?.total ?? 0, pct = deltaPct(now, before);
     if (!(now > before) || (pct !== null && pct <= 0)) return null;
     const rise = this.i18n.number(now - before), prev = this.i18n.number(before);
@@ -356,7 +403,7 @@ export class OverviewPage {
     if (!d) return [];
     const errors = d.trends.series?.[2]?.total ?? 0, errorsBefore = d.trends.previous?.series?.[2]?.total ?? 0;
     const row = (key: string, value: number, before: number) =>
-      ({ key, label: this.t('overview.' + key), value, suffix: '', delta: deltaPct(value, before), metric: key in this.metricIndex });
+      ({ key, label: this.t('overview.' + key), value, suffix: '', delta: this.comparable() ? deltaPct(value, before) : null, metric: key in this.metricIndex });
     return [
       row('visitors', d.web.visitors, d.before.visitors), row('sessions', d.web.sessions, d.before.sessions),
       row('pageviews', d.web.pageviews, d.before.pageviews), row('errors', errors, errorsBefore),
@@ -365,11 +412,12 @@ export class OverviewPage {
 
   /** Bounce rate and average session length: details of the session count, not tiles of their own. */
   protected readonly details = computed(() => {
-    const w = valueOf(this.data)?.web;
+    const w = valueOf(this.data)?.web, money = this.hasMoney() ? valueOf(this.revenue) : undefined;
     if (!w) return '';
     return [
       w.bounceRate === null ? '' : `${this.t('overview.bounce')} ${this.i18n.pct(w.bounceRate, 0)}`,
       w.avgSessionSeconds === null ? '' : `${this.t('overview.avg')} ${fmtDuration(w.avgSessionSeconds * 1000)}`,
+      ...(money ? [`${this.t('overview.buyers')} ${this.i18n.number(money.buyers)}`, `${this.t('overview.revenue')} ${moneyText(money.amounts, this.i18n.money)}`] : []),
     ].filter(Boolean).join(' · ');
   });
 
@@ -383,45 +431,59 @@ export class OverviewPage {
     const v = (a?: (number | null)[]) => (a ?? []).map((x) => x ?? 0);
     return [
       { name: this.t('overview.currentPeriod'), values: v(d.trends.series[i]?.data) },
-      ...(d.trends.previous ? [{ name: this.t('overview.previousPeriod'), values: v(d.trends.previous.series[i]?.data), dashed: true }] : []),
+      ...(d.trends.previous && this.comparable() ? [{ name: this.t('overview.previousPeriod'), values: v(d.trends.previous.series[i]?.data), dashed: true }] : []),
     ];
   });
 
   protected readonly recentTitle = computed(() => this.t('overview.recentSessions'));
   protected readonly allSessions = computed(() => this.t('overview.allSessions'));
-  /** A row per session: where (country, else system), how long and when, the entry page, and what went wrong if anything did. */
+  /** A row per session: who, how long and when, where from (country, else system) and the entry page, and what went wrong if anything did. */
   protected readonly sessions = computed(() => {
     const lang = this.i18n.lang();
     return (valueOf(this.recent) ?? []).map((s) => {
       const mark: 'error' | 'rage' | null = s.errorCount > 0 ? 'error' : (s.rageClicks ?? 0) > 0 ? 'rage' : null;
       return {
         id: s.id, hasReplay: s.hasReplay, mark,
-        who: s.country ? countryName(s.country, lang) : (s.os ?? s.platform ?? '-'),
-        meta: `${fmtDuration(s.durationMs)} · ${this.i18n.recent(s.startedAt)}`,
+        who: visitorName(this.t, s.distinctId),
+        meta: [fmtDuration(s.durationMs), this.i18n.recent(s.startedAt)].join(' · '),
         exact: this.i18n.date(s.startedAt),
-        page: s.entryUrl ? shortUrl(s.entryUrl) : '',
+        page: [s.country ? countryName(s.country, lang) : (s.os ?? s.platform), s.entryUrl ? this.t('overview.session.from', { page: pageLabel(this.t, s.entryUrl) }) : ''].filter(Boolean).join(' · '),
         markText: mark === 'error' ? this.t('sessions.tri.hasError.true') : mark === 'rage' ? this.t('sessions.tri.rageClick.true') : this.t('overview.session.calm'),
       };
     });
   });
 
   /** Page views first: the tops are ranked by them. */
-  private readonly cols = (first: string): Column[] => [
-    { key: 'value', label: first, hideLabel: true, wrap: 'anywhere' }, { key: 'pageviews', label: this.t('overview.pageviews'), num: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true },
+  private readonly cols = (first: string, count = 'overview.pageviews'): Column[] => [
+    { key: 'value', label: first, hideLabel: true, wrap: 'anywhere' }, { key: 'pageviews', label: this.t(count), num: true }, { key: 'visitors', label: this.t('overview.visitors'), num: true },
   ];
   private readonly rows = (r: Ranked[] | undefined, label: (v: string) => string = (v) => v) => {
     const max = Math.max(1, ...(r ?? []).map((x) => x.pageviews));
     return (r ?? []).map((x) => ({ label: label(x.value), visitors: this.i18n.number(x.visitors), pageviews: this.i18n.number(x.pageviews), share: Math.min(1, Math.max(0, x.pageviews / max)) }));
   };
 
+  /** The same columns and rows with the buyers and the revenue. The page views give way to them on a narrow card. */
+  private readonly moneyCols = (first: string, count?: string): Column[] => (this.hasMoney()
+    ? [...this.cols(first, count).map((c): Column => (c.key === 'pageviews' ? { ...c, narrow: 'hide' } : c)), { key: 'buyers', label: this.t('overview.buyers'), num: true }, { key: 'revenue', label: this.t('overview.revenue'), num: true }]
+    : this.cols(first, count));
+  private readonly moneyRows = (r: Ranked[] | undefined, revenue: RankedRevenue[] | undefined) => {
+    if (!this.hasMoney()) return this.rows(r);
+    const n = (v: number | null) => (v === null ? '-' : this.i18n.number(v)), loaded = !!revenue;
+    // "(none)" and "(direct)" are not campaigns; the visits without a source are "(direct)" in both lists.
+    return withRevenue(r ?? [], revenue ?? [], ['(none)', ...(revenue === valueOf(this.revenue)?.campaigns ? ['(direct)'] : [])])
+      .map((x) => ({ label: x.value, visitors: n(x.visitors), pageviews: n(x.pageviews), share: 0, buyers: x.revenue ? this.i18n.number(x.revenue.buyers) : loaded ? '0' : '-', amounts: x.revenue?.amounts ?? [] }));
+  };
+
   protected readonly tops = computed(() => {
-    const w = valueOf(this.data)?.web, lang = this.i18n.lang();
-    return [
+    const w = valueOf(this.data)?.web, lang = this.i18n.lang(), money = valueOf(this.revenue), campaigns = this.utm() === 'campaigns';
+    const all = [
       { key: 'pages', title: this.t('overview.pages'), columns: [...this.cols(this.t('overview.page')), { key: 'go', label: this.t('overview.fromPage'), hideLabel: true, nowrap: true }], rows: this.rows(w?.pages) },
-      { key: 'sources', title: this.t('overview.sources'), columns: this.cols(this.t('overview.source')), rows: this.rows(w?.sources) },
-      { key: 'utm', title: this.t('overview.utm'), columns: this.cols(this.t('overview.utm.' + this.utm())), rows: this.rows(w?.[this.utm()]) },
+      { key: 'sources', title: this.t('overview.sources'), columns: this.moneyCols(this.t('overview.source'), 'overview.arrivals'), rows: this.moneyRows(w?.sources, money?.sources) },
+      { key: 'utm', title: this.t('overview.utm'), columns: (campaigns ? this.moneyCols : this.cols)(this.t('overview.utm.' + this.utm())), rows: campaigns ? this.moneyRows(w?.campaigns, money?.campaigns) : this.rows(w?.[this.utm()]) },
       { key: 'countries', title: this.t('overview.countries'), columns: this.cols(this.t('overview.country')), rows: this.rows(w?.countries, (c) => countryName(c, lang)) },
       { key: 'device', title: this.t('overview.devices'), columns: this.cols(this.t('overview.' + this.device())), rows: this.rows(w?.[this.device() as 'browsers' | 'systems' | 'platforms']) },
     ];
+    // A server without a location file knows no country: no empty card then.
+    return all.filter((top) => top.key !== 'countries' || !w || w.countries.length > 0);
   });
 }

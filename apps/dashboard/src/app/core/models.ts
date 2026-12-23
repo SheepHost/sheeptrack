@@ -1,3 +1,4 @@
+import type { RevenueSetting } from './api-analytics';
 // Hand-written from /api/docs-json (Prisma entities are returned as-is, hence camelCase).
 export type Role = 'owner' | 'admin' | 'member' | 'viewer';
 export const ROLE_RANK: Record<Role, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
@@ -46,6 +47,8 @@ export interface Project {
   eventSampleRate: number; sessionSampleRate: number; replaySampleRate: number;
   retentionEventsDays: number; retentionReplayDays: number; replayQuotaMonth: number | null;
   settings: { replay?: ReplaySettings } & Record<string, unknown>; createdAt?: string;
+  /** Purchase event, amount and currency; null = revenue not set up, absent on older servers. */
+  revenue?: RevenueSetting | null;
   /** Effective role on this project (project override, else organization role). Absent on older servers. */
   role?: Role;
   /** Custom role that applies on this project (project assignment, else the organization's); null = none, absent on older servers. */

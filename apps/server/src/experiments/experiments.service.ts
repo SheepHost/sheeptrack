@@ -2,18 +2,32 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import type { ExperimentGoal } from '../analytics/sql/cohort.js';
 import { QueryError, type PropFilter } from '../analytics/sql/common.js';
+import type { RevenueSpec } from '../analytics/sql/revenue.js';
 import { AuditService } from '../core/audit.service.js';
+import { personalDataUse } from '../analytics/personal-data.js';
+import { PERSONAL_DATA_DETAIL, refusePersonalData } from '../auth/personal-data.js';
 import { PrismaService } from '../core/prisma.service.js';
 import { snapshot, type FlagSnapshot } from '../flags/flags.service.js';
 import { IngestService } from '../ingest/ingest.service.js';
 import type { Principal } from '../core/tenant-context.js';
-import type { CreateExperimentDto, GoalDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
+import type { CreateExperimentDto, EstimateExperimentDto, GoalDto, StopExperimentDto, UpdateExperimentDto } from './dto.js';
+import { estimateSize, flagShare } from './estimate.js';
+import { analyzeRevenue, type RevenueAnalysis } from './revenue-stats.js';
 import { analyze, type Arm, type ExperimentAnalysis } from './stats.js';
 
-interface StoredGoal extends GoalDto { alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }
+/** `revenue`: the project's setting when the goal was chosen, with the currency compared. A later change of the setting does not move a test under way. */
+interface StoredGoal extends GoalDto { revenue?: RevenueSpec & { currency: string }; alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }
 /** `results` of an experiment just stopped, until they are computed: what computing them later needs. Frozen results have an `analysis`. */
 interface PendingResults { winner: string | null; shipped: boolean; variants: unknown }
-type FlagLite = { id: string; key: string; environment: string; variants: unknown };
+type FlagLite = { id: string; key: string; environment: string; variants: unknown; rolloutPercent: number; filters: unknown };
+
+/** History the estimate reads: recent enough to be today's traffic, long enough to hold several weeks. */
+const ESTIMATE_DAYS = 30;
+
+/** A property filter on a goal probes property values one guess at a time, as in an analysis: refused without view_personal_data. */
+const refuseGoalFilters = (goal: GoalDto | undefined): void => {
+  if (goal?.properties?.length || personalDataUse(goal)) refusePersonalData(PERSONAL_DATA_DETAIL.property_filter);
+};
 
 const variantKeys = (flag: { variants: unknown }): string[] =>
   Array.isArray(flag.variants) ? (flag.variants as { key: string }[]).map((v) => v.key) : [];
@@ -23,7 +37,7 @@ const variantKeys = (flag: { variants: unknown }): string[] =>
  * (a funnel turned into an event goal would still carry its steps). The settings next to it (alpha, mde, hypothesis, duration) are kept
  * unless the request sets them.
  */
-function storedGoal(g: GoalDto | undefined, f: { alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }, prev?: StoredGoal): StoredGoal {
+function storedGoal(g: GoalDto | StoredGoal | undefined, f: { alpha?: number; mde?: number; hypothesis?: string; durationDays?: number }, prev?: StoredGoal): StoredGoal {
   const { alpha, mde, hypothesis, durationDays } = prev ?? {};
   const kept = Object.fromEntries(Object.entries({ alpha, mde, hypothesis, durationDays }).filter(([, v]) => v !== undefined));
   const base = g ? kept : (prev ?? {});
@@ -50,28 +64,70 @@ export class ExperimentsService {
     return flag;
   }
 
+  /** A revenue goal takes the event, the amount and the currency from the project's revenue setting; the other goals are stored as sent. */
+  private async goalOf(projectId: string, g: GoalDto | undefined): Promise<GoalDto | StoredGoal | undefined> {
+    if (g?.kind !== 'revenue') {
+      if (g?.currency !== undefined) throw new BadRequestException('currency only applies to a revenue goal');
+      return g;
+    }
+    const r = await this.analytics.revenueSetting(projectId);
+    if (!r) throw new BadRequestException('Set up revenue in the project settings before choosing a revenue goal');
+    if (r.currency && g.currency && g.currency !== r.currency) throw new BadRequestException(`The revenue of this project is in ${r.currency}`);
+    const currency = r.currency ?? g.currency;
+    if (!currency) throw new BadRequestException('currency is required: this project sells in several currencies, and an experiment compares one of them');
+    return { kind: 'revenue', revenue: { ...r, currency }, ...(g.windowSeconds ? { windowSeconds: g.windowSeconds } : {}) };
+  }
+
   list(orgId: string, projectId: string) {
     return this.prisma.withOrg(orgId, (tx) => tx.experiment.findMany({ where: { projectId }, orderBy: { createdAt: 'desc' }, include: { flag: { select: { id: true, key: true, environment: true } } } }));
   }
 
   get(orgId: string, projectId: string, id: string) { return this.load(orgId, projectId, id); }
 
+  /**
+   * Is there enough traffic? The rate of the goal among the people seen over the last 30 days (in the flag's environment) stands for the
+   * control's, and they stand for the traffic. A project younger than that is measured over the days it has.
+   */
+  async estimate(orgId: string, projectId: string, d: EstimateExperimentDto) {
+    refuseGoalFilters(d.goal);
+    if (d.goal.kind === 'revenue') throw new BadRequestException('Only an event or funnel goal can be estimated: a revenue goal needs the spread of the amounts, known once people are in the test');
+    const flag = await this.checkFlag(orgId, projectId, d.flagId);
+    const scope = await this.analytics.scope(projectId, orgId);
+    const to = new Date(), from = new Date(to.getTime() - ESTIMATE_DAYS * 86_400_000);
+    const g = d.goal;
+    const bad = (err: unknown): never => { throw err instanceof QueryError ? new BadRequestException(err.message) : err; };
+    const [reach, funnel] = await Promise.all([
+      this.analytics.store.goalReach(scope, { from, to, environment: flag.environment, ...(g.kind === 'event' ? { event: g.event!, properties: g.properties as PropFilter[] | undefined } : {}) }).catch(bad),
+      g.kind === 'funnel' ? this.analytics.store.funnel(scope, { filters: { from, to, environment: flag.environment }, steps: g.steps!, windowSeconds: g.windowSeconds ?? ESTIMATE_DAYS * 86_400 }).catch(bad) : null,
+    ]);
+    const converted = funnel ? funnel.groups[0]?.steps.at(-1)?.count ?? 0 : reach.converted;
+    const measured = reach.people && converted ? Math.min(1, converted / reach.people) : null;
+    const days = reach.firstAt ? Math.min(ESTIMATE_DAYS, Math.max(1, Math.ceil((to.getTime() - reach.firstAt.getTime()) / 86_400_000))) : 0;
+    const { share, targeted } = flagShare(flag);
+    const size = estimateSize({ baseline: d.baseline ?? measured, mde: d.mde ?? 0.1, alpha: d.alpha ?? 0.05, variants: flag.variants as { key: string; weight: number }[], share, people: reach.people, days });
+    return { measured, baseline: d.baseline ?? measured, people: reach.people, days, share, targeted, ...size };
+  }
+
   async create(orgId: string, projectId: string, d: CreateExperimentDto, actor?: Principal) {
+    refuseGoalFilters(d.goal);
     await this.checkFlag(orgId, projectId, d.flagId);
+    const goal = await this.goalOf(projectId, d.goal);
     const created = await this.prisma.withOrg(orgId, (tx) => tx.experiment.create({
-      data: { projectId, organizationId: orgId, flagId: d.flagId, name: d.name, goal: storedGoal(d.goal, d) as object },
+      data: { projectId, organizationId: orgId, flagId: d.flagId, name: d.name, goal: storedGoal(goal, d) as object },
     }));
     await this.audit.log(orgId, actor, 'experiment.create', created.id, { name: created.name, flagId: d.flagId });
     return created;
   }
 
   async update(orgId: string, projectId: string, id: string, d: UpdateExperimentDto, actor?: Principal) {
+    refuseGoalFilters(d.goal);
     const e = await this.load(orgId, projectId, id);
     if (e.status !== 'draft') throw new ConflictException('Only a draft experiment can be edited');
+    const goal = await this.goalOf(projectId, d.goal);
     // Conditional on the status: a start that lands between the read above and this write must not have its goal edited under it.
     const updated = await this.prisma.withOrg(orgId, async (tx) => {
       const { count } = await tx.experiment.updateMany({
-        where: { id, status: 'draft' }, data: { name: d.name, goal: storedGoal(d.goal, d, e.goal as unknown as StoredGoal) as object },
+        where: { id, status: 'draft' }, data: { name: d.name, goal: storedGoal(goal, d, e.goal as unknown as StoredGoal) as object },
       });
       if (!count) throw new ConflictException('Only a draft experiment can be edited');
       return tx.experiment.findUniqueOrThrow({ where: { id } });
@@ -126,6 +182,7 @@ export class ExperimentsService {
     const flag = e.flag;
     // The flag was deleted while the experiment ran: its exposures cannot be attributed to variants any more.
     if (!flag) return { flagKey: null, from: e.startedAt, to: e.endedAt ?? new Date(), computedAt: new Date(), analysis: null, note: 'Flag deleted' };
+    if (g.kind === 'revenue') return this.computeRevenue(orgId, projectId, e, flag);
     const goal: ExperimentGoal = g.kind === 'event'
       ? { kind: 'event', event: g.event!, properties: g.properties as PropFilter[] | undefined }
       : { kind: 'funnel', steps: g.steps! };
@@ -138,6 +195,23 @@ export class ExperimentsService {
     const arms: Arm[] = keys.map((k) => outcomes.find((o) => o.variant === k) ?? { variant: k, exposed: 0, converted: 0 });
     const analysis: ExperimentAnalysis = analyze(arms, { control: keys.includes('control') ? 'control' : keys[0], alpha: g.alpha, mde: g.mde, seed: seedOf(e.id), weights: Array.isArray(flag.variants) ? (flag.variants as { key: string; weight: number }[]) : undefined });
     return { flagKey: flag.key, from: e.startedAt, to, computedAt: new Date(), analysis };
+  }
+
+  /** Same exposures, compared on the revenue per exposed person. `analysis` (conversion rates) is null: the figures are in `revenue`. */
+  private async computeRevenue(orgId: string, projectId: string, e: Awaited<ReturnType<ExperimentsService['load']>>, flag: NonNullable<typeof e.flag>) {
+    const g = e.goal as unknown as StoredGoal, r = g.revenue!;
+    const to = e.endedAt ?? new Date();
+    const out = await this.analytics.store.exposureRevenue(await this.analytics.scope(projectId, orgId), {
+      flagKey: flag.key, from: e.startedAt!, to, windowSeconds: g.windowSeconds, environment: flag.environment,
+    }, r);
+    const keys = variantKeys(flag);
+    const revenue: RevenueAnalysis = analyzeRevenue(
+      keys.map((k) => out.variants.find((v) => v.variant === k) ?? { variant: k, exposed: 0, buyers: 0, revenue: 0, mean: 0, variance: 0 }),
+      {
+        currency: r.currency, control: keys.includes('control') ? 'control' : keys[0], alpha: g.alpha, mde: g.mde, otherCurrencies: out.otherCurrencies,
+        weights: Array.isArray(flag.variants) ? (flag.variants as { key: string; weight: number }[]) : undefined,
+      });
+    return { flagKey: flag.key, from: e.startedAt, to, computedAt: new Date(), analysis: null, revenue };
   }
 
   /**

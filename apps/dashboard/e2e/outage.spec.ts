@@ -60,3 +60,39 @@ test('project list failing: an error with a retry, no redirect to "create a proj
   await alert.getByRole('button', { name: 'Retry' }).click();
   await expect(page.locator('st-stat').first()).toBeVisible();
 });
+
+/** After an update the server answers the old file names with the dashboard's own page. */
+async function breakPages(page: Page, broken: { on: boolean; loads: number }): Promise<void> {
+  page.on('load', () => broken.loads++);
+  await page.route('**/*.js', (route) => (broken.on
+    ? route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html>' })
+    : route.continue()));
+}
+
+test('a page whose file is gone after an update: the click loads the new version at the address asked for', async ({ page }) => {
+  await mockApi(page, { me: false, projects: 0 });
+  await page.goto('/overview?range=30d');
+  await expect(page.locator('st-stat').first()).toBeVisible();
+  const broken = { on: true, loads: 0 };
+  await breakPages(page, broken);
+  page.once('framenavigated', () => { broken.on = false; }); // the reload gets the new files
+  await page.getByRole('link', { name: 'Cohorts', exact: true }).first().click();
+  await expect(page).toHaveURL(/\/cohorts/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Cohorts', exact: true })).toBeVisible();
+  await expect(page.getByText('This page did not load.')).toHaveCount(0);
+});
+
+test('a page whose file is still missing after the reload: a message and a button, not a blank window', async ({ page }) => {
+  await mockApi(page, { me: false, projects: 0 });
+  await page.addInitScript(() => sessionStorage.setItem('st.reloaded', String(Date.now()))); // already reloaded a moment ago
+  await page.goto('/overview?range=30d');
+  await expect(page.locator('st-stat').first()).toBeVisible();
+  const broken = { on: true, loads: 0 };
+  await breakPages(page, broken);
+  await page.getByRole('link', { name: 'Cohorts', exact: true }).first().click();
+  await expect(page.getByRole('alert').filter({ hasText: 'This page did not load.' })).toBeVisible();
+  expect(broken.loads).toBe(0);
+  broken.on = false;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Cohorts', exact: true })).toBeVisible();
+});

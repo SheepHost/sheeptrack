@@ -57,8 +57,11 @@ let activity = 0;
 /**
  * Advance fake time, then let real I/O (gzip of the batch, decoding in the fake backend) settle: wait until the fake backend saw
  * nothing new for 60 ms, at most 2 s. A fixed 50 ms wait was too short on a busy CI runner.
+ * The files that the SDK imports on demand are waited for first: the fingerprint of the first `$error` arriving after the time has
+ * moved would leave the error in a batch that nothing sends.
  */
 export const tick = async (ms = 0) => {
+  await vi.dynamicImportSettled();
   await vi.advanceTimersByTimeAsync(ms);
   for (let quiet = 0, end = performance.now() + 2000; quiet < 3 && performance.now() < end;) {
     const seen = activity;
@@ -74,8 +77,8 @@ export const tick = async (ms = 0) => {
 export async function until(ok: () => boolean, ms = 5000) {
   for (const end = performance.now() + ms; !ok() && performance.now() < end;) { await new Promise((r) => realTimeout(r, 20)); await vi.advanceTimersByTimeAsync(0); }
 }
-/** Real-time pause for the fingerprint file that the first `$error` imports on demand (it is the same module for the rest of the test). */
-export const lazyLoad = () => until(() => false, 300);
+/** Waits for the imports in progress, then a real-time pause for the fingerprint file that the first `$error` imports on demand (it is the same module for the rest of the test). */
+export const lazyLoad = async () => { await vi.dynamicImportSettled(); await until(() => false, 300); };
 export const useTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
 
 /**

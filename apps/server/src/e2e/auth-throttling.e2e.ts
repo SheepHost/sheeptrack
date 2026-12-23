@@ -40,7 +40,9 @@ test('login: past 50 attempts on an account, a known client (device cookie) stil
   assert.ok(cookieName, 'a device cookie was issued');
   const dev = owner.cookies.get(cookieName)!;
   assert.ok(!dev.includes(u.userId) && !dev.includes(u.email), 'nothing readable in the cookie');
-  for (let i = 0; i < 49; i++) assert.equal((await from(v6(i, 40 + (i % 5))).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' })).status, 401, `failure ${i + 1}`);
+  // At once, not one after the other: on a slow machine the bucket gets an attempt back before the end.
+  const failures = await Promise.all(Array.from({ length: 49 }, (_, i) => from(v6(i, 40 + (i % 5))).req('POST', '/api/v1/auth/login', { email: u.email, password: 'wrong password 123' })));
+  assert.deepEqual(failures.map((r) => r.status), Array(49).fill(401));
   const stranger = from('203.0.113.101');
   assert.equal((await stranger.req('POST', '/api/v1/auth/login', { email: u.email, password: PASSWORD })).status, 429, 'unknown client, right password');
   // A known client from a new address logs in and does not refill the bucket for the others.

@@ -169,7 +169,7 @@ test('filters popover: closes with Escape, an outside click or its button, even 
   const pop = page.locator('#st-filters');
   const more = page.locator('button.more');
   await more.click();
-  await pop.locator('select').selectOption('prod');
+  await pop.getByLabel(/^(Environnement|Environment)$/).selectOption('prod');
   await expect(page).toHaveURL(/env=prod/);
   await expect(pop).toBeVisible(); // a filter change keeps the panel open
   await page.keyboard.press('Escape');
@@ -275,7 +275,7 @@ test('replay filters: dropdowns for closed sets, tri-state chips, free text only
   await expect(panel.locator('datalist option[value="iPhone 15"]')).toHaveCount(1);
   await expect(panel.locator('datalist option[value="Network error"]')).toHaveCount(1);
   await expect(panel.locator('datalist option[value="#buy"]')).toHaveCount(1);
-  const user = panel.getByLabel(/^(Utilisateur|User)$/);
+  const user = panel.getByLabel(/^(Visiteur|Visitor)$/);
   await user.fill('user_42');
   await user.press('Enter');
   await expect(page).toHaveURL(/distinctId=user_42/);

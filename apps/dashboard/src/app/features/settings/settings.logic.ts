@@ -83,14 +83,30 @@ export function diffPatch(p: Project, next: ProjectPatch): ProjectPatch {
   return out as ProjectPatch;
 }
 
-export type Framework = 'html' | 'npm' | 'astro' | 'angular' | 'react' | 'android';
-export const FRAMEWORKS: Framework[] = ['html', 'npm', 'astro', 'angular', 'react', 'android'];
+export type Framework = 'wordpress' | 'shopify' | 'webflow' | 'gtm' | 'html' | 'npm' | 'vue' | 'nuxt' | 'astro' | 'angular' | 'react' | 'android';
+/** No-code choices first: whoever builds a site without code is the one least likely to know which to take. */
+export const FRAMEWORKS: Framework[] = ['wordpress', 'shopify', 'webflow', 'gtm', 'html', 'npm', 'vue', 'nuxt', 'astro', 'angular', 'react', 'android'];
+/** Choices where the code is pasted in a tool's screen, with the number of steps shown for it (`install.steps.<id>.1`…). */
+export const NO_CODE_STEPS: Partial<Record<Framework, number>> = { wordpress: 4, shopify: 4, webflow: 3, gtm: 4 };
 
 /** Integration snippets (FR-COL). `host` = the public URL of this instance, as returned by GET /projects/:id/snippet. */
 export function snippetFor(fw: Framework, key: string, host: string): string {
   const init = `init('${key}', { host: '${host}' });`, install = 'npm install @sheeptrack/web\n\n';
   switch (fw) {
+    case 'wordpress': case 'shopify': case 'webflow':
     case 'html': return `<script src="${host}/sdk/sheeptrack.js" data-key="${key}" data-host="${host}" defer></script>`;
+    // Google Tag Manager strips data-* attributes from the tags it injects: the element is built and filled in JavaScript (ES5, as GTM requires).
+    case 'gtm': return `<script>
+  (function () {
+    var s = document.createElement('script');
+    s.src = '${host}/sdk/sheeptrack.js';
+    s.setAttribute('data-key', '${key}');
+    s.setAttribute('data-host', '${host}');
+    document.head.appendChild(s);
+  })();
+</script>`;
+    case 'vue': return `${install}// src/main.ts (before app.mount)\nimport { init } from '@sheeptrack/web';\n${init}`;
+    case 'nuxt': return `${install}// plugins/sheeptrack.client.ts (app/plugins/ in Nuxt 4)\nimport { init } from '@sheeptrack/web';\n\nexport default defineNuxtPlugin(() => {\n  ${init}\n});`;
     case 'npm': return `${install}import { init } from '@sheeptrack/web';\n${init}`;
     case 'astro': return `${install}---\n// src/layouts/Base.astro\n---\n<script>\n  import { init } from '@sheeptrack/web';\n  ${init}\n</script>`;
     case 'angular': return `${install}// src/main.ts (before bootstrapApplication)\nimport { init } from '@sheeptrack/web';\n${init}`;

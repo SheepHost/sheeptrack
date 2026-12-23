@@ -14,7 +14,7 @@ import { LogsQuery, UpdateConsentDto } from './dto.js';
 export class ConsentController {
   constructor(private readonly consent: ConsentService) {}
 
-  @ApiOperation({ summary: '{ draft, published, working, versions }: working is what the editor starts from (draft, else published, else defaults)' })
+  @ApiOperation({ summary: '{ draft, published, working, templates, versions }: working is what the editor starts from (draft, else published, else defaults), templates the ready-made texts by language' })
   @Get()
   get(@Param('projectId') projectId: string) {
     return this.consent.get(projectId);

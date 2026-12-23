@@ -1,17 +1,31 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { AnalyticsApi, ReportCandidate, ReportFrequency, ReportSchedule } from '../../core/api-analytics';
+import { AnalyticsApi, ExternalRecipient, ReportCandidate, ReportFrequency, ReportSchedule } from '../../core/api-analytics';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
-import { Badge, Button, ConfirmSheet, Option, Select, Skeleton, Toasts } from '../../ui';
+import { Workspace } from '../../core/workspace';
+import { Badge, Button, ConfirmSheet, Input, Option, Select, Skeleton, Toasts } from '../../ui';
 import { errorMessage } from '../analytics-shared/analysis';
 import { Entitlements } from '../organization/entitlements';
 import { PremiumGate } from '../organization/premium-gate';
 
 /** Reasons the server stores when a send did not happen (`last_error`); anything else reads as a plain failure. */
 export const reportErrorKey = (code: string): string =>
-  ['send_failed', 'module_required', 'missed', 'no_recipients', 'dashboard_empty'].includes(code) ? 'reports.err.' + code : 'reports.err.failed';
+  ['send_failed', 'module_required', 'missed', 'no_recipients', 'dashboard_empty', 'waiting_confirmation', 'external_empty'].includes(code) ? 'reports.err.' + code : 'reports.err.failed';
+
+/** Same limit as the server (ee/server/src/scheduled-reports/external.ts). */
+export const MAX_EXTERNAL = 10;
+/** First check of an outside address before the server's: one plain address, no name, no comma, no space. */
+export const isPlainEmail = (v: string): boolean => v.length <= 254 && /^[a-z0-9](?:[a-z0-9._%+-]{0,62}[a-z0-9_%+-])?@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(v) && !v.includes('..');
+/** Badge tone and text key of an outside recipient's state. */
+export const externalBadge = (s: ExternalRecipient['state']): { tone: 'success' | 'neutral' | 'danger' | 'primary'; key: string } =>
+  s === 'confirmed' ? { tone: 'success', key: 'reports.ext.confirmed' } : s === 'pending' ? { tone: 'primary', key: 'reports.ext.pending' } : s === 'expired' ? { tone: 'danger', key: 'reports.ext.expired' } : { tone: 'neutral', key: 'reports.ext.unsubscribed' };
+/** Plain words for the refusals of the outside-address list (the server's message is English and technical). */
+export const externalErrorKey = (reason: string | undefined, status: number, field?: string): string | null =>
+  status === 429 ? 'reports.ext.err.tooMany' : reason === 'invalid_email' ? 'reports.ext.err.invalid' : reason === 'is_member' ? 'reports.ext.err.member'
+    : reason === 'limit_reached' && field === 'externalRecipients' ? 'reports.ext.err.limit'
+    : reason === 'invite_limit' ? 'reports.ext.err.inviteLimit' : reason === 'admin_required' ? 'reports.ext.err.admin' : null;
 
 const hhmm = (h: number) => `${String(h).padStart(2, '0')}:00`;
 const browserZone = (): string => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
@@ -25,11 +39,12 @@ export function zoneList(own = browserZone()): string[] {
 
 /**
  * "Schedule by e-mail" on a dashboard (`scheduled_reports` module): the schedules already set up (always visible and deletable, even when the module
- * is off) and, when the module is on, the form to add one and to send oneself a test. Recipients are members of the organization, never free addresses.
+ * is off) and, when the module is on, the form to add one and to send oneself a test. Recipients are members of the organization and, added by an
+ * administrator, people outside it who confirm their address first and never see widgets with personal data.
  */
 @Component({
   selector: 'st-report-schedules',
-  imports: [Badge, Button, ConfirmSheet, PremiumGate, Select, Skeleton],
+  imports: [Badge, Button, ConfirmSheet, Input, PremiumGate, Select, Skeleton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="card stack" [attr.aria-label]="t('reports.title')">
@@ -46,6 +61,7 @@ export function zoneList(own = browserZone()): string[] {
             @if (list.length === 0) { <p class="muted" data-testid="reports-empty">{{ t('reports.empty') }}</p> }
             @else {
               @if (locked()) { <p class="warn small" role="status">{{ t('reports.moduleLost') }}</p> }
+              @if (widgetCount() === 0) { <p class="warn small" role="status" data-testid="reports-no-widget-list">{{ t('reports.noWidgetList') }}</p> }
               <ul class="list" data-testid="reports-list">
                 @for (s of list; track s.id) {
                   <li class="item">
@@ -60,6 +76,22 @@ export function zoneList(own = browserZone()): string[] {
                         @if (s.enabled && !locked()) { <span class="muted">{{ t('reports.next', { date: i18n.date(s.nextRunAt) }) }}</span> }
                       </span>
                       @if (s.lastError) { <span class="err small" data-testid="reports-error">{{ t(errorKey(s.lastError)) }}</span> }
+                      @if (s.externalRecipients?.length) {
+                        <ul class="ext" [attr.aria-label]="t('reports.ext.title')" data-testid="reports-externals">
+                          @for (x of s.externalRecipients; track x.id) {
+                            <li>
+                              <span class="addr">{{ x.email }}</span>
+                              <st-badge [tone]="badge(x).tone">{{ t(badge(x).key) }}</st-badge>
+                              @if (admin()) {
+                                @if (x.state !== 'confirmed') {
+                                  <button st-button size="sm" variant="ghost" type="button" [disabled]="!!busy() || !canResend(x)" [title]="canResend(x) ? '' : t('reports.ext.resendLater', { time: resendTime(x) })" (click)="resend(s, x)">{{ t('reports.ext.resend') }}</button>
+                                }
+                                <button st-button size="sm" variant="ghost" type="button" [disabled]="!!busy()" [attr.aria-label]="t('reports.ext.removeOne', { email: x.email })" (click)="removeExternal(s, x)">{{ t('reports.ext.remove') }}</button>
+                              }
+                            </li>
+                          }
+                        </ul>
+                      }
                     </div>
                     <div class="row">
                       <button st-button type="button" [disabled]="!!busy() || (!s.enabled && locked())" (click)="toggle(s)">{{ s.enabled ? t('reports.pause') : t('reports.resume') }}</button>
@@ -88,6 +120,25 @@ export function zoneList(own = browserZone()): string[] {
                 <label class="row"><input type="checkbox" [checked]="picked().has(c.userId)" (change)="pick(c.userId, $any($event.target).checked)" /> {{ label(c) }}</label>
               }
             </fieldset>
+            @if (admin()) {
+              <fieldset class="recipients" data-testid="reports-external-form">
+                <legend>{{ t('reports.ext.title') }}</legend>
+                <p class="muted small">{{ t('reports.ext.hint') }}</p>
+                <div class="add">
+                  <st-input [label]="t('reports.ext.address')" type="email" autocomplete="off" [(value)]="draft" [maxlength]="254" [error]="draftError()" (keydown.enter)="$event.preventDefault(); addDraft()" />
+                  <span class="add-btn"><button st-button type="button" [disabled]="!draft().trim() || externals().length >= maxExternal" (click)="addDraft()">{{ t('reports.ext.add') }}</button></span>
+                </div>
+                @if (externals().length) {
+                  <ul class="ext">
+                    @for (e of externals(); track e) {
+                      <li><span class="addr">{{ e }}</span> <button st-button size="sm" variant="ghost" type="button" [attr.aria-label]="t('reports.ext.removeOne', { email: e })" (click)="dropDraft(e)">{{ t('reports.ext.remove') }}</button></li>
+                    }
+                  </ul>
+                }
+                @if (externals().length >= maxExternal) { <p class="muted small">{{ t('reports.ext.max', { n: maxExternal }) }}</p> }
+              </fieldset>
+            }
+            @if (widgetCount() === 0) { <p class="warn small" role="status" data-testid="reports-no-widget">{{ t('reports.noWidget') }}</p> }
             @if (formError()) { <p class="err" role="alert" data-testid="reports-form-error">{{ formError() }}</p> }
             @if (testNote()) { <p class="ok small" role="status" data-testid="reports-test-note">{{ testNote() }}</p> }
             <div class="row">
@@ -107,13 +158,28 @@ export function zoneList(own = browserZone()): string[] {
     .item:last-child { border-bottom: 0; padding-bottom: 0; } .what { display: grid; gap: var(--sp-1); min-width: 0; flex: 1 1 18rem; overflow-wrap: anywhere; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--sp-3); }
     .recipients { border: 0; padding: 0; margin: 0; display: grid; gap: var(--sp-2); } .recipients legend { padding: 0; font-weight: 600; margin-bottom: var(--sp-1); }
+    .ext { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: var(--sp-1); }
+    .ext li { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; min-height: var(--hit); } .addr { overflow-wrap: anywhere; min-width: 0; }
+    .add { display: flex; gap: var(--sp-2); align-items: start; flex-wrap: wrap; } .add st-input { flex: 1 1 10rem; }
+    /* The button lines up with the field, not with the error line under it: the label's own height (same type) above it. */
+    .add-btn { font-size: var(--fs-13); font-weight: 500; padding-top: calc(1lh + var(--sp-2)); }
     .warn { color: var(--warning-text, inherit); } .ok { color: var(--success-text, inherit); } .err { color: var(--danger-text); margin: 0; }
   `,
 })
 export class ReportSchedules {
   readonly projectId = input.required<string>();
   readonly dashboardId = input.required<string>();
+  /** Widgets on the dashboard (null while unknown): with none, the report would be empty and is not sent, so the form and the list say so. */
+  readonly widgetCount = input<number | null>(null);
   private readonly api = inject(AnalyticsApi);
+  private readonly ws = inject(Workspace);
+  /** People outside the organization are added and managed by administrators only (the server checks it too). */
+  protected readonly admin = computed(() => this.ws.isAdmin());
+  protected readonly externals = signal<readonly string[]>([]);
+  protected readonly draft = signal('');
+  protected readonly draftError = signal('');
+  protected readonly maxExternal = MAX_EXTERNAL;
+  protected readonly badge = (x: ExternalRecipient) => externalBadge(x.state);
   private readonly auth = inject(Auth);
   private readonly ent = inject(Entitlements);
   private readonly toasts = inject(Toasts);
@@ -131,7 +197,7 @@ export class ReportSchedules {
   protected readonly formError = signal('');
   protected readonly testNote = signal('');
   /** One guard for every change (save, test, pause, delete): never two at once. */
-  protected readonly busy = signal<'save' | 'test' | 'toggle' | 'remove' | null>(null);
+  protected readonly busy = signal<'save' | 'test' | 'toggle' | 'remove' | 'external' | null>(null);
   protected readonly removing = signal(false);
   private target: ReportSchedule | null = null;
   protected readonly errorKey = reportErrorKey;
@@ -146,7 +212,7 @@ export class ReportSchedules {
     effect(() => {
       this.projectId(); this.dashboardId();
       // Another dashboard: the list, the picks and any message belonged to the previous one.
-      untracked(() => { this.schedules.set(null); this.formError.set(''); this.testNote.set(''); this.removing.set(false); this.target = null; void this.load(); });
+      untracked(() => { this.schedules.set(null); this.formError.set(''); this.testNote.set(''); this.removing.set(false); this.target = null; this.externals.set([]); this.draft.set(''); this.draftError.set(''); void this.load(); });
     });
   }
 
@@ -199,21 +265,66 @@ export class ReportSchedules {
   }
 
   private current(p: string, d: string): boolean { return this.projectId() === p && this.dashboardId() === d; }
-  private serverMessage(e: unknown): string { return errorMessage(e, this.t('reports.failed')); }
+  private serverMessage(e: unknown): string {
+    const key = e instanceof HttpErrorResponse ? externalErrorKey(e.error?.reason, e.status, e.error?.field) : null;
+    return key ? this.t(key) : errorMessage(e, this.t('reports.failed'));
+  }
+
+  // ---- people outside the organization ----
+  protected addDraft(): void {
+    const v = this.draft().trim().toLowerCase();
+    if (!v) return;
+    if (!isPlainEmail(v)) { this.draftError.set(this.t('reports.ext.err.invalid')); return; }
+    if (this.candidates().some((c) => c.email.toLowerCase() === v)) { this.draftError.set(this.t('reports.ext.err.member')); return; }
+    if (this.externals().length >= MAX_EXTERNAL) return;
+    this.externals.update((l) => (l.includes(v) ? l : [...l, v]));
+    this.draft.set(''); this.draftError.set('');
+  }
+  protected dropDraft(e: string): void { this.externals.update((l) => l.filter((x) => x !== e)); }
+  protected canResend(x: ExternalRecipient): boolean { return !x.resendAt || Date.parse(x.resendAt) <= Date.now(); }
+  protected resendTime(x: ExternalRecipient): string { return x.resendAt ? new Date(x.resendAt).toLocaleTimeString(this.i18n.lang(), { hour: '2-digit', minute: '2-digit' }) : ''; }
+
+  protected async resend(s: ReportSchedule, x: ExternalRecipient): Promise<void> {
+    if (this.busy()) return;
+    const p = this.projectId(), d = this.dashboardId();
+    this.busy.set('external');
+    try {
+      const y = await firstValueFrom(this.api.resendReportInvite(p, d, s.id, x.id));
+      if (this.current(p, d)) { this.schedules.update((l) => (l ?? []).map((z) => (z.id === y.id ? y : z))); this.toasts.show(this.t('reports.ext.resent', { email: x.email }), 'success'); }
+    } catch (e) { this.toasts.show(this.serverMessage(e), 'error'); } finally { this.busy.set(null); }
+  }
+
+  protected async removeExternal(s: ReportSchedule, x: ExternalRecipient): Promise<void> {
+    if (this.busy()) return;
+    const p = this.projectId(), d = this.dashboardId();
+    this.busy.set('external');
+    const drop = () => this.schedules.update((l) => (l ?? []).map((z) => (z.id === s.id ? { ...z, externalRecipients: (z.externalRecipients ?? []).filter((r) => r.id !== x.id) } : z)));
+    try {
+      await firstValueFrom(this.api.removeReportExternal(p, d, s.id, x.id));
+      if (this.current(p, d)) { drop(); this.toasts.show(this.t('reports.ext.removed', { email: x.email }), 'success'); }
+    } catch (e) {
+      if (e instanceof HttpErrorResponse && e.status === 404) { if (this.current(p, d)) drop(); } // removed meanwhile, from another tab
+      else this.toasts.show(this.serverMessage(e), 'error');
+    } finally { this.busy.set(null); }
+  }
 
   protected async save(ev: Event): Promise<void> {
     ev.preventDefault();
     if (this.busy()) return;
     const p = this.projectId(), d = this.dashboardId();
     this.formError.set(''); this.testNote.set('');
-    if (this.picked().size === 0) { this.formError.set(this.t('reports.pickOne')); return; }
+    if (this.draft().trim()) this.addDraft(); // an address typed but not added yet counts: forgetting the button is easy
+    if (this.draftError()) return;
+    const externals = this.admin() ? [...this.externals()] : [];
+    if (this.picked().size === 0 && externals.length === 0) { this.formError.set(this.t('reports.pickOne')); return; }
     this.busy.set('save');
     try {
       const weekly = this.frequency() === 'weekly';
-      const s = await firstValueFrom(this.api.createReportSchedule(p, d, { frequency: this.frequency(), ...(weekly ? { weekday: Number(this.weekday()) } : {}), hour: Number(this.hour()), timeZone: this.zone(), recipients: [...this.picked()] }));
+      const s = await firstValueFrom(this.api.createReportSchedule(p, d, { frequency: this.frequency(), ...(weekly ? { weekday: Number(this.weekday()) } : {}), hour: Number(this.hour()), timeZone: this.zone(), recipients: [...this.picked()], ...(externals.length ? { externalRecipients: externals } : {}) }));
       if (!this.current(p, d)) return;
       this.schedules.update((l) => [...(l ?? []), s]);
-      this.toasts.show(this.t('reports.created'), 'success');
+      this.externals.set([]);
+      this.toasts.show(this.t(externals.length ? 'reports.createdInvited' : 'reports.created'), 'success');
     } catch (e) { if (this.current(p, d)) this.formError.set(this.serverMessage(e)); } finally { this.busy.set(null); }
   }
 

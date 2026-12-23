@@ -6,6 +6,9 @@ import { PLAYLIST_KINDS, type PlaylistKind } from './replay-workflow.lib.js';
 const bool = ['true', 'false'] as const;
 export const SORTS = ['startedAt', 'durationMs', 'errorCount', 'frustrationScore'] as const;
 const s = (max = 200) => [IsOptional(), IsString(), Length(1, max)];
+const HEX_ID = '[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}';
+/** Comma-separated cohort ids. */
+export const COHORT_IDS = new RegExp(`^${HEX_ID}(?:,${HEX_ID}){0,19}$`);
 const apply = (...d: PropertyDecorator[]): PropertyDecorator => (t, k) => d.forEach((x) => x(t, k));
 
 /** Filters of the session list (FR-RPW-07/14/16). Every filter is optional and they combine with AND. */
@@ -34,6 +37,8 @@ export class SessionsQuery {
   @ApiPropertyOptional({ enum: bool, description: 'Frustration score at least FRUSTRATED_MIN_SCORE (true) or below it (false)' }) @IsOptional() @IsIn(bool) frustrated?: 'true' | 'false';
   @ApiPropertyOptional({ enum: bool, description: 'Sessions the current user has (true) or has not (false) opened. Users only.' }) @IsOptional() @IsIn(bool) viewed?: 'true' | 'false';
   @ApiPropertyOptional({ description: 'Only the sessions of this collection playlist' }) @IsOptional() @IsUUID() playlist?: string;
+  @ApiPropertyOptional({ description: 'Sessions of people in at least one of these cohorts: comma-separated ids (at most 20)' }) @IsOptional() @Matches(COHORT_IDS, { message: '$property takes at most 20 cohort ids, separated by commas' }) cohortIds?: string;
+  @ApiPropertyOptional({ description: 'Leaves out the sessions of people in any of these cohorts: comma-separated ids (at most 20)' }) @IsOptional() @Matches(COHORT_IDS, { message: '$property takes at most 20 cohort ids, separated by commas' }) excludeCohortIds?: string;
   @ApiPropertyOptional({ enum: SORTS, default: 'startedAt' }) @IsOptional() @IsIn(SORTS) sort?: (typeof SORTS)[number];
   @ApiPropertyOptional({ enum: ['asc', 'desc'], default: 'desc' }) @IsOptional() @IsIn(['asc', 'desc']) order?: 'asc' | 'desc';
   @ApiPropertyOptional({ default: 50, maximum: 100 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;

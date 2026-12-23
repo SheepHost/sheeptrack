@@ -177,6 +177,37 @@ export function suppressSmallGroups<T>(res: T, counts: unknown, valued: Readonly
   return out as T;
 }
 
+export const FEW_BUYERS_NOTE = `Amounts that rest on fewer than ${MIN_GROUP} buyers, or that are split between several currencies, are returned as null: they could be one person's spending.`;
+
+/**
+ * query_funnel: the revenue of a group of fewer than MIN_GROUP buyers becomes null, and so do amounts in several currencies (the number
+ * of buyers is known for the group, not for each currency). get_experiment_results: same rule on the figures of each variant, and the
+ * comparisons go with either side of them (they would give the hidden average back).
+ */
+export function suppressFewBuyers<T>(res: T): T {
+  let hit = false;
+  const few = (x: Record<string, unknown>) => !(typeof x.buyers === 'number' && x.buyers >= MIN_GROUP);
+  const groups = (r: Record<string, unknown>) => ({ ...r, groups: arr(r.groups).map((g) => {
+    if (!rec(g) || !rec(g.revenue) || !(few(g.revenue) ? arr(g.revenue.amounts).some((a) => rec(a) && a.amount !== 0) : arr(g.revenue.amounts).length > 1)) return g;
+    hit = true; return { ...g, revenue: { ...g.revenue, amounts: null } };
+  }) });
+  if (!rec(res)) return res;
+  const out: Record<string, unknown> = { ...res };
+  if (Array.isArray(res.groups)) Object.assign(out, groups(res));
+  if (rec(res.previous) && Array.isArray(res.previous.groups)) out.previous = groups(res.previous);
+  if (rec(res.revenue) && Array.isArray(res.revenue.variants)) {
+    const list = res.revenue.variants.filter(rec), hidden = (v: Record<string, unknown>) => few(v) && v.revenue !== 0;
+    const control = list.find((v) => v.variant === (res.revenue as Record<string, unknown>).control);
+    if (list.some(hidden)) {
+      hit = true;
+      out.revenue = { ...res.revenue, minSampleSizePerVariant: control && hidden(control) ? null : res.revenue.minSampleSizePerVariant,
+        variants: list.map((v) => ({ ...v, ...(hidden(v) ? { revenue: null, perUser: null, stdDev: null } : {}), comparison: hidden(v) || (control && hidden(control)) ? null : v.comparison })) };
+    }
+  }
+  if (hit) out.note = FEW_BUYERS_NOTE;
+  return out as T;
+}
+
 /** Free text under the given keys (event names, labels, variant keys...) redacted, wherever they sit in the answer; other values untouched. */
 export function scrubFields<T>(value: T, keys: ReadonlySet<string>, clean: (s: string) => string = scrub): T {
   if (Array.isArray(value)) return value.map((v) => scrubFields(v, keys, clean)) as T;

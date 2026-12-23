@@ -16,8 +16,11 @@ import { OrganizationRoles } from './organization-roles';
 import { isBuiltIn, roleErrorKey } from './custom-roles.logic';
 import { formatBytes } from '../admin/admin.logic';
 import { deniedText } from '../observe/denied';
+import { ContractStatusStore } from '../legal/contract-status';
+import { OrganizationContract } from './organization-contract';
 import { OrganizationData } from './organization-data';
 import { OrganizationAudit } from './organization-audit';
+import { OrganizationSupport } from './organization-support';
 import { OrganizationUsage } from './organization-usage';
 import { OrganizationBilling } from './organization-billing';
 import { Entitlements } from './entitlements';
@@ -32,11 +35,11 @@ import { nameProblem } from '../settings/settings.logic';
 const ROLES: Role[] = ['owner', 'admin', 'member', 'viewer'];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage / data, else members. */
+/** The tab to open: the Plan tab after Stripe Checkout (?billing=…) or with ?tab=plan, else ?tab=sso / roles / usage / data / privacy, else members. */
 export function initialTab(q: Pick<ParamMap, 'has' | 'get'>): string {
   if (q.has('billing')) return 'plan';
   const tab = q.get('tab');
-  return tab === 'plan' || tab === 'data' || tab === 'sso' || tab === 'roles' || tab === 'usage' ? tab : 'members';
+  return tab === 'plan' || tab === 'data' || tab === 'sso' || tab === 'roles' || tab === 'usage' || tab === 'privacy' ? tab : 'members';
 }
 
 /** Message key of a refused invitation: the reasons the server names, or a generic one. */
@@ -47,7 +50,7 @@ export const inviteErrorKey = (err: unknown): string => {
 
 @Component({
   selector: 'st-organization-page',
-  imports: [HelpLink, NgTemplateOutlet, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationData, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
+  imports: [HelpLink, NgTemplateOutlet, Badge, Button, ConfirmSheet, EmptyState, Input, OrganizationAudit, OrganizationContract, OrganizationData, OrganizationRoles, OrganizationS3Export, OrganizationBilling, OrganizationScim, OrganizationSso, OrganizationSupport, OrganizationUsage, PremiumGate, SegmentedControl, Select, Sheet, Table],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="page">
@@ -69,7 +72,8 @@ export const inviteErrorKey = (err: unknown): string => {
         } @else { <st-empty-state [title]="t('org.none')" [description]="ws.noOrg() ? t('org.none.ask') : ''" /> }
       } @else {
         @if (detail()?.deletionScheduledAt; as at) { <p class="card" role="status" data-test="deletion-notice">{{ t('org.data.deletePending', { date: i18n.date(at) }) }}</p> }
-        <div class="scroll"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
+        <div class="scroll wide"><st-segmented [label]="t('nav.organization')" [options]="tabs()" [(value)]="tab" /></div>
+        <st-select class="narrow" [label]="t('nav.organization')" [hideLabel]="true" [options]="tabs()" [(value)]="tab" />
 
         @switch (tab()) {
           @case ('members') {
@@ -111,7 +115,7 @@ export const inviteErrorKey = (err: unknown): string => {
                           </select>
                         }
                       }
-                      @case ('actions') { @if (canChange(row)) { <button st-button size="sm" variant="danger" type="button" (click)="removing.set(row)">{{ t('org.remove') }}</button> } }
+                      @case ('actions') { @if (canChange(row) && !(auth.tenancy() === 'multi' && row.userId === auth.user()?.id)) { <button st-button size="sm" type="button" (click)="removing.set(row)">{{ t('org.remove') }}</button> } }
                     }
                   </ng-template>
                 </st-table>
@@ -129,7 +133,7 @@ export const inviteErrorKey = (err: unknown): string => {
                         @if (manageMembers()) {
                         <span class="row tight">
                           <button st-button size="sm" type="button" (click)="resend(row)">{{ t('org.resend') }}</button>
-                          <button st-button size="sm" variant="danger" type="button" (click)="revoking.set(row)">{{ t('org.revoke') }}</button>
+                          <button st-button size="sm" type="button" (click)="revoking.set(row)">{{ t('org.revoke') }}</button>
                         </span>
                         }
                       }
@@ -178,6 +182,13 @@ export const inviteErrorKey = (err: unknown): string => {
             @if (myRole() === 'owner') { <st-organization-data [orgId]="ws.org()!.id" [orgName]="ws.org()!.name" (changed)="load()" /> }
             @else { <st-empty-state [title]="t('org.data.ownerOnly')" /> }
           }
+          @case ('privacy') {
+            @if (auth.tenancy() !== 'multi') { <st-empty-state [title]="t('org.privacy.selfHosted')" /> }
+            @else if (manageOrg()) {
+              <st-organization-contract [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
+              <st-organization-support [orgId]="ws.org()!.id" [owner]="myRole() === 'owner'" />
+            } @else { <st-empty-state [title]="blockedTitle()" [description]="isAdmin() ? orgDenied('manage_organization') : ''" /> }
+          }
         }
       }
     </div>
@@ -218,6 +229,9 @@ export const inviteErrorKey = (err: unknown): string => {
     .first { max-width: 40rem; justify-self: center; width: 100%; }
     .code { margin: var(--sp-3) 0 0; padding: var(--sp-3); background: var(--surface-2); border-radius: var(--r-control); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
     .scroll { overflow-x: auto; } .card { min-width: 0; }
+    /* Nine sections do not fit a phone or a narrow tablet: a list names them all, where a strip would hide most of them. */
+    .wide st-segmented { grid-auto-columns: auto; } /* columns sized to their labels: equal ones pushed "Plan" out of a 1440px screen in English */
+    .narrow { display: none; } @media (max-width: 900px) { .wide { display: none; } .narrow { display: block; justify-self: stretch; } }
     .err { color: var(--danger-text); } .tight { gap: var(--sp-1); flex-wrap: nowrap; }
     .sel { min-height: var(--hit); padding: 0 var(--sp-2); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-control); }
     .sel:disabled, .sel[aria-busy=true] { opacity: .6; } .block { display: block; margin-top: var(--sp-1); max-width: 32ch; }
@@ -230,6 +244,7 @@ export class OrganizationPage {
   protected readonly ws = inject(Workspace);
   protected readonly auth = inject(Auth);
   private readonly api = inject(OrganizationApi);
+  private readonly contract = inject(ContractStatusStore);
   protected readonly ent = inject(Entitlements);
   private readonly authApi = inject(AuthApi);
   private readonly settingsApi = inject(SettingsApi);
@@ -295,7 +310,7 @@ export class OrganizationPage {
   protected customOverride(m: Member): boolean { const v = this.overrides()[m.userId]; return !!v && !isBuiltIn(v); }
   protected readonly orgOptions = computed(() => this.ws.orgs().map((o) => ({ value: o.id, label: o.name })));
   protected readonly roleOptions = computed(() => ROLES.filter((r) => r !== 'owner' || this.myRole() === 'owner').map((r) => ({ value: r, label: this.t('role.' + r) })));
-  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan', 'data'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
+  protected readonly tabs = computed(() => ['members', 'roles', 'usage', 'audit', 's3', 'sso', 'plan', ...(this.auth.tenancy() === 'multi' ? ['privacy'] : []), 'data'].map((v) => ({ value: v, label: this.t('org.tab.' + v) })));
   protected readonly memberCols = computed<Column<Member>[]>(() => [
     { key: 'member', label: this.t('team.member') }, { key: 'role', label: this.t('org.role') },
     ...(this.projectHere() ? [{ key: 'project', label: this.t('team.override') }] : []), { key: 'actions', label: '' },
@@ -316,7 +331,7 @@ export class OrganizationPage {
     const router = inject(Router);
     router.events.pipe(filter((e) => e instanceof NavigationEnd), takeUntilDestroyed()).subscribe(() => {
       const tab = router.parseUrl(router.url).queryParams['tab'];
-      if (tab !== 'plan' && tab !== 'usage') return;
+      if (tab !== 'plan' && tab !== 'usage' && tab !== 'privacy') return;
       this.tab.set(tab);
       void router.navigate([], { queryParams: { tab: null }, queryParamsHandling: 'merge', replaceUrl: true });
     });
@@ -532,6 +547,8 @@ export class OrganizationPage {
       if (!this.ws.orgs().some((o) => o.id === org.id)) { this.toasts.show(this.t('org.created.stale'), 'error'); return; }
       this.ws.selectOrg(org.id);
       this.toasts.show(this.t('org.created'), 'success');
+      // Its first project needs the contract: an owner reads and accepts it now.
+      if ((await this.contract.load(org.id))?.firstProject) this.tab.set('privacy');
     } catch { this.nameError.set(this.t('org.createFailed')); } finally { this.busy.set(false); }
   }
 }

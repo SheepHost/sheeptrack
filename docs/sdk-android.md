@@ -188,7 +188,7 @@ Resumes capturing, if replay is allowed. It also lifts the stop caused by a serv
 fun show(activity: Activity)
 ```
 
-Shows the native consent bottom sheet (title, body and buttons from the project's consent texts, in the device language, else English). It always shows: use `isValid` to show it only when needed. It cannot be dismissed without choosing (not even with the back button); it closes by itself if its activity is destroyed. The choice is recorded with source `sheet`. A second call for the same activity does nothing.
+Shows the native consent bottom sheet (title, body and buttons from the project's consent texts, in the device language: exact variant such as `pt-BR`, else `pt`, else another variant of it, else English). It always shows: use `isValid` to show it only when needed. It cannot be dismissed without choosing (not even with the back button); it closes by itself if its activity is destroyed. The choice is recorded with source `sheet`. A second call for the same activity does nothing.
 
 ```kotlin
 if (!SheepTrack.consent.isValid) SheepTrack.consent.show(this)
@@ -230,6 +230,14 @@ Records a choice per category (`"analytics"`, `"replay"`, `"personalization"`, `
 SheepTrack.consent.set(mapOf("analytics" to true, "replay" to false))
 ```
 
+### `SheepTrack.consent.optOut()`
+
+```kotlin
+SheepTrack.consent.optOut()
+```
+
+Refuses everything the project does not mark as required, and the exempt measurement too: nothing at all is measured until the person accepts audience measurement. The refusal is stored in `noBackupFilesDir/sheeptrack/exempt_refused`. It outlives a new policy version but not `validity_days`. Use it for a "Refuse measurement" entry in your settings. The consent sheet offers the same choice through a small "refuse audience measurement too" link when the project uses the exempt measurement.
+
 ### Compose
 
 `sheeptrack-compose` adds `Modifier.sheepMask()`, which masks a composable in replay frames. Compose text fields are not detected automatically: put it on every sensitive `TextField`, `Text` or `Image`.
@@ -240,12 +248,25 @@ TextField(value = pin, onValueChange = { pin = it }, modifier = Modifier.sheepMa
 
 ## Consent
 
-Nothing is collected until the project configuration has been downloaded (a cached copy counts). A project with no published consent configuration collects **nothing** on Android: there is no cookieless fallback, so publish a banner or switch on the exempt measurement.
+Nothing is collected until the project configuration has been downloaded (a cached copy counts). A project with no published consent configuration collects **nothing** on Android: there is no cookieless fallback, so publish a banner or switch on the exempt measurement. A project that has switched its banner off still sends its measurement settings (`measurement` in the configuration): with the exempt measurement on, the strict measurement below runs; with it off, the SDK waits for a choice your app records (`acceptAll`, `set`).
+
+### Strict exempt measurement
+
+When the project uses the exempt measurement and the person has not accepted `analytics`, the SDK keeps to what the CNIL allows without consent:
+
+- Only `$screen` events go out (the web SDK also sends page views, clicks and scroll depth). Custom events, `$error`, crashes and replay are dropped. Events kept before the configuration arrived are cut down the same way.
+- Each event carries `$strict: true`. The server then keeps only major OS and app versions and refuses anything else; the mark can only narrow what is stored, never widen it.
+- Flags make no network call: `isEnabled` returns your default, `getVariant` returns `null`, and no `$feature_flag_called` is sent. Once the person accepts, the definitions are fetched and flags are evaluated as usual.
+- The id, session and buffer stay in memory only, as before.
+
+`consent.optOut()` (or the sheet's "refuse audience measurement too" link) stops it.
+
+**Breaking change.** Before this version the exempt measurement sent every event, flags included. Custom events sent without consent are now dropped: if you counted something with `track` before consent, it will no longer show for people who have not accepted.
 
 | Category | Effect |
 |---|---|
 | `necessary` | Always on. |
-| `analytics` | Events are collected. This is also the "persistent" measurement: id, session, event queue and crash files are written to disk only with it. Without it, the exempt measurement (if the project enabled it) keeps an anonymous id, session and buffer in memory only; a refusal does not stop it, and Android has no Global Privacy Control signal to honor. |
+| `analytics` | Events are collected. This is also the "persistent" measurement: id, session, event queue and crash files are written to disk only with it. Without it, the exempt measurement (if the project enabled it) keeps an anonymous id, session and buffer in memory only and sends only the strict events below; a refusal does not stop it (`optOut()` does), and Android has no Global Privacy Control signal to honor. |
 | `replay` | Screen replay may record and upload (with `analytics` too). |
 | `personalization` | `identify` works (and needs `analytics` too). |
 | `marketing` | No effect inside the SDK; it is stored and reported as proof. |

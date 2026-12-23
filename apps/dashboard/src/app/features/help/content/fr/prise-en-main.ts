@@ -28,7 +28,7 @@ Ces adresses deviennent les **origines autorisées** : le serveur refuse les év
 
 **Étape 1, Autoriser votre site** : vérifiez la liste des adresses. Il manque celle de votre site, ou \`www.\` est absent ? Ajoutez-la directement ici.
 
-**Étape 2, Installer le SDK** : choisissez votre **Technologie** (HTML, npm, Astro, Angular, React ou Android), puis cliquez sur **Copier le snippet**. Pour un site HTML, collez-le dans le \`<head>\` de vos pages :
+**Étape 2, Installer le SDK** : dans **Votre site est fait avec**, choisissez votre outil (WordPress, Shopify, Webflow, Google Tag Manager, HTML, Vue, Android…), puis cliquez sur **Copier le code**. Pour les outils sans code, les étapes avec le nom des menus s'affichent dessous. Pour un site HTML, collez le code dans le \`<head>\` de vos pages :
 
 ${fence}html
 <script src="https://VOTRE-HOTE/sdk/sheeptrack.js" data-key="pk_xxx" data-host="https://VOTRE-HOTE" defer></script>
@@ -36,12 +36,12 @@ ${fence}
 
 Le snippet contient déjà la clé publique (\`pk_…\`) et l'adresse de votre instance. Cette clé sert seulement à envoyer des données : elle peut figurer dans le code du site. Les clés privées (\`sk_…\`) ne vont jamais dans un navigateur.
 
-Vous utilisez un agent de code (Claude Code, Cursor…) ? Plus bas sur la même page, sous **Prompts pour agents IA**, cliquez sur **Copier** dans la carte **Installer SheepTrack** et collez-lui le prompt : il détecte votre stack, installe le SDK et vérifie l'installation. Voir [Installer avec un agent IA](/help/installer-avec-un-agent).`,
+Vous utilisez un agent de code (Claude Code, Cursor…) ? Cliquez sur **Copier le prompt pour une IA** et collez-le-lui : il détecte votre stack, installe le SDK et vérifie l'installation. Voir [Installer avec un agent IA](/help/installer-avec-un-agent).`,
     },
     {
       id: 'voir-le-premier-evenement',
       title: '3. Voir le premier événement',
-      body: `Déployez, puis chargez une page de votre site. À l'étape 3, **Vérification de l'installation** passe de « En attente du premier événement… » à **Premiers événements reçus**, sans recharger la page. Le SDK envoie ses événements par lots, toutes les 5 secondes ou à partir de 20 événements.
+      body: `Déployez, puis chargez une page de votre site. **Acceptez la bannière de consentement** : avec la bannière par défaut, une visite n'est comptée qu'après acceptation. À l'étape 3, **Vérification de l'installation** passe de « En attente du premier événement… » à **Premiers événements reçus**, sans recharger la page. Le SDK envoie ses événements par lots, toutes les 5 secondes ou à partir de 20 événements.
 
 Le premier événement s'affiche (nom, page, heure, appareil) avec le bouton **Voir l'aperçu**, suivi de trois suggestions **Et maintenant ?** : suivre une action clé, créer un entonnoir, relire le bandeau de consentement. Sans événement après 15 minutes, la vérification s'arrête et propose de la relancer.
 

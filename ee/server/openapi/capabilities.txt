@@ -41,6 +41,8 @@ GET /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules member 
 POST /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules member [edit_dashboards]
 DELETE /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules/:id member [edit_dashboards]
 PATCH /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules/:id member [edit_dashboards]
+DELETE /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules/:id/external-recipients/:recipientId admin [edit_dashboards]
+POST /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules/:id/external-recipients/:recipientId/resend admin [edit_dashboards]
 GET /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules/candidates member [edit_dashboards]
 POST /api/v1/projects/:projectId/dashboards/:dashboardId/report-schedules/test member [edit_dashboards]
 DELETE /api/v1/projects/:projectId/extended-replay admin [manage_project]

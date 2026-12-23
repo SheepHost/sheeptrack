@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ViewEncapsulation, computed, input } from '@angular/core';
 import type { ConsentContent } from '../../core/api-product';
-import { isColor, onPrimary } from './consent.model';
+import { isColor, onPrimary, servedText } from './consent.model';
 
 /**
  * Faithful live render of packages/sdk-web/src/consent.ts: the SDK module mounts itself on document.body with a fixed overlay,
@@ -31,6 +31,7 @@ import { isColor, onPrimary } from './consent.model';
           <button type="button" [attr.aria-expanded]="expanded()">{{ expanded() ? t().save : t().customize }}</button>
           <button type="button">{{ t().accept_all }}</button>
         </div>
+        @if (t().refuse_measurement) { <button type="button" class="x">{{ t().refuse_measurement }}</button> }
       </div>
     </div>
   `,
@@ -51,6 +52,7 @@ import { isColor, onPrimary } from './consent.model';
     .r{display:flex;gap:8px;flex-wrap:wrap}
     button{flex:1 1 140px;min-height:44px;padding:10px 16px;font:inherit;font-weight:600;cursor:pointer;color:var(--pf);background:var(--p);border:2px solid var(--p);border-radius:8px}
     button:hover{filter:brightness(1.1)}
+    .x{display:block;flex:none;min-height:24px;margin:12px 0 0;padding:0;font-size:13px;font-weight:400;background:none;border:0;color:inherit;text-decoration:underline;opacity:.85}
     button:focus-visible,input:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
     .l{margin:0 0 16px;padding:0;list-style:none;border-top:1px solid var(--bd)}
     .l li{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--bd)}
@@ -64,10 +66,16 @@ export class ConsentPreview {
   readonly lang = input('en');
   readonly dark = input(false);
   readonly expanded = input(false);
+  /** The project's setting: the replay text only says fields are masked when they are. */
+  readonly maskInputs = input(true);
   /** As the SDK: a colour the browser does not know counts as not set. */
   protected readonly style = computed(() => { const s = this.content().settings.style, ok = (c?: string) => (c && isColor(c) ? c : undefined); return { ...s, primary: ok(s.primary), background: ok(s.background), text: ok(s.text) }; });
   protected readonly pos = computed(() => this.style().position ?? 'bottom');
-  protected readonly t = computed(() => this.content().texts[this.lang()] ?? this.content().texts['en']);
+  /** The texts as the SDK gets them from the server: {days}, and with exempt measurement on, the note and the refusal control. */
+  protected readonly t = computed(() => {
+    const c = this.content(), lang = c.texts[this.lang()] ? this.lang() : 'en';
+    return servedText(c.texts[lang], lang, c.settings, this.maskInputs());
+  });
   protected readonly pf = computed(() => onPrimary(this.style().primary ?? ''));
   // Same guard as the SDK: https URLs or absolute paths only.
   protected readonly logo = computed(() => { const u = this.style().logo_url; return u && /^(https:|\/)/.test(u) ? u : ''; });

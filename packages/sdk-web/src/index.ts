@@ -1,4 +1,4 @@
-import type { ConsentCategory as ProtocolCategory, ConsentRecord, ConsentState, IngestEvent, RemoteConfig, ReplayState } from '@sheeptrack/protocol';
+import { STRICT_EVENTS, type ConsentCategory as ProtocolCategory, type ConsentRecord, type ConsentState, type IngestEvent, type RemoteConfig, type ReplayState } from '@sheeptrack/protocol';
 import { installClicks, installScroll } from './autocapture.js';
 import type { Choices, ReplayHandle } from './ctx.js';
 import { installDebug } from './debug.js';
@@ -27,8 +27,11 @@ export interface InitOptions {
   /** Logs, once each, what keeps events from arriving and how to fix it (missing key or host, refused key or origin, no consent banner published). */
   debug?: boolean;
 }
-/** p: source of a consent proof the server has not acknowledged yet (re-sent on the next load). */
-type Stored = { id: string; v: number; t: number; c: Choices; p?: ConsentRecord['source'] };
+/**
+ * p: source of a consent proof the server has not acknowledged yet (re-sent on the next load).
+ * x: the visitor also refused the exempt measurement (optOut(), or the banner's own control). It outlives a new policy version, not the validity.
+ */
+type Stored = { id: string; v: number; t: number; c: Choices; p?: ConsentRecord['source']; x?: 1 };
 type Sess = { id: string; t: number; u: number; v: number; n: number };
 type Mode = 'wait' | 'off' | 'mem' | 'full';
 
@@ -51,6 +54,8 @@ const anon = (a: IngestEvent[]) => { for (const e of a) if (e.identified) { e.di
 const mark = (a: IngestEvent[]) => { if (done.size > 5000) done.clear(); a.forEach((e) => done.add(e.id)); };
 let proof: Promise<unknown> = Promise.resolve(), proofOf: Stored | undefined;
 let timer = 0, saveT = 0, busy = false, adopted = false;
+let wasOff = false; // measurement refused at some point on this page
+let pvSeen: unknown, pv: IngestEvent | undefined; // the last page view kept (not dropped by a refusal), and its url
 let lastHref: string | undefined, ref = '', utm: Record<string, string> = {}, utmAt = 0;
 let confirmed = false; // true once the fresh remote config has been loaded (a cached one is only a hint)
 let rp: ReplayHandle | null = null, rpLoading = false, rpPaused = false, rpErr = '', bannerOpen = false, managing = false;
@@ -92,13 +97,15 @@ const sf = (f: () => void) => { try { f(); } catch { /* the SDK must not break t
 const g = <F extends (...a: any[]) => any>(f: F): F => ((...a: unknown[]) => { try { return f(...a); } catch { return undefined; } }) as F;
 
 // ---- consent state ----
+/** The settings in force: the banner's, or those of a project without banner (absent: nothing published). */
+const pol = () => cfg?.consent ?? cfg?.measurement;
+const fresh = (c: Stored) => Date.now() < c.t + (pol()?.validity_days ?? 180) * 864e5;
 // A stored choice is unknown until the config (its version and validity) is known: no config, no consent.
-const valid = (c: Stored | null): c is Stored =>
-  !!c && !!cfg && Date.now() < c.t + (cfg.consent?.validity_days ?? 180) * 864e5 && (!cfg.consent || c.v === cfg.consent.version);
+const valid = (c: Stored | null): c is Stored => !!c && !!cfg && fresh(c) && (!cfg.consent || c.v === cfg.consent.version);
 const allowed = (cat: ConsentCategory) => cat === 'necessary' || (valid(ck) && ck.c[cat] === true);
 /** An identified user needs personalization AND the persistent measurement: the exempt measurement stays anonymous. */
 const mayIdentify = () => allowed('personalization') && mode() === 'full';
-const gpc = () => cfg?.consent?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
+const gpc = () => pol()?.respect_gpc !== false && ((navigator as any).globalPrivacyControl === true || navigator.doNotTrack === '1');
 // EU/EEA time zones, outermost regions included (Cyprus, Canaries, Madeira, Azores, Ceuta, French overseas).
 const EU_TZ = /^(Europe\/|Asia\/(Nicosia|Famagusta)$|Atlantic\/(Canary|Madeira|Azores|Reykjavik)$|Africa\/Ceuta$|Indian\/(Reunion|Mayotte)$|America\/(Guadeloupe|Martinique|Cayenne|Marigot|St_Barthelemy)$)/;
 const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch { return true; } };
@@ -106,18 +113,23 @@ const likelyEU = () => { try { return EU_TZ.test(Intl.DateTimeFormat().resolvedO
 /** No banner for this visitor: none published, or a region without banner. */
 const nb = () => { const k = cfg?.consent; return !k?.enabled || (k.regions === 'eu' && !likelyEU()); };
 function mode(): Mode {
-  const k = cfg?.consent;
-  const noBanner = nb();
-  // Exempt measurement (FR-CMP-04) is anonymous and in memory only, so it needs no consent: a refusal switches off the persistent
-  // id, replay and identify, not this. Only a GPC/DNT signal stops it, because that one is an explicit "do not track me".
+  if (valid(ck) && ck.c.analytics) return 'full';
+  // The visitor refused the exempt measurement itself (optOut(), the banner's own control): nothing at all, config or not.
+  if (ck?.x && fresh(ck)) return 'off';
+  // Exempt measurement (FR-CMP-04) is anonymous and in memory only, so it needs no consent: a refusal in the banner switches off the
+  // persistent id, replay and identify, not this. A GPC/DNT signal stops it, because that one is an explicit "do not track me".
   // A refusal kept from before the banner was switched off, or from outside its regions, still counts as a refusal.
-  if (valid(ck)) return ck.c.analytics ? 'full' : !noBanner && k?.exempt_analytics && !gpc() ? 'mem' : 'off';
+  if (valid(ck)) return !nb() && pol()?.exempt_analytics && !gpc() ? 'mem' : 'off';
   if (!cfg) return 'wait';
-  // No banner or a region without banner: cookieless, in-memory measurement only.
-  if (noBanner) return 'mem';
   if (gpc()) return 'off';
-  return k!.exempt_analytics ? 'mem' : 'wait';
+  // No banner or a region without banner: cookieless, in-memory measurement only.
+  if (nb()) return 'mem';
+  return cfg.consent!.exempt_analytics ? 'mem' : 'wait';
 }
+/** The strict exempt measurement: in memory, and only STRICT_EVENTS with no campaign, a referrer cut to its site, no flags. */
+const strict = () => mode() === 'mem' && !!pol()?.exempt_analytics;
+/** narrow() of the lazy strict.js, once loaded: until then, events marked `$strict` are not sent. */
+let nar: ((e: IngestEvent) => IngestEvent) | undefined, narP: Promise<void> | undefined;
 function cs(): ConsentState {
   const c = valid(ck) ? ck : null;
   // Exempt measurement says analytics: true even after a refusal (the receipt in consent_logs keeps the refusal), like Android's allowed().
@@ -185,6 +197,13 @@ function route(e: IngestEvent) {
   const m = mode();
   if (m === 'wait' || !cfg) { pre.push(e); if (pre.length > PRE_MAX) pre.shift(); return; }
   if (m === 'off') return;
+  if (e.event === '$pageview') pvSeen = (pv = e).props?.url;
+  if (strict()) {
+    // Only page views, clicks and scroll depth (debug mode explains it once, when the config arrives).
+    if (!STRICT_EVENTS.includes(e.event)) return;
+    e.props!.$strict = true; // no campaign, referrer cut to its site: applied when sent (batchBody)
+    narP ||= import('./strict.js').then((m) => { nar = m.narrow; }, () => {});
+  }
   const s = cfg.sampling;
   sid();
   if (sess!.u >= s.sessions || (e.event !== '$identify' && Math.random() >= s.events)) return;
@@ -219,7 +238,8 @@ function saveSess(take = 0): number {
   w('pt_s', sess);
   return n;
 }
-const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), consent: cs(), batch });
+// A strict event goes out narrowed, or not at all (strict.js blocked, or not loaded yet when the page is left).
+const batchBody = (batch: IngestEvent[]) => JSON.stringify({ api_key: key, sent_at: new Date().toISOString(), consent: cs(), batch: nar ? batch.map(nar) : batch.filter((e) => !e.props?.$strict) });
 const canSend = () => { const m = mode(); return m === 'mem' || m === 'full'; };
 let wgen = 0; // bumped by every withdrawal: a batch prepared before it is never (re)sent after it, even when the exempt measurement goes on
 
@@ -234,6 +254,7 @@ async function flush() {
   const gen = wgen, live = () => gen === wgen && canSend();
   try {
     await proof; // the consent proof must reach the server before the events that rely on it
+    await narP; // strict.js, once the strict measurement has queued something
     while (q.length && live()) {
       const batch = q.slice(0, 100);
       const r = await req(host + '/i/v1/events', { method: 'POST', body: await pack(batchBody(batch)) }, Infinity, live);
@@ -301,7 +322,7 @@ function wipe() {
   forget();
   userId = null; traits = {}; utm = {}; // the campaign goes with the rest: a later opt-in must not write it back
   // A page that never persisted anything has nothing to forget: when the exempt measurement goes on, it keeps its in-memory id, session and queue.
-  if (adopted || mode() !== 'mem') { q = []; pre = []; sess = undefined; anonId = 'anon_' + uuid7(); }
+  if (adopted || mode() !== 'mem') { if (q.includes(pv!)) pvSeen = 0; q = []; pre = []; sess = undefined; anonId = 'anon_' + uuid7(); }
   adopted = false;
 }
 /** Tells the site (consent.onChange, window 'pt:consent') whenever the effective choice changes, null included. */
@@ -320,17 +341,22 @@ function settle() {
   if (m === 'wait') return;
   if (m !== 'full') dropUtm(); // a leftover from a time consent was given: it is not read, and not kept
   pre.splice(0).forEach((e) => m !== 'off' && route(e));
+  if (m === 'off') wasOff = true;
+  // Accepted after a refusal: the view of the current page was dropped, so it is counted now. Without it the visit has clicks but no page.
+  // Not when this page's view was already kept (by the exempt measurement, before a refusal of it).
+  else if (wasOff) { wasOff = false; if (o.pageviews !== false && pvSeen !== lastHref) { lastHref = undefined; sf(pageview); } }
   activateScripts();
   maybeReplay();
   if (pendingId && mayIdentify()) { identify(...pendingId); pendingId = null; }
   saveQ();
   if (q.length && canSend()) timer ||= setTimeout(() => { timer = 0; void flush(); }, o.batchInterval) as unknown as number; // events kept from a previous page
 }
-function apply(choices: Choices, source: ConsentRecord['source']) {
+/** x: the exempt measurement is refused too. Kept from the previous choice until analytics is accepted. */
+function apply(choices: Choices, source: ConsentRecord['source'], x = !!ck?.x) {
   const prev = valid(ck) ? ck.c : null;
   const c: Choices = { ...choices, necessary: true };
   const withdrew = source === 'withdraw' || (!!prev && CATS.some((k) => prev[k] && !c[k]));
-  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c, p: withdrew ? 'withdraw' : source };
+  ck = { id: ck?.id || uuid7(), v: cfg?.consent?.version ?? 0, t: Date.now(), c, p: withdrew ? 'withdraw' : source, ...(x && !c.analytics && { x: 1 as const }) };
   wr('pt_consent', ck);
   sendProof(ck);
   effects(c);
@@ -378,7 +404,7 @@ async function showBanner(manage: boolean) {
   bannerOpen = true;
   try {
     const m = await import('./consent.js');
-    m.show({ cfg: k, current: manage && ck ? ck.c : null, onChoice: (c) => apply(c, 'banner'), onClose: () => { bannerOpen = false; void manageButton(); } });
+    m.show({ cfg: k, current: manage && ck ? ck.c : null, onChoice: (c, x) => apply(c, 'banner', x), onClose: () => { bannerOpen = false; void manageButton(); } });
     unManage?.(); unManage = undefined; // only once the banner is up: if the module fails to load, or the banner fails to build, the "manage" button stays
   } catch { bannerOpen = false; void manageButton(); }
 }
@@ -496,7 +522,7 @@ export const init = g((publicKey: string, options: InitOptions) => {
     key, env, pollMs: o.flagsPollMs ?? 30000, capture, json: getJson, id: () => userId ?? anonId,
     props: () => ({ ...props(), $platform: 'web', ...traits }),
     load: () => (mode() === 'full' ? localStorage.getItem('pt_flags') : null), save: (v) => w('pt_flags', JSON.parse(v)),
-    canPost: () => canSend(),
+    canPost: () => canSend(), off: () => !cfg || strict(),
   });
   void loadCfg();
 
@@ -507,10 +533,10 @@ export const init = g((publicKey: string, options: InitOptions) => {
   addEventListener('storage', (e) => {
     if (e.key && e.key !== 'pt_consent') return;
     sf(() => {
-      const prev = valid(ck) ? ck.c : null, s = rd('pt_consent');
+      const was = mode(), prev = valid(ck) ? ck.c : null, s = rd('pt_consent');
       ck = isCk(s) ? s : null;
       const c = valid(ck) ? ck.c : null;
-      if (JSON.stringify(c) !== JSON.stringify(prev)) effects(c);
+      if (JSON.stringify(c) !== JSON.stringify(prev) || mode() !== was) effects(c);
     });
   });
   // Any element with data-pt-consent-open (a footer "Manage my cookies" link) reopens the banner, no code needed.
@@ -559,10 +585,12 @@ export const reset = g(() => {
 
 const after = (f: () => void) => (cfg ? f() : void ready.then(f)); // a call made before init() is applied once the config is known: a refusal is never dropped
 export const optIn = g((cats?: ConsentCategory[]) => after(() => apply(Object.fromEntries((cats ?? CATS).map((k) => [k, true])), 'api')));
+/** Refuses everything, the exempt measurement included (remembered for the consent validity, 180 days without a banner). */
 export const optOut = g(() => {
-  wipe();
-  // Config not known yet: the refusal is written now (on the version of the choice it replaces), or a reload before the config arrives would find the old "analytics: true".
-  if (!cfg && isCk(ck)) { ck = { ...ck, c: { necessary: true }, t: Date.now(), p: 'withdraw' }; wr('pt_consent', ck); notify(); } else after(() => apply({}, 'withdraw'));
+  // Config not known yet: the refusal is written now (on the version of the choice it replaces), or a reload before the config arrives
+  // would find the old "analytics: true", and the events held until then would go out with the exempt measurement.
+  if (!cfg) { ck = { id: uuid7(), v: 0, ...(isCk(ck) && ck), c: { necessary: true }, t: Date.now(), p: 'withdraw', x: 1 }; wr('pt_consent', ck); wipe(); notify(); }
+  after(() => apply({}, 'withdraw', true)); // its receipt on the real policy version (the server answers a repeat with the same row)
 });
 
 export const consent = {

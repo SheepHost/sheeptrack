@@ -29,12 +29,22 @@ internal object ConsentSheet {
     private var current: Dialog? = null
     private var currentActivity: Activity? = null
 
+    /** The device's exact language (pt-BR), else its base one (pt), else another region of it (pt-PT), else English. */
+    internal fun textsKey(keys: List<String>, locale: Locale): String? {
+        val tag = locale.toLanguageTag()
+        val base = tag.substringBefore('-')
+        return keys.firstOrNull { it.equals(tag, true) } ?: keys.firstOrNull { it.equals("${base}-${locale.country}", true) }
+            ?: keys.firstOrNull { it.equals(base, true) } ?: keys.firstOrNull { it.substringBefore('-').equals(base, true) }
+            ?: keys.firstOrNull { it == "en" }
+    }
+
     fun show(activity: Activity, c: Client) {
         if (activity.isFinishing || activity.isDestroyed) return // a Dialog on a dying window throws BadTokenException
         if (current?.isShowing == true) { if (currentActivity === activity) return; current?.dismiss() }
         val cfg = c.config
         val texts = cfg?.texts
-        val t: JSONObject? = texts?.optJSONObject(Locale.getDefault().language) ?: texts?.optJSONObject("en") ?: texts?.keys()?.asSequence()?.firstOrNull()?.let { texts.optJSONObject(it) }
+        val keys = texts?.keys()?.asSequence()?.toList().orEmpty()
+        val t: JSONObject? = (textsKey(keys, Locale.getDefault()) ?: keys.firstOrNull())?.let { texts?.optJSONObject(it) }
         fun tx(k: String) = t?.optString(k)?.takeIf { it.isNotEmpty() } ?: EN.getValue(k)
         val style = cfg?.style
         fun color(k: String, d: String) = runCatching { Color.parseColor(style?.optString(k)?.takeIf { it.isNotEmpty() } ?: d) }.getOrDefault(Color.parseColor(d))
@@ -65,7 +75,7 @@ internal object ConsentSheet {
         val dialog = Dialog(activity)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setCancelable(false) // continuing to browse is not consent
-        fun finish(choices: Map<String, Boolean>) { c.applyChoice(choices, "sheet"); dialog.dismiss() }
+        fun finish(choices: Map<String, Boolean>, refuseExempt: Boolean = false) { c.applyChoice(choices, "sheet", refuseExempt); dialog.dismiss() }
 
         val saveBtn = button(tx("save")) { finish(switches.mapValues { it.value.isChecked }) }.apply { visibility = View.GONE }
         val customizeBtn = button(tx("customize")) {}
@@ -80,6 +90,13 @@ internal object ConsentSheet {
             addView(button(tx("accept_all")) { finish(switches.mapValues { true }) })
             addView(button(tx("reject_all")) { finish(emptyMap()) })
             addView(customizeBtn); addView(saveBtn)
+            // Exempt measurement on: it goes on after "Reject all", so the visitor gets their own way to refuse it (smaller, after the equal buttons).
+            val refuse = t?.optString("refuse_measurement")?.takeIf { it.isNotEmpty() }
+            if (cfg?.exemptAnalytics == true && refuse != null) addView(TextView(activity).apply {
+                text = refuse; setTextColor(fg); paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                minHeight = px(48); gravity = Gravity.CENTER_VERTICAL; isClickable = true; isFocusable = true
+                contentDescription = refuse; setOnClickListener { finish(emptyMap(), refuseExempt = true) }
+            })
         }
         dialog.setContentView(ScrollView(activity).apply { addView(root) })
         dialog.window?.apply {

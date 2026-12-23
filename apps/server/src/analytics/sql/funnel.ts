@@ -1,4 +1,5 @@
 import { FROM_EVENTS, UID, avoidNestedLoops, join, num, preferHash, previousPeriod, propFilterSql, raw, sql, whereSql, QueryError, type Filters, type PropFilter, type Run, type Scope, type Sql } from './common.js';
+import { REVENUE_COLS, purchasesSql, toRevenue, type Revenue, type RevenueRow, type RevenueSpec } from './revenue.js';
 
 export interface StepSpec { event: string; properties?: PropFilter[]; optional?: boolean }
 export interface FunnelSpec {
@@ -14,6 +15,8 @@ export interface FunnelSpec {
   breakdownValue?: string;
   /** Comparison only: how long after the end of the period the later steps may still happen, when shorter than the window (see `lagSince`). */
   maxLagMs?: number;
+  /** The project's revenue setting: each group then carries what the people who reached the last step bought. */
+  revenue?: RevenueSpec;
 }
 export interface FunnelStep {
   index: number; event: string; optional: boolean;
@@ -26,7 +29,11 @@ export interface FunnelStep {
   dropOff: number;
   medianSecondsFromFirst: number | null;
 }
-export interface FunnelGroup { breakdown?: string; steps: FunnelStep[]; conversionRate: number | null; medianConversionSeconds: number | null }
+export interface FunnelGroup {
+  breakdown?: string; steps: FunnelStep[]; conversionRate: number | null; medianConversionSeconds: number | null;
+  /** Purchases of the people who reached the last step, from their first step to the end of the conversion window. Absent when revenue is not set up. */
+  revenue?: Revenue;
+}
 export interface FunnelResult { order: 'strict' | 'loose'; windowSeconds: number; groups: FunnelGroup[]; previous?: { groups: FunnelGroup[] } }
 export interface DroppedUser { distinctId: string; sessionId: string | null; lastEventAt: string }
 
@@ -145,7 +152,22 @@ export function strictChain(q: FunnelSpec, withProps: boolean, exposure = false)
   return { ctes: join([...required, ...optional], ', '), last: q.steps.length };
 }
 
-type Row = { k: number; bd: string; n: number; did: number; med: number | null };
+/** `k` 1..n: a step. `k` 0: revenue of the group (n = buyers, did = purchases, med = amount), one row per currency and one for all of them. */
+type Row = { k: number; bd: string; n: number; did: number; med: number | null; cur: string | null };
+
+/**
+ * Revenue rows of the people of `reached` (uid, bd, t0): their purchases from t0 to the end of the conversion window, read with the
+ * filters of the funnel. One more range scan on the purchase event, joined by hash.
+ */
+function revenueRows(s: Scope, q: FunnelSpec, r: RevenueSpec, reached: Sql): Sql {
+  const win = q.windowSeconds ?? DEFAULT_WINDOW_S;
+  return sql` UNION ALL SELECT 0, bd, buyers, purchases, amount, cur FROM (
+    SELECT bd, ${REVENUE_COLS} FROM (
+      SELECT f.bd, p.uid, p.amount, p.cur FROM (${purchasesSql(s, { ...q.filters, to: funnelScanEnd(q) }, r)}) p
+      JOIN (${reached}) f ON f.uid = p.uid AND p.ts >= f.t0 AND p.ts <= f.t0 + ${win}::int * interval '1 second'
+      WHERE p.amount IS NOT NULL) b${inTop(q)}
+    GROUP BY GROUPING SETS ((bd), (bd, cur))) rv`;
+}
 
 /** Loose order: per user the first time of each step; step k is reached when every required step <= k happened inside one window. */
 function looseCalc(q: FunnelSpec): Sql {
@@ -169,16 +191,19 @@ function looseCalc(q: FunnelSpec): Sql {
       : sql`SELECT uid, ''::text AS bd, ${fcols} FROM se GROUP BY uid`}) u)`;
 }
 
-function looseRows(q: FunnelSpec): Sql {
+function looseRows(s: Scope, q: FunnelSpec): Sql {
   const unions = q.steps.map((st, i) => {
     const k = i + 1;
     const did = i === 0 ? sql`f1 IS NOT NULL` : st.optional ? sql`(${raw(`f${k}`)} IS NOT NULL AND ${raw(`r${k - 1}`)})` : sql`${raw(`r${k}`)}`;
     return sql`SELECT ${k}::int AS k, bd, (count(*) FILTER (WHERE ${i === 0 ? sql`f1 IS NOT NULL` : sql`${raw(`r${k}`)}`}))::int AS n,
         (count(*) FILTER (WHERE ${did}))::int AS did,
-        (percentile_cont(0.5) WITHIN GROUP (ORDER BY ${raw(`t${k}`)}) FILTER (WHERE ${i === 0 ? sql`f1 IS NOT NULL` : sql`${raw(`r${k}`)}`}))::float8 AS med
+        (percentile_cont(0.5) WITHIN GROUP (ORDER BY ${raw(`t${k}`)}) FILTER (WHERE ${i === 0 ? sql`f1 IS NOT NULL` : sql`${raw(`r${k}`)}`}))::float8 AS med, NULL::text AS cur
       FROM calc${inTop(q)} GROUP BY bd`;
   });
-  return join(unions, ' UNION ALL ');
+  // The window of a loose funnel runs from the earliest of its required steps, whichever it is.
+  const req = join(q.steps.flatMap((st, i) => (st.optional ? [] : [sql`${raw(`f${i + 1}`)}`])), ', ');
+  const revenue = q.revenue ? revenueRows(s, q, q.revenue, sql`SELECT uid, bd, LEAST(${req}) AS t0 FROM calc WHERE ${raw(`r${q.steps.length}`)}`) : sql``;
+  return sql`${join(unions, ' UNION ALL ')}${revenue}`;
 }
 
 /** Breakdown values kept (the ones with the most users at step 1), default 10, at most 50. */
@@ -197,7 +222,9 @@ const inTop = (q: FunnelSpec): Sql => (q.breakdown ? sql` WHERE bd IN (SELECT bd
 
 function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
   const bds = new Map<string, Row[]>();
-  for (const r of rows) bds.set(r.bd, [...(bds.get(r.bd) ?? []), r]);
+  const bought = new Map<string, RevenueRow[]>();
+  for (const r of rows) if (r.k === 0) bought.set(r.bd, [...(bought.get(r.bd) ?? []), { cur: r.cur, amount: r.med, buyers: r.n, purchases: r.did }]);
+  for (const r of rows) if (r.k > 0) bds.set(r.bd, [...(bds.get(r.bd) ?? []), r]);
   const limit = breakdownLimit(q); // already applied in SQL; kept as the display order's bound
   const ranked = [...bds.entries()].sort((a, b) => num(b[1].find((r) => r.k === 1)?.n) - num(a[1].find((r) => r.k === 1)?.n) || a[0].localeCompare(b[0])).slice(0, q.breakdown ? limit : 1);
   if (!ranked.length) ranked.push(['', []]);
@@ -216,7 +243,7 @@ function assemble(q: FunnelSpec, rows: Row[]): FunnelGroup[] {
       };
     });
     const lastStep = steps[steps.length - 1];
-    return { ...(q.breakdown ? { breakdown: bd } : {}), steps, conversionRate: lastStep.conversionFromFirst, medianConversionSeconds: lastStep.medianSecondsFromFirst };
+    return { ...(q.breakdown ? { breakdown: bd } : {}), steps, conversionRate: lastStep.conversionFromFirst, medianConversionSeconds: lastStep.medianSecondsFromFirst, ...(q.revenue ? { revenue: toRevenue(bought.get(bd) ?? [], q.revenue) } : {}) };
   });
 }
 
@@ -224,7 +251,7 @@ async function runFunnel(run: Run, s: Scope, q: FunnelSpec): Promise<FunnelGroup
   await preferHash(run);
   await avoidNestedLoops(run);
   checkSteps(q.steps);
-  const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false, false, true)}, ${looseCalc(q)}${topCte(q, sql`calc`, sql`count(f1)`)} ${looseRows(q)}` : strictRowsFor(s, q);
+  const body = q.order === 'loose' ? sql`WITH ${seCte(s, q, false, false, true)}, ${looseCalc(q)}${topCte(q, sql`calc`, sql`count(f1)`)} ${looseRows(s, q)}` : strictRowsFor(s, q);
   return assemble(q, (await run<Row>(body)).map((r) => ({ ...r, k: num(r.k), n: num(r.n), did: num(r.did), med: r.med === null ? null : Number(r.med) })));
 }
 
@@ -232,9 +259,10 @@ function strictRowsFor(s: Scope, q: FunnelSpec): Sql {
   const { ctes, last } = strictChain(q, false);
   const unions = Array.from({ length: last }, (_, i) => sql`
     SELECT ${i + 1}::int AS k, bd, count(*)::int AS n, (count(*) FILTER (WHERE did))::int AS did,
-           (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM cur - t1)) FILTER (WHERE did))::float8 AS med
+           (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM cur - t1)) FILTER (WHERE did))::float8 AS med, NULL::text AS cur
     FROM ${raw(`s${i + 1}`)}${inTop(q)} GROUP BY bd`);
-  return sql`WITH ${seCte(s, q, false, false, true)}, ${ctes}${topCte(q, sql`s1`, sql`count(*)`)} ${join(unions, ' UNION ALL ')}`;
+  return sql`WITH ${seCte(s, q, false, false, true)}, ${ctes}${topCte(q, sql`s1`, sql`count(*)`)} ${join(unions, ' UNION ALL ')}${
+    q.revenue ? revenueRows(s, q, q.revenue, sql`SELECT uid, bd, t1 AS t0 FROM ${raw(`s${last}`)}`) : sql``}`;
 }
 
 export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<T>, s: Scope, q: FunnelSpec): Promise<FunnelResult> {
@@ -248,28 +276,33 @@ export async function funnel(fork: <T>(fn: (run: Run) => Promise<T>) => Promise<
 /** ` AND <bd> = value` when the list is narrowed to one breakdown group (only meaningful with a breakdown); nothing otherwise. */
 const inGroup = (q: FunnelSpec, bd: Sql): Sql => (q.breakdown && q.breakdownValue !== undefined ? sql` AND ${bd} = ${q.breakdownValue}::text` : sql``);
 
-/** Users who reached step `step - 1` but not `step` (1-based), with the session of their last funnel event (UC2: replay link). */
-export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }> {
+/** `WITH ..., last`: one row (uid, session_id, ts) per user who reached step `step - 1` but not `step` (1-based), taken from their last funnel event. */
+export function droppedCtes(s: Scope, q: FunnelSpec, step: number): Sql {
   checkSteps(q.steps);
   if (!Number.isInteger(step) || step < 2 || step > q.steps.length) throw new QueryError('step must be between 2 and the number of steps');
   if (q.steps[step - 1].optional) throw new QueryError('Users cannot drop at an optional step');
-  await avoidNestedLoops(run);
   const pre = q.order === 'loose'
     ? sql`WITH ${seCte(s, q, false, true, true)}, ${looseCalc(q)}, dropped AS (SELECT uid FROM calc WHERE ${raw(`r${step - 1}`)} AND NOT ${raw(`r${step}`)}${inGroup(q, sql`bd`)})`
     : sql`WITH ${seCte(s, q, false, true, true)}, ${strictChain(q, false).ctes}, dropped AS (
         SELECT p.uid FROM ${raw(`s${step - 1}`)} p LEFT JOIN ${raw(`s${step}`)} c ON c.uid = p.uid WHERE c.uid IS NULL${inGroup(q, sql`p.bd`)})`;
   // The user's last event in the order of the strict chain, (ts, id): without the id, two events of the same instant in two sessions
   // would make the returned session depend on the plan.
-  const lastCte = sql`last AS (
+  return sql`${pre}, last AS (
       SELECT DISTINCT ON (x.uid) x.uid, x.session_id, x.ts FROM se x JOIN dropped d ON d.uid = x.uid WHERE x.step < ${step}::int
       ORDER BY x.uid, x.ts DESC, x.eid DESC)`;
+}
+
+/** Users who dropped at `step`, with the session of their last funnel event (UC2: replay link). */
+export async function funnelDropped(run: Run, s: Scope, q: FunnelSpec, step: number, limit: number, offset: number): Promise<{ total: number; users: DroppedUser[] }> {
+  const ctes = droppedCtes(s, q, step);
+  await avoidNestedLoops(run);
   const rows = await run<{ uid: string; session_id: string | null; ts: Date; total: bigint }>(sql`
-    ${pre}, ${lastCte}
+    ${ctes}
     SELECT uid, session_id, ts, count(*) OVER () AS total FROM last ORDER BY ts DESC, uid LIMIT ${limit}::int OFFSET ${offset}::int`);
   let total = rows.length ? num(rows[0].total) : 0;
   // An offset past the last row returns nothing, so the window count is lost: ask for the total on its own (pagination needs it).
   if (!rows.length && offset > 0) {
-    const [c] = await run<{ total: bigint }>(sql`${pre}, ${lastCte} SELECT count(*) AS total FROM last`);
+    const [c] = await run<{ total: bigint }>(sql`${ctes} SELECT count(*) AS total FROM last`);
     total = c ? num(c.total) : 0;
   }
   return { total, users: rows.map((r) => ({ distinctId: r.uid, sessionId: r.session_id, lastEventAt: new Date(r.ts).toISOString() })) };

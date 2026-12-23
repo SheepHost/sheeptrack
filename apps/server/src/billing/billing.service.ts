@@ -6,8 +6,8 @@ import { defaultPlanId, UsageService, usagePeriod } from '../core/usage.service.
 import { RefusedException } from '../core/refused.exception.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import {
-  asPlanKey, entitlementsOf, exceedsPaid, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, LEGACY_PREMIUM_MODULES,
-  PLAN_MODULES, PLAN_UPCOMING, planRank, retainedDeadline, SOLD_PLANS, type PlanKey, type SoldPlan,
+  asPlanKey, entitlementsOf, exceedsPaid, HIDDEN_WITHOUT_PRICE, isModuleKey, isSoldPlan, LEGACY_PROJECT_PRODUCT, MAX_SEATS, MIN_SEATS, PAID, pickLimits, PLAN_KEYS, LEGACY_PREMIUM_MODULES,
+  PLAN_MODULES, PLAN_PROJECTS, PLAN_UPCOMING, planRank, retainedDeadline, SOLD_PLANS, SOLD_PLANS_TEXT, type PlanKey, type SoldPlan,
 } from './catalog.js';
 import { CreditsService } from './credits.service.js';
 import { billingLockKey, EntitlementsService } from './entitlements.service.js';
@@ -110,11 +110,18 @@ export class BillingService {
   }
 
   /**
-   * GET /billing/catalog (public): the three plans with their prices per currency (read from Stripe), allowances, included
-   * modules and project cap (`projects: null` = unlimited). Enterprise prices are per seat (`perSeat`, `minSeats`).
-   * Without Stripe (`enabled: false`) the prices are empty: nothing is for sale.
+   * GET /billing/catalog (public): the plans with their prices per currency (read from Stripe), allowances, included modules and
+   * project cap (`projects: null` = unlimited). Enterprise prices are per seat (`perSeat`, `minSeats`). Without Stripe
+   * (`enabled: false`) the prices are empty: nothing is for sale. Starter is left out until it has a price on sale: the pricing page
+   * and the Plan tab never show a plan nobody can buy.
    */
   async catalog() {
+    const { plans, ...rest } = await this.offer();
+    return { ...rest, plans: plans.filter(listed) };
+  }
+
+  /** The catalog with every plan, listed or not (an organization may be on a plan that is no longer on sale). */
+  private async offer() {
     await this.refreshPrices().catch((e: unknown) => this.log.warn(`price refresh failed: ${(e as Error).message}`));
     const s = await this.entitlements.settings();
     const products = await this.prisma.billingProduct.findMany({
@@ -132,7 +139,7 @@ export class BillingService {
       }
       return {
         key, name: key === 'free' ? 'Free' : product?.name ?? key, prices, limits: s[key],
-        modules: [...PLAN_MODULES[key]] as string[], upcoming: [...PLAN_UPCOMING[key]] as string[], projects: key === 'free' ? 1 : null,
+        modules: [...PLAN_MODULES[key]] as string[], upcoming: [...PLAN_UPCOMING[key]] as string[], projects: PLAN_PROJECTS[key],
       };
     });
     const currencies = [...new Set(plans.flatMap((p) => Object.keys(p.prices)))].sort((a, b) => Number(a > b) - Number(a < b));
@@ -156,8 +163,9 @@ export class BillingService {
     for (const m of METRICS) usage[m] = await this.usage.current(orgId, m);
     usage.projects = await this.prisma.project.count({ where: { organizationId: orgId } });
     const seatsUsed = await this.entitlements.seatsUsed(orgId);
-    const cat = await this.catalog();
+    const cat = await this.offer();
     const limits = await this.entitlements.limitsFor(o);
+    const own = [ent.plan, next?.plan];
     return {
       enabled: this.enabled, plan: o.plan && { id: o.plan.id, name: o.plan.name, monthlyPriceCents: o.plan.monthlyPriceCents },
       status: o.billingStatus, currentPeriodEnd: o.currentPeriodEnd, cancelAtPeriodEnd: o.cancelAtPeriodEnd,
@@ -167,6 +175,10 @@ export class BillingService {
       // A decrease is effective at the period end: what the organization will have then (null = no change scheduled).
       pendingChange: next && o.retainedUntil && (next.plan !== ent.plan || next.seats !== ent.seats) ? { plan: next.plan, seats: next.seats, effectiveAt: o.retainedUntil } : null,
       period: usagePeriod(), usage, limits: pickLimits(limits),
+      // Projects the organization may have (null = unlimited); `usage.projects` may be above it after a move to a smaller plan.
+      projectLimit: limits.projects ?? null,
+      // Its current or next plan when the public catalog does not list it (no price on sale any more): the Plan tab still shows it.
+      unlistedPlans: cat.plans.filter((p) => own.includes(p.key) && !listed(p)),
       // Quotas at 80 % or more this month (the dashboard banner; the same rule as the quota e-mails).
       alerts: quotaAlerts(usage, limits).map(({ metric, level }) => ({ metric, level })),
       // Extra usage paid with credit points (hosted offer only).
@@ -189,13 +201,13 @@ export class BillingService {
   /**
    * Validates an order against the catalog: a sold plan, a currency the catalog offers, a price for the plan in that currency and,
    * for Enterprise, a seat count of at least MIN_SEATS and at least the current members (a seat is a member of the organization).
-   * Premium is a single, non-seat line: its quantity is always 1.
+   * Starter and Premium are a single, non-seat line: the quantity is always 1.
    */
   private async resolveOrder(orgId: string, input: OrderInput, fallbackCurrency?: string | null): Promise<{ plan: SoldPlan; currency: string; seats: number; price: string }>;
   /** `change`: the price may be missing (null) when the plan has none on sale; the caller may then keep the subscription's own price. */
   private async resolveOrder(orgId: string, input: OrderInput, fallbackCurrency: string | null | undefined, opts: { change: true }): Promise<{ plan: SoldPlan; currency: string; seats: number; price: string | null }>;
   private async resolveOrder(orgId: string, input: OrderInput, fallbackCurrency?: string | null, opts: { change?: boolean } = {}) {
-    if (!isSoldPlan(input.plan)) throw new BadRequestException(`Unknown plan "${String(input.plan)}" (premium or enterprise)`);
+    if (!isSoldPlan(input.plan)) throw new BadRequestException(`Unknown plan "${String(input.plan)}" (${SOLD_PLANS_TEXT})`);
     const plan = input.plan;
     const cat = await this.catalog();
     const currency = (input.currency ?? fallbackCurrency ?? cat.defaultCurrency).toLowerCase();
@@ -302,10 +314,10 @@ export class BillingService {
   /**
    * PATCH /billing/subscription: moves the live subscription to a plan and, for Enterprise, a seat count. Serialized per organization,
    * like the webhook, and decided against what the current period is already paid for (`entitlementsOf`, kept rights included):
-   *  - up to the paid level (Enterprise to Premium, fewer seats, or back up after such a decrease, or an old subscription moving to
+   *  - up to the paid level (a smaller plan, fewer seats, or back up after such a decrease, or an old subscription moving to
    *    the plan it already had): Stripe changes for the next invoice only, with no credit and no charge (`proration_behavior: none`),
    *    and the organization keeps what it paid for until the period end;
-   *  - above the paid level (Premium to Enterprise, more seats than paid): invoiced at once, prorated, and granted only once that
+   *  - above the paid level (a larger plan, more seats than paid): invoiced at once, prorated, and granted only once that
    *    invoice is paid. `pending_if_incomplete` keeps the change pending at Stripe when the card needs a confirmation (3-D Secure) or
    *    is refused: nothing is granted, and the answer is the invoice page where the customer confirms or pays; the webhook grants the
    *    plan when Stripe applies the change, never before. If nobody pays, Stripe drops the change and the subscription stays as it was.
@@ -346,12 +358,15 @@ export class BillingService {
         }
         if (!base && isSoldPlan(product)) base = it; else drop.push(it);
       }
-      // Same plan (seats, resume, keep): the line keeps its own price, even one the operator took off sale, until the plan changes.
-      // Another plan moves the line to the price on sale.
-      const price = base && known.get(base.price.id) === o.plan ? base.price.id : o.price;
-      if (!price) throw new BadRequestException(`Plan "${o.plan}" has no price in ${o.currency}`);
       const haveSeats = base?.quantity ?? 1;
       const paid = entitlementsOf(org);
+      // Price of the plan kept from a decrease, the one this customer paid (null: nothing kept, or rights that came from older lines).
+      const line = { plan: asPlanKey(org.billingPlan), seats: org.billingSeats };
+      const keptPrice = base && planRank(line.plan) < planRank(paid.plan) ? org.retainedPriceId : null;
+      // Same plan (seats, resume, keep): the line keeps its own price, even one the operator took off sale, until the plan changes. Back
+      // to the kept plan: the price it was paid at. Another plan moves the line to the price on sale.
+      const price = base && known.get(base.price.id) === o.plan ? base.price.id : keptPrice && o.plan === paid.plan ? keptPrice : o.price;
+      if (!price) throw new BadRequestException(`Plan "${o.plan}" has no price in ${o.currency}`);
       const grow = exceedsPaid(paid, o.plan, o.seats);
       const target: Record<string, unknown>[] = [];
       if (!base) target.push({ price, quantity: o.seats });
@@ -363,12 +378,15 @@ export class BillingService {
         }
         return { applied: await this.apply(tx, cfg, org.id, subId), synced };
       }
-      // Rights kept from a decrease are above the plan line (Enterprise kept, Premium or fewer seats scheduled): put the line back to
-      // them first, without charge, so that the prorated invoice credits what was paid for this period.
-      const line = { plan: asPlanKey(org.billingPlan), seats: org.billingSeats };
-      const restore = !!base && o.plan === 'enterprise' && paid.plan === 'enterprise' && paid.seats !== null
-        && (line.plan !== 'enterprise' || line.seats < paid.seats);
-      if (restore) await stripeRequest(cfg, 'POST', path, { items: [{ id: base!.id, price, quantity: paid.seats }], proration_behavior: 'none' }).catch(rethrowStripe);
+      // Rights kept from a decrease are above the plan line (Enterprise kept with a smaller plan or fewer seats scheduled, Premium kept
+      // with Starter scheduled): put the line back to them first, without charge, so that the prorated invoice credits what was paid.
+      // Always at the price that was paid: at the price on sale, a raise since then would credit money nobody received. When that price is
+      // unknown the line is left as it is, and Stripe credits the smaller plan.
+      const keptSeats = paid.plan === 'enterprise' && paid.seats !== null && (line.plan !== 'enterprise' || line.seats < paid.seats);
+      const keptPlan = paid.plan !== 'enterprise' && planRank(line.plan) < planRank(paid.plan);
+      const restorePrice = keptSeats && line.plan === 'enterprise' ? base?.price.id : keptSeats || keptPlan ? keptPrice : null;
+      const restore = !!restorePrice;
+      if (restore) await stripeRequest(cfg, 'POST', path, { items: [{ id: base!.id, price: restorePrice, quantity: keptSeats ? paid.seats : 1 }], proration_behavior: 'none' }).catch(rethrowStripe);
       let res: StripeSubscription;
       try {
         res = await stripeRequest<StripeSubscription>(cfg, 'POST', path, {
@@ -382,6 +400,9 @@ export class BillingService {
           // The payment did not go through: the scheduled decrease must stay as it was.
           await stripeRequest(cfg, 'POST', path, { items: [{ id: base!.id, price: base!.price.id, quantity: haveSeats }], proration_behavior: 'none' })
             .catch((err: unknown) => this.log.error(`subscription ${subId}: the scheduled decrease could not be put back after a failed upgrade: ${(err as Error).message}`));
+          if (e instanceof StripeError && e.status === 402 && keptPlan) {
+            throw new RefusedException(402, 'payment_failed_kept', `Payment failed or needs a card confirmation: ${e.message}. The ${paid.plan} plan is paid until the end of the period: go back to it first, without payment, then upgrade`, { plan: paid.plan });
+          }
           if (e instanceof StripeError && e.status === 402) {
             throw new RefusedException(402, 'payment_failed_seats', `Payment failed or needs a card confirmation: ${e.message}. Seats already paid until the end of the period can be taken back without payment (choose ${paid.seats} seats), then add seats`, { seats: paid.seats ?? 0 });
           }
@@ -486,7 +507,7 @@ export class BillingService {
 
   /**
    * The server is the only authority on plan and seats: whatever the Stripe portal (or the dashboard) did to the lines of a live
-   * subscription is brought back to a valid order. One plan line only (the highest plan), Premium with quantity 1, Enterprise with a
+   * subscription is brought back to a valid order. One plan line only (the highest plan), Starter and Premium with quantity 1, Enterprise with a
    * quantity between max(MIN_SEATS, members) and MAX_SEATS. Corrections change the next invoice only (no proration). Lines of an
    * older offer and unknown prices are left alone, except old lines at quantity 0 (emptied by a paid plan change), which are removed.
    * `sub` is updated in place so the mirror reflects the corrected order. Nothing is sent while a change waits for its payment: any
@@ -547,7 +568,7 @@ export class BillingService {
     const raise = (p: PlanKey) => { if (planRank(p) > planRank(tier)) tier = p; };
     for (const it of sub.items.data) {
       const product = known.get(it.price.id), qty = Math.max(0, it.quantity ?? 1);
-      if (product === 'premium') { if (qty > 0) raise('premium'); }
+      if (product === 'starter' || product === 'premium') { if (qty > 0) raise(product); }
       else if (product === 'enterprise') { if (qty > 0) { raise('enterprise'); seats += qty; } }
       else if (product === LEGACY_PROJECT_PRODUCT) { if (qty > 0) raise('premium'); }
       else if (product && isModuleKey(product)) { if (qty > 0) raise(LEGACY_PREMIUM_MODULES.includes(product) ? 'premium' : 'enterprise'); }
@@ -564,17 +585,21 @@ export class BillingService {
     const periodEndAt = periodEnd ? new Date(periodEnd * 1000) : null;
     const nextPlan: PlanKey = paid ? tier : 'free';
     const nextSeats = nextPlan === 'enterprise' ? seats : 0;
-    // Decrease (Enterprise to Premium, fewer seats) while paid: effective at the period end, the organization keeps what it paid for until then.
+    // The price of the plan line (null when the plan comes from the lines of an older offer: no single price stands for it).
+    const nextPrice = (paid && sub.items.data.find((it) => known.get(it.price.id) === nextPlan && (it.quantity ?? 1) > 0)?.price.id) || null;
+    // Decrease (a smaller plan, fewer seats) while paid: effective at the period end, the organization keeps what it paid for until then.
     const before = entitlementsOf(org);
+    const keptRunning = planRank(before.plan) > planRank(asPlanKey(org.billingPlan)); // a decrease was already scheduled: its price stays
     const seatsDown = before.plan === 'enterprise' && nextPlan === 'enterprise' && nextSeats > 0 && (before.seats === null || before.seats > nextSeats);
     const decrease = paid && !!periodEndAt && periodEndAt.getTime() > Date.now() && (planRank(before.plan) > planRank(nextPlan) || seatsDown);
     await tx.organization.update({
       where: { id: org.id },
       data: {
         planId, stripeSubscriptionId: sub.id, billingStatus: sub.status, cancelAtPeriodEnd: sub.cancel_at_period_end, currentPeriodEnd: periodEndAt,
-        billingPlan: nextPlan, billingSeats: nextSeats, billingCurrency: sub.currency?.toLowerCase() ?? org.billingCurrency,
+        billingPlan: nextPlan, billingSeats: nextSeats, billingPriceId: nextPrice, billingCurrency: sub.currency?.toLowerCase() ?? org.billingCurrency,
         // A retention already running keeps its deadline (the end of the period paid for): a later event never stretches it.
         retainedPlan: decrease ? before.plan : null, retainedSeats: decrease ? before.seats ?? 0 : 0, retainedUntil: decrease ? retainedDeadline(org.retainedUntil, periodEndAt!) : null,
+        retainedPriceId: decrease ? (keptRunning ? org.retainedPriceId : org.billingPriceId) : null,
       },
     });
     const changed = planId !== org.planId || sub.status !== org.billingStatus || nextPlan !== org.billingPlan || nextSeats !== org.billingSeats;
@@ -582,6 +607,9 @@ export class BillingService {
     return { orgId: org.id, subId: sub.id, changed, meta: { status: sub.status, planId, billingPlan: nextPlan, seats: nextSeats }, sub };
   }
 }
+
+/** Shown by the public catalog: every plan, except the ones that wait for a price on sale. */
+const listed = (p: { key: PlanKey; prices: object }) => !HIDDEN_WITHOUT_PRICE.has(p.key) || Object.keys(p.prices).length > 0;
 
 /**
  * Stripe refused to create a payment page: a setup problem of the seller's Stripe account (Stripe Tax switched on here but not set up in

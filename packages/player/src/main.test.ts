@@ -53,6 +53,20 @@ function load(touchesByChunk: Record<number, number[]>) {
   return { answer };
 }
 
+describe('player: size of the recorded window', () => {
+  const sizes = () => sent.filter((m) => m.type === 'pageSize').map((m) => [m.width, m.height]);
+  it('is told once per recording, with the first chunk that carries it', () => {
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    expect(sizes()).toEqual([]);
+    post({ type: 'chunk', seq: 0, data: framesChunk(0, []) });
+    post({ type: 'chunk', seq: 1, data: framesChunk(1, []) });
+    expect(sizes()).toEqual([[100, 200]]);
+    post({ type: 'load', mode: 'frames', meta: { totalChunks: N, chunks: index } });
+    post({ type: 'chunk', seq: 0, data: framesChunk(0, []) });
+    expect(sizes()).toEqual([[100, 200], [100, 200]]);
+  });
+});
+
 describe('player: inactivity skipping', () => {
   it('jumps over a long idle stretch to just before the next interaction, then keeps playing', () => {
     const { answer } = load({ ...busy(3, N - 1), 0: [1000], 2: [25_000, 27_000, 29_000] }); // idle from 1 s to 25 s, all loaded

@@ -1,5 +1,6 @@
 import { FROM_EVENTS, UID, avoidNestedLoops, join, propFilterSql, raw, sql, whereSql, type PropFilter, type Run, type Scope, type Sql } from './common.js';
 import { checkSteps, seCte, strictChain, type StepSpec } from './funnel.js';
+import { revenueOutcomes, type RevenueOutcomes, type RevenueSpec } from './revenue.js';
 
 export type CohortRule =
   | { type: 'person'; key: string; op: PropFilter['op']; value?: unknown }
@@ -30,6 +31,27 @@ export async function cohortUids(run: Run, s: Scope, d: CohortDefinition, limit:
 
 // ---------- experiments ----------
 
+/** People seen in the period, how many did the goal event (0 without one), and the first event of the period. */
+export interface GoalReach { people: number; converted: number; firstAt: Date | null }
+export interface ReachSpec { from: Date; to: Date; environment?: string; event?: string; properties?: PropFilter[] }
+
+export async function goalReach(run: Run, s: Scope, q: ReachSpec): Promise<GoalReach> {
+  const f = { from: q.from, to: q.to, environment: q.environment };
+  const goal = q.event
+    ? sql`SELECT DISTINCT e.distinct_id AS did FROM events e WHERE ${whereSql(s, f, [sql`e.name = ${q.event}::text`, ...(q.properties ?? []).map(propFilterSql)])}`
+    : sql`SELECT NULL::text AS did WHERE false`;
+  await avoidNestedLoops(run);
+  // Raw ids first (index-only scan), then the unified id, as for the people affected by an error.
+  const [r] = await run<{ people: number; converted: number; first_at: Date | null }>(sql`
+    WITH seen AS (SELECT e.distinct_id AS did, min(e.ts) AS t FROM events e WHERE ${whereSql(s, f)} GROUP BY 1),
+    goal AS (${goal}),
+    u AS (SELECT COALESCE(il.distinct_id, seen.did) AS uid, min(seen.t) AS t, bool_or(goal.did IS NOT NULL) AS hit
+      FROM seen LEFT JOIN goal ON goal.did = seen.did LEFT JOIN identity_links il ON il.project_id = ${s.projectId}::uuid AND il.anonymous_id = seen.did
+      GROUP BY 1)
+    SELECT count(*)::int AS people, count(*) FILTER (WHERE hit)::int AS converted, min(t) AS first_at FROM u`);
+  return { people: Number(r.people), converted: Number(r.converted), firstAt: r.first_at };
+}
+
 export type ExperimentGoal =
   | { kind: 'event'; event: string; properties?: PropFilter[] }
   | { kind: 'funnel'; steps: StepSpec[] };
@@ -45,7 +67,7 @@ export interface ExposureSpec {
 export interface VariantOutcome { variant: string; exposed: number; converted: number }
 
 /** First `$feature_flag_called` per user = exposure. Users who saw several variants are left out (they pollute both arms). */
-const expoCte = (s: Scope, q: ExposureSpec): Sql => sql`expo AS MATERIALIZED (
+const expoCte = (s: Scope, q: Omit<ExposureSpec, 'goal'>): Sql => sql`expo AS MATERIALIZED (
   SELECT uid, (array_agg(v ORDER BY ts))[1] AS variant, min(ts) AS t0 FROM (
     SELECT ${UID} AS uid, e.ts, COALESCE(e.props ->> 'variant', e.props ->> 'enabled') AS v
     FROM ${FROM_EVENTS}
@@ -77,4 +99,10 @@ export async function exposureOutcomes(run: Run, s: Scope, q: ExposureSpec): Pro
   await avoidNestedLoops(run);
   const rows = await run<VariantOutcome>(body);
   return rows.map((r) => ({ variant: r.variant, exposed: Number(r.exposed), converted: Number(r.converted) })).sort((a, b) => a.variant.localeCompare(b.variant));
+}
+
+/** Revenue goal: what each exposed person bought after the exposure (inside the window when there is one), per variant. */
+export async function exposureRevenue(run: Run, s: Scope, q: Omit<ExposureSpec, 'goal'>, r: RevenueSpec): Promise<RevenueOutcomes> {
+  await avoidNestedLoops(run);
+  return revenueOutcomes(run, s, { from: q.from, to: q.to, environment: q.environment }, r, expoCte(s, q), q.windowSeconds);
 }

@@ -2,13 +2,19 @@
 import { BadRequestException } from '@nestjs/common';
 import { CONSENT_CATEGORIES, type ConsentCategory } from '@sheeptrack/protocol';
 import { isObject as isObj } from '../ingest/ingest.lib.js';
+import { OTHER_NOTES, OTHER_TEXTS } from './consent.languages.js';
 
 export const CATEGORY_KEYS = CONSENT_CATEGORIES;
 /** 13 months: the longest lifetime the CNIL accepts for an audience-measurement tracker (FR-CMP-04). */
 export const MAX_VALIDITY_DAYS = 395;
+export const MAX_LANGUAGES = 20;
 
 export interface BannerText {
   title: string; body: string; accept_all: string; reject_all: string; customize: string; save: string; manage: string;
+  /** Label of the banner's own "refuse the exempt measurement too" control (optional: a default is served when exempt measurement is on). */
+  refuse_measurement?: string;
+  /** Set by the editor on languages other than French and English: fingerprint of the French and English texts it was written from. */
+  based_on?: string;
   categories: Partial<Record<ConsentCategory, { label: string; description: string }>>;
 }
 export interface ConsentSettings {
@@ -26,38 +32,97 @@ export const DEFAULT_CATEGORIES: ConsentContent['categories'] = [
   { key: 'personalization', required: false }, { key: 'marketing', required: false },
 ];
 
+/**
+ * Longest event retention for a project with exempt measurement on (CNIL audience measurement criteria: data kept 25 months at most).
+ * A longer one already saved is kept (never shortened behind the owner's back): the dashboard warns, and only a change above it is refused.
+ */
+export const EXEMPT_MAX_EVENTS_DAYS = 760;
+
+/** Whether the latest published consent config turns exempt measurement on (banner shown or switched off). */
+export const exemptOn = (row: { settings: unknown } | null | undefined) => isObj(row?.settings) && row.settings.exempt_analytics === true;
+
+/** Replaced by the validity of the choice, in days, when the banner is served (texts written before it keep their own wording). */
+export const DAYS_TOKEN = '{days}';
+
 // "Tout refuser" sits at the same level as "Tout accepter"; silence and scrolling count as refusal; the choice can be
-// changed at any time (CNIL guidance, FR-CMP-03/06/07).
+// changed at any time (CNIL guidance, FR-CMP-03/06/07). Replay is named in plain words on the first level (CNIL, rejeu de session, 2026).
 export const DEFAULT_TEXTS: Record<string, BannerText> = {
   fr: {
     title: 'Votre vie privée, votre choix',
-    body: 'Nous utilisons des traceurs pour mesurer l’audience de ce site, enregistrer des sessions pour corriger des problèmes et personnaliser votre expérience. '
+    body: 'Avec votre accord, nous mesurons l’audience de ce site, nous enregistrons votre navigation pour la rejouer et corriger les problèmes, et nous personnalisons votre expérience. '
       + 'Vous pouvez accepter ou refuser chaque catégorie. Sans choix de votre part, aucun traceur facultatif n’est déposé. '
-      + 'Votre choix est conservé 6 mois et vous pouvez le modifier ou le retirer à tout moment via « Gérer mes cookies ».',
+      + `Votre choix est conservé ${DAYS_TOKEN} jours et vous pouvez le modifier ou le retirer à tout moment via « Gérer mes cookies ».`,
     accept_all: 'Tout accepter', reject_all: 'Tout refuser', customize: 'Personnaliser', save: 'Enregistrer mes choix', manage: 'Gérer mes cookies',
+    refuse_measurement: 'Refuser aussi la mesure d’audience',
     categories: {
       necessary: { label: 'Strictement nécessaires', description: 'Indispensables au fonctionnement du site. Ils ne peuvent pas être désactivés.' },
       analytics: { label: 'Mesure d’audience', description: 'Nous aident à comprendre comment le site est utilisé (pages vues, parcours).' },
-      replay: { label: 'Relecture de sessions', description: 'Enregistre votre navigation, avec masquage des champs de saisie, pour identifier les difficultés rencontrées.' },
+      replay: { label: 'Relecture de sessions', description: 'Enregistre vos actions et les pages affichées pour les rejouer, identifier les difficultés rencontrées et améliorer le site. Les champs de saisie sont masqués.' },
       personalization: { label: 'Personnalisation', description: 'Vous reconnaît d’une visite à l’autre pour adapter les fonctionnalités qui vous sont proposées.' },
       marketing: { label: 'Marketing', description: 'Permet de mesurer l’efficacité de nos campagnes et de vous proposer des contenus adaptés.' },
     },
   },
   en: {
     title: 'Your privacy, your choice',
-    body: 'We use trackers to measure the audience of this site, record sessions to fix problems and personalise your experience. '
+    body: 'With your consent, we measure the audience of this site, record your browsing so we can replay it and fix problems, and personalise your experience. '
       + 'You can accept or refuse each category. If you make no choice, no optional tracker is set. '
-      + 'Your choice is kept for 6 months and you can change or withdraw it at any time with “Manage my cookies”.',
+      + `Your choice is kept for ${DAYS_TOKEN} days and you can change or withdraw it at any time with “Manage my cookies”.`,
     accept_all: 'Accept all', reject_all: 'Reject all', customize: 'Customise', save: 'Save my choices', manage: 'Manage my cookies',
+    refuse_measurement: 'Also refuse audience measurement',
     categories: {
       necessary: { label: 'Strictly necessary', description: 'Required for the site to work. They cannot be switched off.' },
       analytics: { label: 'Audience measurement', description: 'Help us understand how the site is used (page views, journeys).' },
-      replay: { label: 'Session replay', description: 'Records your browsing, with form fields masked, to identify the difficulties you meet.' },
+      replay: { label: 'Session replay', description: 'Records your actions and the pages displayed to replay them, identify the difficulties you meet and improve the site. Form fields are masked.' },
       personalization: { label: 'Personalisation', description: 'Recognises you between visits to adapt the features offered to you.' },
       marketing: { label: 'Marketing', description: 'Measures the effectiveness of our campaigns and offers you relevant content.' },
     },
   },
 };
+
+/**
+ * Added to the message of the banner when the project turns on exempt measurement: it goes on after "Reject all", and the banner
+ * must say so. Not stored: a banner saved before the option was turned on becomes truthful too. Languages without their own get the English one.
+ */
+export const EXEMPT_NOTE: Record<string, string> = {
+  ...OTHER_NOTES,
+  fr: 'Une mesure d’audience limitée fonctionne sans votre accord et continue si vous refusez : pages vues, clics et défilement, sans rien écrire dans votre navigateur et sans enregistrer votre navigation. Vous pouvez la refuser aussi.',
+  en: 'A limited audience measurement runs without your consent and continues if you refuse: pages viewed, clicks and scrolling, without writing anything in your browser or recording your browsing. You can refuse it too.',
+};
+
+/** Sentences of the default replay description that stop being true when the project records form fields as typed. */
+const MASK_SENTENCES = [
+  ' Les champs de saisie sont masqués.', ' Form fields are masked.', ' Eingabefelder werden maskiert.', ' Los campos de formulario se ocultan.',
+  ' I campi dei moduli sono mascherati.', ' Formuliervelden worden afgeschermd.', ' Os campos de formulário são ocultados.', ' Pola formularzy są maskowane.',
+];
+
+/** Every ready-made text: the French and English defaults, then the languages the editor can add. */
+export const readyTexts = (): Record<string, BannerText> => structuredClone({ ...DEFAULT_TEXTS, ...OTHER_TEXTS });
+
+/**
+ * The texts as the SDK shows them: {days} replaced by the validity, and with exempt measurement on, the note above and a label for
+ * the banner's own refusal control. Stored texts that are not the expected shape are passed through as they are.
+ */
+export function servedTexts(texts: unknown, s: { exempt_analytics?: boolean; validity_days?: number }, maskInputs = true): Record<string, unknown> {
+  if (!isObj(texts)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [lang, raw] of Object.entries(texts)) {
+    if (!isObj(raw)) { out[lang] = raw; continue; }
+    const t: Record<string, unknown> = { ...raw }, base = lang.slice(0, 2);
+    delete t.based_on; // editor bookkeeping, of no use to a visitor
+    if (typeof t.body === 'string') {
+      const body = t.body.replaceAll(DAYS_TOKEN, String(s.validity_days ?? DEFAULT_SETTINGS.validity_days)), note = EXEMPT_NOTE[base] ?? EXEMPT_NOTE.en;
+      t.body = s.exempt_analytics && !body.includes(note) ? `${body} ${note}` : body;
+    }
+    const replay = isObj(t.categories) && isObj(t.categories.replay) ? t.categories.replay : null;
+    if (!maskInputs && replay && typeof replay.description === 'string') {
+      const description = MASK_SENTENCES.reduce((d, m) => d.replace(m, ''), replay.description);
+      t.categories = { ...(t.categories as object), replay: { ...replay, description } };
+    }
+    if (s.exempt_analytics && !(typeof t.refuse_measurement === 'string' && t.refuse_measurement.trim())) t.refuse_measurement = (DEFAULT_TEXTS[base] ?? OTHER_TEXTS[base] ?? DEFAULT_TEXTS.en).refuse_measurement;
+    out[lang] = t;
+  }
+  return out;
+}
 
 /** Shown everywhere: a visitor who sees no banner cannot accept, so would never have a replay. Projects keep the regions they published. */
 export const DEFAULT_SETTINGS: ConsentSettings = { enabled: true, exempt_analytics: false, respect_gpc: true, validity_days: 180, regions: 'always', style: {} };
@@ -121,10 +186,13 @@ export function normalizeContent(input: { categories?: unknown; texts?: unknown;
   for (const lang of ['fr', 'en']) if (!isObj(texts[lang])) throw bad(`texts.${lang} is required (French and English at minimum)`);
   const outTexts: Record<string, BannerText> = {};
   for (const [lang, raw] of Object.entries(texts)) {
-    if (!/^[a-z]{2}(-[A-Za-z]{2})?$/.test(lang) || Object.keys(texts).length > 20) throw bad(`texts: invalid language "${lang}"`);
+    if (Object.keys(texts).length > MAX_LANGUAGES) throw bad(`texts: at most ${MAX_LANGUAGES} languages`);
+    if (!/^[a-z]{2}(-[A-Za-z]{2})?$/.test(lang)) throw bad(`texts: invalid language "${lang}"`);
     if (!isObj(raw)) throw bad(`texts.${lang} must be an object`);
     const t = {} as BannerText;
     for (const f of TEXT_FIELDS) t[f] = str(raw[f], f === 'body' ? 3000 : 200, `texts.${lang}.${f}`);
+    if (raw.refuse_measurement !== undefined && raw.refuse_measurement !== '') t.refuse_measurement = str(raw.refuse_measurement, 200, `texts.${lang}.refuse_measurement`);
+    if (typeof raw.based_on === 'string' && /^[a-z0-9]{1,32}$/.test(raw.based_on)) t.based_on = raw.based_on;
     t.categories = {};
     const rc = isObj(raw.categories) ? raw.categories : {};
     for (const c of cats) {

@@ -22,7 +22,8 @@ export interface BannerArgs {
   cfg: ConsentCfg;
   /** Current choices when reopened through consent.open(). */
   current: Choices | null;
-  onChoice(c: Choices): void;
+  /** x: the visitor also refused the exempt measurement (the banner's own control). */
+  onChoice(c: Choices, x?: boolean): void;
   /** Banner removed, with or without a choice (Escape = no choice recorded). */
   onClose(): void;
 }

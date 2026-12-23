@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { RevenueSettingDto } from '../analytics/dto.js';
 import { API_KEY_SCOPES } from '../auth/scopes.js';
 import { IsTimeZone } from '../core/timezone.js';
 import { ROLES, type RoleName } from '../orgs/dto.js';
@@ -12,7 +14,7 @@ export class RotatePublicKeyDto {
 }
 
 
-/** Optional, but not nullable: `IsOptional` also lets `null` through, which the required columns refuse (a 500). Only replayQuotaMonth takes null (= no quota). */
+/** Optional, but not nullable: `IsOptional` also lets `null` through, which the required columns refuse (a 500). Only replayQuotaMonth (= no quota) and revenue (= not set up) take null. */
 const Optional = () => ValidateIf((_o: unknown, v: unknown) => v !== undefined);
 
 export class ProjectFieldsDto {
@@ -25,11 +27,13 @@ export class ProjectFieldsDto {
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) eventSampleRate?: number;
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) sessionSampleRate?: number;
   @ApiPropertyOptional() @Optional() @IsNumber() @Min(0) @Max(1) replaySampleRate?: number;
-  @ApiPropertyOptional() @Optional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
+  @ApiPropertyOptional({ description: 'Days of events kept, 1 to 3650. With exempt measurement on, a change above 760 days is refused (a longer duration already saved is kept)' }) @Optional() @IsInt() @Min(1) @Max(3650) retentionEventsDays?: number;
   @ApiPropertyOptional({ description: 'Days of replay kept, 1 to 90. Longer needs the extended_replay module (see the extended-replay route)' }) @Optional() @IsInt() @Min(1) @Max(BASE_REPLAY_MAX_DAYS) retentionReplayDays?: number;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(2_147_483_647) replayQuotaMonth?: number | null;
   @ApiPropertyOptional({ type: 'object', additionalProperties: true, description: 'RemoteConfig.replay overrides { replay: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes } }' })
   @Optional() @IsObject() @HasValidMaskSelectors() settings?: Record<string, unknown>;
+  @ApiPropertyOptional({ type: RevenueSettingDto, nullable: true, description: 'Purchase event, amount and currency used for the revenue figures; null = not set up' })
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => RevenueSettingDto) revenue?: RevenueSettingDto | null;
 }
 
 export class CreateProjectDto extends ProjectFieldsDto {

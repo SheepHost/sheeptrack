@@ -44,7 +44,7 @@ export const PREMIUM_MODULES = [
   'scim',
 ] as const;
 export type PremiumModule = (typeof PREMIUM_MODULES)[number];
-export type PlanKey = 'free' | 'premium' | 'enterprise';
+export type PlanKey = 'free' | 'starter' | 'premium' | 'enterprise';
 export type SoldPlan = Exclude<PlanKey, 'free'>;
 /** A monthly quota at 80 % or more (the rule of the quota e-mails). */
 export interface QuotaAlert { metric: 'events' | 'replay_sessions' | 'replay_bytes'; level: 80 | 100 }
@@ -57,6 +57,10 @@ export interface Billing {
   /** Paid seats (Enterprise); null = no cap. */
   seats?: number | null; members?: number; invitations?: number; minSeats?: number;
   modules?: string[]; currency?: string | null; usage?: Partial<UsageCounters>; limits?: Limits; pendingChange?: PendingChange | null;
+  /** Projects the plan includes; null = no limit, absent on older servers. `usage.projects` may be above it after a move to a smaller plan. */
+  projectLimit?: number | null;
+  /** Its current or next plan when the public catalog no longer lists it (price withdrawn); absent on older servers. */
+  unlistedPlans?: CatalogPlan[];
   /** YYYY-MM of `usage`. */
   period?: string;
   /** Quotas at 80 % or more this month; absent on older servers. */

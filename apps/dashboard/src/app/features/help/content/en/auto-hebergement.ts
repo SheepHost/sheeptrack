@@ -4,8 +4,22 @@ const guide: Guide = {
   slug: 'auto-hebergement',
   category: 'admin',
   title: 'Self-hosting',
-  summary: 'Deploy SheepTrack with Dokploy and Docker, set the important environment variables, schedule backups and monitor the instance.',
+  summary: 'Deploy SheepTrack on your own server, with or without Dokploy: set the important environment variables, schedule backups and monitor the instance.',
   sections: [
+    {
+      id: 'sans-dokploy',
+      title: 'Without Dokploy, on a single server',
+      body: `On a Linux server with Docker, the \`deploy/selfhost\` folder of the repository installs everything: the app, PostgreSQL, the storage for replays and the HTTPS certificates.
+
+You need **two domain names** pointing to the server, for example \`analytics.example.com\` and \`player.analytics.example.com\`. The second one shows replays: with a single domain they stay blank.
+
+- 1. Get the code: \`git clone https://github.com/SheepHost/sheeptrack.git\`, then open the \`sheeptrack/deploy/selfhost\` folder.
+- 2. Run \`./setup.sh analytics.example.com\`: the script creates the \`.env\` file with the secrets. Keep a copy somewhere else.
+- 3. Run \`docker compose up -d --build\`.
+- 4. Create your account right away at \`https://analytics.example.com/signup\`.
+
+Backups stay on the same server until you send them elsewhere. The memory and disk to plan for, backups and updates are described in \`docs/self-hosting.md\`. The rest of this page describes the installation with Dokploy.`,
+    },
     {
       id: 'preparer',
       title: 'Architecture and preparation',

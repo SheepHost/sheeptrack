@@ -19,7 +19,7 @@ La page [Tendances](/trends) a sa propre entrée dans la barre latérale, groupe
     {
       id: 'events',
       title: 'Explorer les événements',
-      body: `1. Ouvrez [Événements](/events). La liste respecte la période, l'environnement et la version choisis en haut de page (7 derniers jours par défaut).
+      body: `1. Ouvrez [Événements](/events). La liste respecte la période, l'environnement, la version et la [cohorte](/help/cohortes) choisis en haut de page (7 derniers jours par défaut).
 2. Remplissez un ou plusieurs champs : **Nom d'événement**, **Utilisateur**, **Session**. Les noms se complètent avec les événements des 7 derniers jours.
 3. Pour filtrer sur une propriété, choisissez la propriété, un opérateur (**est**, **n'est pas**, **contient**, **est définie**, **n'est pas définie**) et une valeur, puis « Ajouter le filtre ». Les filtres se cumulent.
 4. Cliquez sur « Appliquer ». La liste se charge par pages de 50 ; « Charger la suite » affiche les suivantes.

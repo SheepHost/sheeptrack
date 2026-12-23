@@ -1,6 +1,7 @@
 # Installing on Dokploy
 
 Goal: a working `https://analytics.example.com` instance in under 15 minutes.
+Without Dokploy, on a plain server with Docker, follow [self-hosting.md](self-hosting.md) instead. It also gives the memory and disk to plan for.
 Reference: the "Deployment and operations" section of [specification.md](specification.md) and SEC-12.
 
 ## 1. Object storage (O5)
@@ -49,6 +50,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `EXPORT_CONCURRENCY` | no | data exports running at the same time (default 2); each holds a database connection for up to 10 minutes |
 | `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_ADVANCED_RETENTION_DAYS` | no | days the audit log is kept: 365 for everyone, 1825 for organizations with the `audit_log_advanced` module. `0` keeps entries forever |
 | `OPERATOR_EMAILS` | no | instance operators (plans, organizations, support); verified email required |
+| `LEGAL_DIR` | no | `multi` mode: folder of the contract texts (`dpa.fr.md`, `dpa.en.md`, `subprocessors.json`), default: the drafts shipped with the server. Mount your own files there. See docs/ops.md "Data processing agreement" |
 | `METRICS_TOKEN` | no | Bearer token for `/metrics`; empty = internal network only |
 | `REQUIRE_EMAIL_VERIFICATION`, `SIGNUP_RATE_PER_HOUR`, `ORG_DELETION_GRACE_DAYS`, `DEFAULT_PLAN` | no | `multi` mode: default to `true`, 5, 14, no plan |
 | `ANTHROPIC_API_KEY` | no | AI session summaries (module `ai_replay`): one Anthropic key for the whole instance (Claude Console). Empty = the summary tab says "not configured". The monthly limit per organization is set in *Administration > AI summaries*. `ANTHROPIC_BASE_URL` only for a gateway or proxy. See docs/ops.md "AI session summaries" |

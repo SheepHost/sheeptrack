@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Issue } from '../../core/api-observe';
-import { canTransition, githubFrameLinks, GithubSource, isStatusFilter, parseIssueParams, repoPath, toIssuesQuery, withStatus } from './errors.logic';
+import { groupOccurrences, canTransition, githubFrameLinks, GithubSource, isStatusFilter, parseIssueParams, repoPath, seenSentence, toIssuesQuery, withStatus } from './errors.logic';
+import fr from '../../i18n/fr.json';
 
 const b = { from: new Date('2026-10-01T00:00:00Z'), to: new Date('2026-10-02T00:00:00Z') };
 const issue = { id: 'i', status: 'open', lastVersion: '1.5.0', resolvedVersion: null } as Issue;
@@ -95,5 +96,38 @@ describe('stack frames linked to GitHub (R11)', () => {
     expect(repoPath('webpack://app/./src/a.ts')).toBe('src/a.ts');
     expect(repoPath('src//a.ts')).toBeNull();
     expect(repoPath('data:text/js,1')).toBeNull();
+  });
+});
+
+describe('groupOccurrences', () => {
+  const occ = (id: string, stack: string | null, over: object = {}) => ({ id, ts: '2026-12-22T10:00:00Z', distinctId: null, sessionId: null, release: null, message: 'boom', stack, stackResolved: null, url: null, ...over });
+  it('writes the same failure once and keeps the order', () => {
+    const g = groupOccurrences([occ('1', 'a'), occ('2', 'b'), occ('3', 'a'), occ('4', 'a', { message: 'other' })]);
+    expect(g.map((x) => [x.first.id, x.shown.length])).toEqual([['1', 2], ['2', 1], ['4', 1]]);
+  });
+  it('folds the rest after three rows, but never a single row', () => {
+    const many = (n: number) => groupOccurrences(Array.from({ length: n }, (_, i) => occ(String(i), 'a')))[0];
+    expect([many(4).shown.length, many(4).more.length]).toEqual([4, 0]);
+    expect([many(5).shown.length, many(5).more.length]).toEqual([3, 2]);
+  });
+  it('groups by the readable stack when there is one, and takes a missing stack', () => {
+    expect(groupOccurrences([occ('1', 'min:1', { stackResolved: 'src/a.ts:3' }), occ('2', 'min:9', { stackResolved: 'src/a.ts:3' })])).toHaveLength(1);
+    expect(groupOccurrences([occ('1', null), occ('2', null)])).toHaveLength(1);
+    expect(groupOccurrences([])).toEqual([]);
+  });
+});
+
+describe('what the visitor saw', () => {
+  it('accepts the sort by people from the URL', () => {
+    expect(parseIssueParams({ sort: 'people' }).sort).toBe('people');
+  });
+  it('has a sentence for every case the server can send', () => {
+    const cases = [
+      ...(['blocked', 'repeated', 'click'] as const).flatMap((kind) => [{ kind, button: true }, { kind, button: false }]),
+      { kind: 'request' as const, status: 500, path: '/pay', afterClick: false },
+      { kind: 'request' as const, status: 404, path: '/pay', afterClick: true },
+    ];
+    for (const c of cases) expect((fr as Record<string, string>)[seenSentence(c).key], JSON.stringify(c)).toBeTruthy();
+    expect(seenSentence(cases[6])).toEqual({ key: 'errors.seen.request', params: { status: 500, path: '/pay' } });
   });
 });

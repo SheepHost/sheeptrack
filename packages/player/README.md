@@ -53,7 +53,7 @@ Player to parent (`targetOrigin` is `*`: an opaque origin cannot know the parent
 | `markerClick` | `marker` |
 | `needChunk` | `seq`: first undelivered chunk; sent after `load` (0), when playback stalls, or on a seek past the loaded data. Answer with `chunk`. |
 | `labels` | `items: {t, text}[]`: text of the clicked elements in the chunks loaded so far, plain and at most 80 characters. `text` is `''` for a click on something without a text |
-| `pageSize` | `width`, `height`: recorded document size in CSS px (`page` view). The player measures again every 250 ms for about 5 s after the first chunk, a seek or a switch to `page` view, and sends `pageSize` again when the size changes within that window (images, fonts); a change after it is not reported. The parent gives the frame these proportions. |
+| `pageSize` | `width`, `height` in CSS px. `player` view: size of the recorded window when the recording starts, sent once per `load`, so the parent can give the frame the same proportions (the controls take 86 px more in height). `page` view: size of the recorded document. The player measures again every 250 ms for about 5 s after the first chunk, a seek or a switch to `page` view, and sends `pageSize` again when the size changes within that window (images, fonts); a change after it is not reported. The parent gives the frame these proportions. |
 
 Frames mode (Android/Flutter): `touch` events need `data.x`, `data.y` in the frame pixel space (`w` x `h`), optional `data.action` (`down`/`tap` add a click marker). Frame `mime` must be `image/webp` or `image/jpeg` and `data` strict base64, otherwise the frame is dropped.
 

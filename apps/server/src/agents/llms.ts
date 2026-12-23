@@ -128,9 +128,9 @@ Page views, clicks, errors, failed requests, web vitals, rage/dead clicks are ca
 calls for them. HTML attributes: \`data-pt-event="name"\` (track a click without code), \`data-pt-mask\` (mask text in replay),
 \`data-pt-block\` (hide an element from replay). Mask or block every element showing personal data.
 
-Consent banner (shown by the SDK when a banner is published in the dashboard). Everything below needs @sheeptrack/web >= 0.2.0 (the exempt measurement after a refusal needs >= 0.5.0);
+Consent banner (shown by the SDK when a banner is published in the dashboard). Everything below needs @sheeptrack/web >= 0.2.0 (the strict exempt measurement needs a version after 0.10.x);
 0.1.0 only has optIn, optOut, consent.open and data-pt-category. Check the installed version in package.json and upgrade if older than ${sdkVersion === 'latest' ? 'the latest one' : sdkVersion}.
-- With the "exempt from consent" setting on, anonymous in-memory measurement goes on after a refusal (needs >= 0.5.0; before, a refusal stopped it), unless the browser sends GPC or Do Not Track. Replay and identify still need consent.
+- With the "exempt from consent" setting on, a strict anonymous measurement runs in memory until the visitor accepts audience measurement, and goes on after a refusal, unless the browser sends GPC or Do Not Track or the visitor refuses it too (\`SheepTrack.optOut()\`, or the banner's own small control). Strict means page views, clicks and scroll depth only: no custom events (track, data-pt-event), errors, console, network, web vitals, replay or identify, flags give their default, no campaign parameters, referrer cut to its site. Custom events sent before consent are dropped, not sent later.
 - Withdrawal must stay possible at any time. Once a choice exists the SDK shows a small floating "Manage my cookies" button;
   replace it with a link in the site footer carrying \`data-pt-consent-open\` (\`<a href="#" data-pt-consent-open>Manage my cookies</a>\`),
   which reopens the preferences without code and hides the floating button. Never pre-accept, auto-accept or hide the banner.

@@ -450,6 +450,15 @@ function frame(now: number) {
 }
 
 const reportPage = (width: number, height: number) => send({ type: 'pageSize', width, height });
+/** Player view: the size of the recorded window, once per recording, so the dashboard gives the frame its proportions. */
+let sized = false;
+function reportWindow() {
+  if (sized || pageView || !engine) return;
+  const { w, h } = contextAt(engine.context(), 0);
+  if (!w || !h) return;
+  sized = true;
+  reportPage(w, h);
+}
 
 // ---- inbound messages ----
 /** A message that is not part of the contract (newer dashboard, typo) or malformed: said once per type instead of vanishing. */
@@ -478,7 +487,7 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
       segments = []; segNow = -2;
       $('panel').hidden = true; $('panel-btn').hidden = true; $('panel-btn').setAttribute('aria-pressed', 'false');
       markers = []; seen.clear(); pending.clear(); requested.clear(); pendingSeek = undefined; wantPlay = false; resumeAfterSeek = false;
-      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
+      netItems = []; conItems = []; ranges = []; actKey = ''; infoText = ''; sized = false; shownRows = []; actTimes.clear(); actList = []; actEngine = undefined; covered = []; finalCovered = false;
       mode = m.mode; meta = m.meta;
       startEngine(0);
       labels();
@@ -506,7 +515,7 @@ window.addEventListener('message', (e) => { // NOSONAR S2819: the origin is opaq
     case 'network': netItems = m.items; $('panel-btn').hidden = false; renderPanel(); break;
     case 'console': conItems = m.items; $('panel-btn').hidden = false; renderPanel(); break;
   }
-  if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); }
+  if (m.type === 'load' || m.type === 'chunk') { placeMarkers(); reportWindow(); }
 });
 
 labels();

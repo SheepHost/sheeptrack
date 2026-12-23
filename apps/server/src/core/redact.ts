@@ -97,23 +97,57 @@ export const logSerializers = {
   res: (r: { statusCode: number }) => ({ statusCode: r.statusCode }),
 };
 
-/** Redacts every string inside a log argument (objects and errors included). Bounded depth, cycle-safe, never throws. */
-export function redactLogValue(v: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
-  if (typeof v === 'string') return redactText(v);
-  if (v === null || typeof v !== 'object' || depth > 4) return v;
-  if (seen.has(v)) return v;
-  seen.add(v);
+/** Longest string written to a log line. A 2 MB line slows every program that reads the logs. */
+export const MAX_LOG_STRING = 10_000;
+
+/** Redacted first, cut after: a cut in the middle of an email or a token would hide it from the patterns. */
+function redactLogString(s: string): string {
+  const out = redactText(s);
+  return out.length > MAX_LOG_STRING ? `${out.slice(0, MAX_LOG_STRING)}… [${out.length - MAX_LOG_STRING} more characters]` : out;
+}
+
+/**
+ * Redacts every string inside a log argument (objects and errors included). Bounded depth, cycle-safe, never throws.
+ * The parser of request bodies puts the whole body on the error it throws (`body`), and the JSON message quotes a piece of it:
+ * a password in a malformed request must not reach the logs, so neither is kept.
+ */
+export function redactLogValue(v: unknown, depth = 0, seen = new WeakMap<object, unknown>()): unknown {
+  if (typeof v === 'string') return redactLogString(v);
+  if (v === null || typeof v !== 'object') return v;
+  if (seen.has(v)) return seen.get(v);
+  if (depth > 4) return '[nested]';
   if (v instanceof Error) {
     const copy = Object.create(Object.getPrototypeOf(v)) as Error;
+    seen.set(v, copy);
+    const fromBody = Object.hasOwn(v, 'body');
     for (const k of Object.getOwnPropertyNames(v)) {
-      const d = Object.getOwnPropertyDescriptor(v, k)!;
-      if ('value' in d) d.value = k === 'message' || k === 'stack' ? redactText(String(d.value)) : redactLogValue(d.value, depth + 1, seen);
-      Object.defineProperty(copy, k, d);
+      if (k === 'body') continue;
+      const { enumerable } = Object.getOwnPropertyDescriptor(v, k)!;
+      let value: unknown;
+      // Read, not copied: recent versions of V8 make `stack` a getter, which gives nothing on a copy.
+      try { value = (v as unknown as Record<string, unknown>)[k]; } catch { continue; }
+      if (fromBody && k === 'message') value = 'the request body could not be read';
+      else if (fromBody && k === 'stack') value = stackFrames(String(value), v.message);
+      else value = redactLogValue(value, depth + 1, seen);
+      Object.defineProperty(copy, k, { value, enumerable, writable: true, configurable: true });
     }
     return copy;
   }
-  if (Array.isArray(v)) return v.map((x) => redactLogValue(x, depth + 1, seen));
+  if (Array.isArray(v)) {
+    const list: unknown[] = [];
+    seen.set(v, list);
+    for (const x of v) list.push(redactLogValue(x, depth + 1, seen));
+    return list;
+  }
   const out: Record<string, unknown> = {};
+  seen.set(v, out);
   for (const [k, x] of Object.entries(v)) out[k] = redactLogValue(x, depth + 1, seen);
   return out;
+}
+
+/** The "at …" lines of a stack, without the message above them (which may itself hold a line that looks like one). */
+function stackFrames(stack: string, message: string): string {
+  const at = message ? stack.indexOf(message) : -1;
+  const rest = at === -1 ? stack : stack.slice(at + message.length);
+  return redactLogString(rest.split('\n').filter((l) => /^\s+at .+:\d+:\d+\)?$/.test(l)).join('\n'));
 }

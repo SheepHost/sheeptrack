@@ -22,14 +22,14 @@ export class IssuesController {
   constructor(private readonly issues: IssuesService) {}
 
   @NoCapability()
-  @ApiOperation({ summary: 'Filterable list (status, version, period): { items (with replay: latest occurrence in a recorded session, or null), nextCursor }' })
+  @ApiOperation({ summary: 'Filterable list (status, version, period): { items (with people affected and main page over the period, what the last visitor saw, replay: latest occurrence in a recorded session, or null), nextCursor }' })
   @Get()
   list(@Param('projectId') projectId: string, @Query() q: IssuesQuery) {
     return this.issues.list(projectId, q);
   }
 
   @NoCapability()
-  @ApiOperation({ summary: '{ issue, occurrences (stack + stackResolved), sessions (touched by the issue, with errorAt and occurrences) }' })
+  @ApiOperation({ summary: '{ issue, occurrences (stack + stackResolved), sessions (touched by the issue, with errorAt and occurrences), impact (people, occurrences and main pages over the period), seen }' })
   @Get(':issueId')
   async detail(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Param('issueId') issueId: string, @Query() q: IssueDetailQuery) {
     const out = await this.issues.detail(t.orgId!, projectId, issueId, q);

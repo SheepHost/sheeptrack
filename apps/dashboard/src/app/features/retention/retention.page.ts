@@ -51,7 +51,7 @@ import { ProjectGate } from '../observe/project-gate';
             <section class="card matrix" [attr.aria-label]="t('nav.retention')">
               <table>
                 <caption class="sr-only">{{ t('nav.retention') }}</caption>
-                <thead><tr><th scope="col">{{ t('retention.cohort') }}</th><th scope="col" class="num">{{ t('retention.size') }}</th>@for (l of labels(); track $index) { <th scope="col" class="num">{{ l }}</th> }</tr></thead>
+                <thead><tr><th scope="col">{{ t('retention.cohort') }}</th><th scope="col" class="num">{{ t('retention.size') }}</th>@for (l of labels(); track $index) { <th scope="col" class="num col">{{ l }}</th> }</tr></thead>
                 <tbody>
                   <!-- No tabindex on the average row: its tooltip only repeats what the cell already says in text (period from the column header, same
                        percentage), and unlike a cohort's, adds no count. Cohort cells are focusable because their tooltip carries the retained users. -->
@@ -77,7 +77,7 @@ import { ProjectGate } from '../observe/project-gate';
     /* The row headers stay pinned above the coloured cells that scroll under them (td.c is positioned for its tooltip, so it would paint over
        an un-indexed sticky cell); the shadow covers the 2px gaps on both sides. The tooltip (z-index 3, no stacking context on td.c) still wins. */
     th[scope=row] { z-index: 2; box-shadow: -2px 0 0 var(--surface), 2px 0 0 var(--surface); }
-    thead th { color: var(--text-2); font-weight: 560; }
+    thead th { color: var(--text-2); font-weight: 560; } th.col { text-align: center; }
     thead th:first-child { position: sticky; left: 0; z-index: 2; background: var(--surface); text-align: left; box-shadow: -2px 0 0 var(--surface), 2px 0 0 var(--surface); }
     td.c { border-radius: 4px; min-width: 52px; position: relative; text-align: center; }
     td.c:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

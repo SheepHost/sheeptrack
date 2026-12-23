@@ -8,7 +8,7 @@ import { GlobalFilters } from '../../core/filters';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Column, Input, Select, Table } from '../../ui';
 import { LoadError } from '../observe/load-error';
-import { ISSUE_SORTS, STATUS_FILTERS, StatusFilter, parseIssueParams, toIssuesQuery } from './errors.logic';
+import { ISSUE_SORTS, STATUS_FILTERS, StatusFilter, parseIssueParams, seenSentence, toIssuesQuery } from './errors.logic';
 import { everReceived } from '../observe/ever-received';
 import { ProjectGate } from '../observe/project-gate';
 import { HelpLink } from '../help/help-link';
@@ -35,7 +35,13 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
         @if (received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         <ng-template #stCell let-row let-col="col">
           @switch (col.key) {
-            @case ('title') { <strong class="title" [title]="row.title">{{ row.title }}</strong> }
+            @case ('title') {
+              <span class="what">
+                <strong class="title" [title]="row.title">{{ row.title }}</strong>
+                @if (row.seenText) { <span class="seen small">{{ row.seenText }}</span> }
+                @if (row.page) { <span class="where small muted">{{ row.page }}</span> }
+              </span>
+            }
             @case ('status') { <st-badge [tone]="tone(row.status)">{{ t('errors.s.' + row.status) }}</st-badge> }
             @case ('versions') { @if (row.versionList.length) { <span class="vers">@for (v of row.versionList; track v) { <st-badge>{{ v }}</st-badge> }</span> } }
             @case ('firstSeen') { <span class="nw">{{ row.firstSeen }}</span> }
@@ -58,11 +64,15 @@ export const statusTone = (s: string) => (s === 'open' ? 'danger' : s === 'regre
   styles: `
     .page { grid-template-columns: minmax(0, 1fr); }
     .filters { align-items: end; } .search { flex: 1 1 240px; min-width: min(100%, 240px); }
-    .title { display: inline-block; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    .title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* the block sets the width of the column, the title is cut to it: a title sized on its own ran over the status next to it */
+    .what { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; white-space: normal; min-width: 34ch; max-width: 46ch; }
+    .seen { line-height: var(--lh-12); }
+    .where { overflow-wrap: anywhere; }
     /* without the first sighting and the versions (see columns), the title takes what the other columns leave */
-    @container st-table (max-width: 1000px) { .title { max-width: max(34ch, 100cqw - 540px); } }
+    @container st-table (max-width: 1000px) { .what { min-width: 24ch; max-width: max(34ch, 100cqw - 540px); } }
     /* stacked rows (phones): the title may take the whole line */
-    @container st-table (max-width: 560px) { .title { display: block; max-width: 100%; } }
+    @container st-table (max-width: 560px) { .what { min-width: 0; max-width: 100%; } }
     .play { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface-2); color: var(--text); vertical-align: middle; transition: transform var(--dur-fast) var(--ease); }
     .play:hover { transform: scale(1.06); text-decoration: none; }
     @media (pointer: coarse) { .play { width: var(--hit); height: var(--hit); } }
@@ -129,16 +139,25 @@ export class ErrorsPage {
   protected retry(): void { void this.load(this.failedReset); }
 
   protected readonly columns = computed<Column<{ versionList: string[] }>[]>(() => [
-    { key: 'title', label: this.t('errors.col.issue') }, { key: 'status', label: this.t('errors.status') }, { key: 'count', label: this.t('errors.col.count'), num: true },
+    { key: 'title', label: this.t('errors.col.issue') }, { key: 'status', label: this.t('errors.status') },
+    { key: 'people', label: this.t('errors.col.people'), num: true }, { key: 'count', label: this.t('errors.col.count'), num: true },
     // next to the sidebar (1000px of table or less) the first sighting and the versions give way, so last seen and the replay stay in view
     { key: 'firstSeen', label: this.t('errors.col.first'), narrow: 'hide-md' }, { key: 'lastSeen', label: this.t('errors.col.last') },
-    { key: 'versions', label: this.t('errors.col.versions'), value: (r) => r.versionList.join(' '), narrow: 'hide-md' },
+    // no version sent (most websites): no empty column
+    ...(this.rows().some((r) => r.versionList.length) ? [{ key: 'versions', label: this.t('errors.col.versions'), value: (r: { versionList: string[] }) => r.versionList.join(' '), narrow: 'hide-md' as const }] : []),
     { key: 'replay', label: this.t('errors.col.replay') },
   ]);
   protected readonly rows = computed(() => this.data().map((i) => ({
     id: i.id, title: i.title, status: i.status, count: this.i18n.number(Number(i.count)), firstSeen: this.i18n.date(i.firstSeen), lastSeen: this.i18n.date(i.lastSeen), versionList: i.versions.slice(-3),
-    replay: i.replay ?? null,
+    replay: i.replay ?? null, people: i.people === undefined ? '-' : this.i18n.number(i.people), seenText: i.seen ? this.sentence(i.seen) : '', page: this.pageLine(i),
   })));
+  private sentence(s: NonNullable<Issue['seen']>): string { const x = seenSentence(s); return this.t(x.key, x.params); }
+  private pageLine(i: Issue): string {
+    const first = i.pages?.[0];
+    if (!first) return '';
+    const more = (i.pageCount ?? 1) - 1;
+    return more > 0 ? this.t(more === 1 ? 'errors.onPage.one' : 'errors.onPage', { path: first.path, n: more }) : first.path;
+  }
   /** Opens the replay at the moment of the error (`at` = event timestamp, the player starts a little before). */
   protected replayParams = (ts: string) => ({ ...this.global.params(), at: ts });
 

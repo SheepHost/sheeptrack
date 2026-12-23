@@ -1,11 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Issue, Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
 import type { TenantStore } from '../core/tenant-context.js';
 import { SourcemapsService, type MapBudget, type SourcemapFile } from '../sourcemaps/sourcemaps.service.js';
 import type { IssueDetailQuery, IssuesQuery, UpdateIssueDto } from './dto.js';
-import { afterCursor, decodeCursor, encodeCursor } from './issues.cursor.js';
+import { afterCursor, decodeCursor, encodeCursor, type IssueCursor } from './issues.cursor.js';
+import { NO_IMPACT, countPeople, topPages, type ImpactPeriod, type IssuePage } from './issues.impact.js';
+import { seenByIssue } from './issues.seen.js';
 
 /**
  * Distinct stacks de-obfuscated for one issue detail (most recent occurrences first). De-obfuscation runs on the event loop, so a
@@ -13,6 +15,10 @@ import { afterCursor, decodeCursor, encodeCursor } from './issues.cursor.js';
  * Only occurrences that carry a release and a stack count: the others cost nothing and never use up a slot.
  */
 export const MAX_RESOLVED_STACKS = 20;
+
+/** Pages named per issue: in the list, and in the detail. */
+const LIST_PAGES = 1;
+const DETAIL_PAGES = 5;
 
 /** Sessions listed in an issue detail, most recently affected first. */
 const MAX_SESSIONS = 50;
@@ -40,14 +46,47 @@ export class IssuesService {
       // Issues alive during the period. Not `lastSeen` within it: one that went on after a past period would be missing from that period.
       ...(q.from ? { lastSeen: { gte: new Date(q.from) } } : {}),
       ...(q.to ? { firstSeen: { lte: new Date(q.to) } } : {}),
-      ...(cursor ? { AND: [afterCursor(sort, cursor)] } : {}),
     };
-    const rows = await this.prisma.tenant((tx) => tx.issue.findMany({
-      where, orderBy: [{ [sort]: 'desc' } as Prisma.IssueOrderByWithRelationInput, { id: 'desc' }], take: limit + 1,
-    }));
+    const period: ImpactPeriod = { from: q.from, to: q.to, version: q.version };
+    let rows: Issue[];
+    let counts: Map<string, { people: number; occurrences: number }> | undefined;
+    if (sort === 'people') ({ rows, counts } = await this.mostAffecting(projectId, where, period, cursor, limit + 1));
+    else {
+      rows = await this.prisma.tenant((tx) => tx.issue.findMany({
+        where: { ...where, ...(cursor ? { AND: [afterCursor(sort, cursor)] } : {}) },
+        orderBy: [{ [sort]: 'desc' } as Prisma.IssueOrderByWithRelationInput, { id: 'desc' }], take: limit + 1,
+      }));
+    }
     const page = rows.slice(0, limit);
-    const replays = await this.latestReplays(projectId, page);
-    return { items: page.map((i) => ({ ...i, replay: replays.get(i.fingerprint) ?? null })), nextCursor: rows.length > limit ? encodeCursor(sort, rows[limit - 1]) : null };
+    const fingerprints = page.map((i) => i.fingerprint);
+    // Side by side (own connections): each reads the $error events of the page once.
+    const [replays, people, pages, seen] = await Promise.all([
+      this.latestReplays(projectId, page),
+      counts ?? (page.length ? this.prisma.tenant((tx) => countPeople(tx, projectId, period, fingerprints)) : new Map<string, { people: number; occurrences: number }>()),
+      page.length ? this.prisma.tenant((tx) => topPages(tx, projectId, period, fingerprints, LIST_PAGES)) : new Map<string, { pages: IssuePage[]; pageCount: number }>(),
+      this.prisma.tenant((tx) => seenByIssue(tx, projectId, period, page)),
+    ]);
+    const items = page.map((i) => ({
+      ...i, replay: replays.get(i.fingerprint) ?? null, people: people.get(i.fingerprint)?.people ?? 0,
+      pages: pages.get(i.fingerprint)?.pages ?? [], pageCount: pages.get(i.fingerprint)?.pageCount ?? 0, seen: seen.get(i.fingerprint) ?? null,
+    }));
+    return { items, nextCursor: rows.length > limit ? encodeCursor(sort, { ...page[limit - 1], people: items[limit - 1].people }) : null };
+  }
+
+  /**
+   * The list by people affected. The count depends on the period, so it cannot be a column: every error of the period is counted once
+   * (docs/perf.md), then the matching issues are ordered by (people, id) and cut after the cursor.
+   */
+  private async mostAffecting(projectId: string, where: Prisma.IssueWhereInput, period: ImpactPeriod, cursor: IssueCursor | undefined, take: number) {
+    const all = await this.prisma.tenant((tx) => tx.issue.findMany({ where, select: { id: true, fingerprint: true } }));
+    const counts = all.length ? await this.prisma.tenant((tx) => countPeople(tx, projectId, period)) : new Map<string, { people: number; occurrences: number }>();
+    const after = cursor ? { n: Number(cursor.value), id: cursor.id } : null;
+    const ids = all.map((i) => ({ id: i.id, n: counts.get(i.fingerprint)?.people ?? 0 }))
+      .filter((i) => !after || i.n < after.n || (i.n === after.n && i.id < after.id))
+      .sort((a, b) => b.n - a.n || (a.id < b.id ? 1 : -1))
+      .slice(0, take).map((i) => i.id);
+    const found = new Map((await this.prisma.tenant((tx) => tx.issue.findMany({ where: { projectId, id: { in: ids } } }))).map((i) => [i.id, i]));
+    return { rows: ids.flatMap((id) => found.get(id) ?? []), counts };
   }
 
   /**
@@ -125,7 +164,14 @@ export class IssuesService {
       const r = rowsById.get(t.session_id);
       return r ? [{ ...r, errorAt: t.first_ts, occurrences: t.n }] : [];
     });
-    return { issue, occurrences, sessions };
+    const period: ImpactPeriod = { from: q.from, to: q.to, version: q.version };
+    const fp = [issue.fingerprint];
+    const [count, where, seen] = await Promise.all([
+      this.prisma.withOrg(orgId, (tx) => countPeople(tx, projectId, period, fp)).then((m) => m.get(issue.fingerprint)),
+      this.prisma.withOrg(orgId, (tx) => topPages(tx, projectId, period, fp, DETAIL_PAGES)).then((m) => m.get(issue.fingerprint)),
+      this.prisma.withOrg(orgId, (tx) => seenByIssue(tx, projectId, period, [issue])).then((m) => m.get(issue.fingerprint) ?? null),
+    ]);
+    return { issue, occurrences, sessions, impact: { ...NO_IMPACT, ...count, ...where }, seen };
   }
 
   async setStatus(t: TenantStore, projectId: string, id: string, dto: UpdateIssueDto) {

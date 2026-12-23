@@ -28,7 +28,8 @@ const guide: Guide = {
 
 **Propriétaire** : tout ce que fait l'administrateur, plus
 - accorder ou retirer le rôle propriétaire, inviter un propriétaire ;
-- configurer le SSO de l'organisation, exporter l'organisation, demander sa suppression, accorder un accès support ;
+- configurer le SSO de l'organisation, exporter l'organisation, demander sa suppression, accepter le contrat de traitement des données ;
+- donner au support un accès pour une durée limitée, et le retirer ([Organisation](/organization?tab=privacy), onglet **Contrats et confidentialité**) ;
 - souscrire un abonnement et gérer la facturation (si l'instance la propose).
 
 Une organisation garde toujours au moins un propriétaire : le dernier ne peut ni être rétrogradé ni retiré.

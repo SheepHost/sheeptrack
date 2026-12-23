@@ -1,4 +1,5 @@
 import { fmtDuration } from '../observe/format';
+import { JUMP_LEAD_MS } from './player.logic';
 import { FailedRequest, ProblemRow, Source, StoryRow, Target, Visit } from './story.logic';
 
 // Plain sentences for the story, the problems and the journey. Every word comes from fr.json / en.json; the values put in
@@ -23,7 +24,8 @@ export function clickText(t: T, target: Target, label?: string | null): string {
 }
 
 export function requestText(t: T, r: FailedRequest): string {
-  return r.status ? t('sessions.story.requestStatus', { method: r.method, path: r.path, status: r.status }) : t('sessions.story.requestNoAnswer', { method: r.method, path: r.path });
+  const text = r.status ? t('sessions.story.requestStatus', { method: r.method, path: r.path, status: r.status }) : t('sessions.story.requestNoAnswer', { method: r.method, path: r.path });
+  return r.count ? t('sessions.story.times', { text, n: r.count }) : text;
 }
 
 export function eventsText(t: T, names: string[]): string {
@@ -115,3 +117,31 @@ export function seenText(t: T, pct: number | null): string {
 
 /** A position in the visit, m:ss, whole seconds rounded down like the player's clock and progress bar (so a moment reads the same everywhere). */
 export const clock = (ms: number): string => fmtDuration(Math.floor(Math.max(0, ms) / 1000) * 1000);
+
+/** What a support ticket needs to know about a shared replay. `problem.t` is ms from the start of the replay. */
+export interface TicketFacts { url: string; date: string; page: string | null; problem: { text: string; t: number } | null; hasPassword: boolean }
+
+/**
+ * Short text to paste in a support ticket: page, date, first problem found, link. Never the password: when the link has one, the text
+ * says it is sent separately. Recorded values (page, problem) come in through interpolation only.
+ */
+export function ticketText(t: T, f: TicketFacts): string {
+  const lines = [
+    t('sessions.ticket.title'),
+    t('sessions.ticket.page', { page: f.page || t('sessions.ticket.unknown') }),
+    t('sessions.ticket.date', { date: f.date }),
+    f.problem ? t('sessions.ticket.problem', { problem: f.problem.text, time: clock(f.problem.t) }) : t('sessions.ticket.noProblem'),
+    t('sessions.ticket.link', { url: f.url }),
+  ];
+  if (f.hasPassword) lines.push(t('sessions.ticket.password'));
+  return lines.join('\n');
+}
+
+/**
+ * The share URL, opening at `atMs` (whole seconds, player time) when set and past the first second. A `?at=` jump starts JUMP_LEAD_MS
+ * before the moment it names, so the link names the moment that much later: the other person lands on the very second shown here.
+ */
+export function shareUrl(url: string, atMs: number | null): string {
+  if (atMs === null || atMs < 1000) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}at=${Math.floor(atMs / 1000) * 1000 + JUMP_LEAD_MS}`;
+}

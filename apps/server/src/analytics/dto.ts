@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { registerDecorator, ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 import { PROP_OPS, UNITS, propFilterError, type PropOp, type Unit } from './sql/common.js';
+import { isCurrencyCode, type RevenueSpec } from './sql/revenue.js';
 import { MATHS, type MathKind } from './sql/trends.js';
 
 /** The operand must suit the operator of its filter (see propFilterError): required except for set / not_set, a finite number for comparisons. */
@@ -74,11 +75,13 @@ export class FunnelQueryDto extends WithFilters {
   @ApiPropertyOptional({ type: BreakdownDto, description: 'Breakdown by the property of the first step event' }) @IsOptional() @ValidateNested() @Type(() => BreakdownDto) breakdown?: BreakdownDto;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() compare?: boolean;
 }
-export class FunnelDroppedQueryDto extends FunnelQueryDto {
+export class FunnelDropErrorsQueryDto extends FunnelQueryDto {
   @ApiProperty({ description: '1-based step users did not reach (2..n)' }) @IsInt() @Min(2) @Max(10) step: number;
+  @ApiPropertyOptional({ description: 'With a breakdown: only the users of this breakdown value (the group shown in the funnel result)' }) @IsOptional() @IsString() @MaxLength(500) breakdownValue?: string;
+}
+export class FunnelDroppedQueryDto extends FunnelDropErrorsQueryDto {
   @ApiPropertyOptional({ default: 100 }) @IsOptional() @IsInt() @Min(1) @Max(1000) limit?: number;
   @ApiPropertyOptional({ default: 0, maximum: 100000 }) @IsOptional() @IsInt() @Min(0) @Max(100_000) offset?: number;
-  @ApiPropertyOptional({ description: 'With a breakdown: only the users of this breakdown value (the group shown in the funnel result)' }) @IsOptional() @IsString() @MaxLength(500) breakdownValue?: string;
 }
 export class CorrelationQueryDto extends WithFilters {
   @ApiProperty({ type: [StepDto] }) @IsArray() @ArrayMinSize(2) @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => StepDto) steps: StepDto[];
@@ -119,6 +122,31 @@ export class WebQueryDto extends WithFilters {
   @ApiPropertyOptional({ enum: UNITS, default: 'day' }) @IsOptional() @IsIn(UNITS) interval?: Unit;
 }
 
+// ---------- revenue ----------
+/** Exactly one of `currency` and `currencyProperty`, and a code that exists. */
+const IsCurrencyChoice = () => (target: object, propertyName: string) =>
+  registerDecorator({
+    name: 'isCurrencyChoice', target: target.constructor, propertyName,
+    validator: {
+      validate: (_v: unknown, args) => {
+        const { currency, currencyProperty } = args!.object as RevenueSpec;
+        return currencyProperty === undefined ? isCurrencyCode(currency) : currency === undefined;
+      },
+      defaultMessage: () => 'give either currency (an ISO 4217 code such as EUR) or currencyProperty, not both',
+    },
+  });
+/** Which event is a purchase, where its amount is, and in which currency. */
+export class RevenueSettingDto implements RevenueSpec {
+  @ApiProperty({ example: 'purchase', description: 'Event sent for each purchase' }) @IsString() @IsNotEmpty() @MaxLength(200) event: string;
+  @ApiProperty({ example: 'amount', description: 'Property of that event holding the amount: a number, or a string that is one ("19.90"). Anything else is ignored; a negative amount is a refund' }) @IsString() @Length(1, 200) amountProperty: string;
+  @ApiPropertyOptional({ example: 'EUR', description: 'ISO 4217 code of every amount. Give this or currencyProperty' }) @IsCurrencyChoice() currency?: string;
+  @ApiPropertyOptional({ example: 'currency', description: 'Property of the event holding the ISO 4217 code. Amounts of different currencies are never added together' }) @IsOptional() @IsString() @Length(1, 200) currencyProperty?: string;
+}
+export class RevenueQueryDto extends WithFilters {}
+export class RevenueSuggestionsQueryDto {
+  @ApiPropertyOptional({ description: 'Also list the properties of this event that can hold the amount or the currency' }) @IsOptional() @IsString() @IsNotEmpty() @MaxLength(200) event?: string;
+}
+
 /** Optional period of a query-string endpoint; each endpoint picks its own default window. */
 export class DateRangeQueryDto {
   @ApiPropertyOptional({ format: 'date-time' }) @IsOptional() @IsDateString({ strict: true }) dateFrom?: string;
@@ -133,7 +161,8 @@ export class EventsListQueryDto extends DateRangeQueryDto {
   @ApiPropertyOptional({ description: 'Unified person id' }) @IsOptional() @IsString() @MaxLength(300) distinctId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) sessionId?: string;
   @ApiPropertyOptional({ description: 'JSON array of {key, op, value}' }) @IsOptional() @IsString() @MaxLength(4000) properties?: string;
-  @ApiPropertyOptional({ description: 'Comma-separated cohort ids' }) @IsOptional() @IsString() @MaxLength(1000) cohortIds?: string;
+  @ApiPropertyOptional({ description: 'Comma-separated cohort ids: keep users in at least one of them' }) @IsOptional() @IsString() @MaxLength(1000) cohortIds?: string;
+  @ApiPropertyOptional({ description: 'Comma-separated cohort ids: drop users in any of them' }) @IsOptional() @IsString() @MaxLength(1000) excludeCohortIds?: string;
   @ApiPropertyOptional({ description: 'nextCursor of the previous page' }) @IsOptional() @IsString() @MaxLength(300) cursor?: string;
   @ApiPropertyOptional({ default: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }

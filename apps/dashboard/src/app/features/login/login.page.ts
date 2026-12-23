@@ -50,6 +50,7 @@ export interface FieldErrors { name?: string; org?: string; email?: string; pass
           <button st-button variant="ghost" type="button" (click)="verify.set(null); resent.set(false); signup.set(false); fail({})">{{ t('verify.back') }}</button>
         </div>
       } @else {
+      @if (signupClosed()) { <p class="notice small" role="status">{{ t('auth.signup.closed') }}</p> }
       @if (expired() && !signup()) { <p class="notice small" role="status">{{ t('auth.expired') }}</p> }
       @if (ssoNotice(); as key) { @if (!signup()) { <p class="notice small" role="alert">{{ t(key) }}</p> } }
       <form class="stack" (submit)="submit($event)" novalidate>
@@ -83,6 +84,8 @@ export class LoginPage {
   readonly redirect = input<string>();
   /** `?expired=1`: the session ended while the app was open (a 401 on an API call), so say why the login form is back. */
   readonly expired = input<string | number>();
+  /** `?create=1` (the /signup link): open on the account form, or say that this instance takes no new account. */
+  readonly create = input<string | number>();
   /** `?sso=<code>`: why a sign-in through an identity provider stopped (see SSO_NOTICES). */
   readonly sso = input<string>();
   private readonly api = inject(AuthApi);
@@ -101,6 +104,7 @@ export class LoginPage {
   protected readonly busy = signal(false);
   protected readonly signup = signal(false);
   protected readonly signupAllowed = signal(false);
+  protected readonly signupClosed = signal(false);
   protected readonly oidcEnabled = signal(false);
   /** At least one organization signs its members in through its own provider: the way in is always on the page, for the typed address. */
   protected readonly orgSsoEnabled = signal(false);
@@ -118,7 +122,7 @@ export class LoginPage {
   protected readonly orgSsoUrl = computed(() => this.api.ssoUrl(this.email().trim(), this.target()));
 
   constructor() {
-    firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); this.oidcEnabled.set(c.oidcEnabled); this.orgSsoEnabled.set(!!c.orgSsoEnabled); this.noMail.set(c.mailConfigured === false); }, () => undefined);
+    firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); if (this.create()) { this.signup.set(c.signupAllowed); this.signupClosed.set(!c.signupAllowed); } this.oidcEnabled.set(c.oidcEnabled); this.orgSsoEnabled.set(!!c.orgSsoEnabled); this.noMail.set(c.mailConfigured === false); }, () => undefined);
   }
 
   /** Shows these messages (i18n keys) and clears the others. */

@@ -12,7 +12,7 @@ const issue = (n: number, t = 1_000_000) => ({ id: ID(n), projectId: 'p', finger
 
 function listFixture(rows: ReturnType<typeof issue>[]) {
   const calls: { where: Record<string, unknown>; orderBy: unknown; take: number; cursor?: unknown }[] = [];
-  const tx = { issue: { findMany: async (a: (typeof calls)[number]) => { calls.push(a); return rows; } }, $queryRaw: async () => [] };
+  const tx = { issue: { findMany: async (a: (typeof calls)[number]) => { calls.push(a); return rows; } }, $queryRaw: async () => [], $executeRaw: async () => 0 };
   const prisma = { tenant: async (fn: (t: typeof tx) => unknown) => fn(tx) } as unknown as PrismaService;
   return { svc: new IssuesService(prisma, {} as AuditService, {} as SourcemapsService), calls };
 }
@@ -66,6 +66,7 @@ test('detail: at most MAX_RESOLVED_STACKS distinct stacks are de-obfuscated, the
     issue: { findFirst: async () => ({ ...issue(1), fingerprint: 'fp' }) },
     $queryRaw: async () => (queries++ === 0 ? occurrences : []),
     session: { findMany: async () => [] },
+    $executeRaw: async () => 0,
   };
   const prisma = { withOrg: async (_o: string, fn: (t: typeof tx) => unknown) => fn(tx) } as unknown as PrismaService;
   const asked: string[] = [];
@@ -86,6 +87,7 @@ test('detail: a failing de-obfuscation leaves the stack unresolved without faili
     issue: { findFirst: async () => ({ ...issue(1), fingerprint: 'fp' }) },
     $queryRaw: (() => { let n = 0; return async () => (n++ === 0 ? [{ id: 'e', ts: new Date(), distinct_id: 'd', session_id: null, props: { release: 'r', stack: 's' } }] : []); })(),
     session: { findMany: async () => [] },
+    $executeRaw: async () => 0,
   };
   const prisma = { withOrg: async (_o: string, fn: (t: typeof tx) => unknown) => fn(tx) } as unknown as PrismaService;
   const maps = { deobfuscate: async () => { throw new Error('S3 down'); } } as unknown as SourcemapsService;
@@ -99,6 +101,7 @@ function detailFixture(occurrences: object[], maps: object) {
     issue: { findFirst: async () => ({ ...issue(1), fingerprint: 'fp' }) },
     $queryRaw: async () => (queries++ === 0 ? occurrences : []),
     session: { findMany: async () => [] },
+    $executeRaw: async () => 0,
   };
   const prisma = { withOrg: async (_o: string, fn: (t: typeof tx) => unknown) => fn(tx) } as unknown as PrismaService;
   return new IssuesService(prisma, {} as AuditService, maps as SourcemapsService);

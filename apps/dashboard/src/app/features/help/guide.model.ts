@@ -27,7 +27,7 @@ export const GUIDE_SLUGS = [
   // install
   'installer-sdk-web', 'installer-avec-un-agent', 'connecter-un-assistant-ia', 'utiliser-l-api', 'installer-android', 'identifier-utilisateurs', 'evenements-personnalises',
   // analytics
-  'tendances-et-evenements', 'entonnoirs', 'retention', 'parcours', 'cohortes', 'tableaux-de-bord', 'heatmaps',
+  'tendances-et-evenements', 'entonnoirs', 'retention', 'parcours', 'revenu', 'cohortes', 'tableaux-de-bord', 'heatmaps',
   // replay
   'replays', 'erreurs-et-sourcemaps',
   // flags
@@ -47,7 +47,7 @@ export const GUIDE_CATEGORY: Record<GuideSlug, GuideCategory> = {
   'prise-en-main': 'start', 'concepts': 'start',
   'installer-sdk-web': 'install', 'installer-avec-un-agent': 'install', 'connecter-un-assistant-ia': 'install', 'utiliser-l-api': 'install',
   'installer-android': 'install', 'identifier-utilisateurs': 'install', 'evenements-personnalises': 'install',
-  'tendances-et-evenements': 'analytics', 'entonnoirs': 'analytics', 'retention': 'analytics', 'parcours': 'analytics', 'cohortes': 'analytics',
+  'tendances-et-evenements': 'analytics', 'entonnoirs': 'analytics', 'retention': 'analytics', 'parcours': 'analytics', 'revenu': 'analytics', 'cohortes': 'analytics',
   'tableaux-de-bord': 'analytics', 'heatmaps': 'analytics',
   'replays': 'replay', 'erreurs-et-sourcemaps': 'replay',
   'feature-flags': 'flags', 'experiences': 'flags',

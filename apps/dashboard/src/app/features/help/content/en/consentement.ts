@@ -13,10 +13,10 @@ const guide: Guide = {
 
 **Behaviour**
 
-- **Show the banner**: if you turn it off and publish, the SDK asks nothing and measures without cookies or storage (see below).
-- **Display regions**: "Everywhere" (default) or "EU only". The SDK guesses the EU from the browser time zone (\`Europe/...\`). Outside the chosen regions, the visitor is not asked, so these visits have no replay and no identified user.
+- **Show the banner**: if you turn it off and publish, the SDK asks nothing and measures without cookies or storage (see below). For visitors in the EU this needs consent: without a banner, turn on exempt measurement, which then runs as strict measurement. The editor warns as long as neither is published.
+- **Display regions**: "Everywhere" (default) or "EU only". The SDK guesses the EU from the browser time zone (\`Europe/...\`). Outside the chosen regions, the visitor is not asked: these visits are measured without cookies, with no replay and no identified user, and with strict measurement if exempt measurement is on.
 - **Respect Global Privacy Control** (on by default): a GPC signal from the browser, or Do Not Track turned on, counts as a refusal of optional categories. The banner is not shown.
-- **Audience measurement exempt from consent** (off by default): anonymous measurement with no cookie and no persistent id, which goes on before the visitor chooses and even after a refusal in the banner. A GPC signal (or Do Not Track) stops it, like the other measurements. Replay and identification still need consent. Check with your legal adviser that your use falls under the exemption.
+- **Audience measurement exempt from consent** (off by default): strict measurement with no cookie and no persistent id, while the visitor has not accepted audience measurement, before they choose and after a refusal. Only page views, clicks and scroll depth are sent. Campaign parameters (\`utm_*\`, \`gclid\`, \`fbclid\`...) are removed, the referrer is cut to its site and the server keeps only the major browser and OS version. Custom events (\`track\`, \`data-pt-event\`), errors, console, network and Web Vitals are not sent, not even later; flags return their default. A GPC signal (or Do Not Track) stops it if the option above is on, and the banner adds a small "Also refuse audience measurement" link; \`SheepTrack.optOut()\` stops it too. Events are kept 760 days at most (25 months): a longer duration can no longer be chosen in the project settings. Check with your legal adviser that your use falls under the exemption and mention this measurement in your privacy policy.
 - **Choice validity (days)**: 1 to 395, 180 by default. After this period, the banner comes back.
 
 **Categories.** "Strictly necessary" is always on. The other four can be left out of the banner: Audience measurement, Session replay, Personalisation, Marketing.`,
@@ -24,7 +24,11 @@ const guide: Guide = {
     {
       id: 'textes',
       title: 'Texts and appearance',
-      body: `Texts exist per language. French and English are required. The SDK picks the browser language; if it is not found, it uses English, then the first available language.
+      body: `Texts exist per language. French and English are required, and the banner holds 20 languages at most. Each visitor sees the language of their browser: the exact variant first (\`pt-BR\`), else the language (\`pt\`), else another variant of it, else English.
+
+**Adding a language.** In the Texts block, click **Add a language**. German, Spanish, Italian, Dutch, Portuguese and Polish come with ready-made texts that say the same thing as the default French and English ones. They are a starting point: read them, or have them read, before publishing. For another language, type its code (\`sv\`, \`pt-BR\`) and fill in the fields. **Remove this language** deletes its texts.
+
+The editor points out a language with empty texts, and a language whose texts are older than the French or English ones. If you read them and they are still right, click **These texts are still right**. With exempt measurement, the sentence added to the message is in English for a language without ready-made texts.
 
 For each language:
 
@@ -32,7 +36,7 @@ For each language:
 - The labels of the buttons **Accept all**, **Reject all**, **Customise**, **Save choices**, and of the **Manage** link (200 characters each).
 - For each category, a name (200) and a description (1000).
 
-The default texts put "Reject all" at the same level as "Accept all". They state that the choice is kept for 6 months, which matches the default validity of 180 days: if you change the validity, change the text too.
+The default texts put "Reject all" at the same level as "Accept all". In the message, \`{days}\` is replaced by the validity of the choice, so the text follows the setting. An older text that says "6 months" is flagged in the editor. With exempt measurement, a sentence is added at the end of the message to say what goes on without consent; the preview shows it. The label of the **Also refuse audience measurement** link (200 characters, optional: a default is used) is edited with the buttons.
 
 **Appearance**
 
@@ -70,13 +74,14 @@ When a configuration is published, the server also checks what is sent: a replay
     {
       id: 'sdk',
       title: 'What the SDK does depending on the choice',
-      body: `- **No choice yet** (banner on): the SDK waits. It keeps at most 100 events in memory, sends nothing and writes nothing in the browser. With exempt measurement it does not wait: the anonymous in-memory measurement starts at once (unless a GPC or Do Not Track signal is present).
+      body: `- **No choice yet** (banner on): the SDK waits. It keeps at most 100 events in memory, sends nothing and writes nothing in the browser. With exempt measurement it does not wait: the strict in-memory measurement starts at once (unless a GPC or Do Not Track signal is present).
 - **Closing the banner without choosing** (Escape key): nothing is recorded. Silence counts as a refusal.
-- **Audience measurement refused**: the persistent id, the queue and the flag cache are erased, and no more events are sent. Exception: with exempt measurement, the anonymous in-memory measurement goes on (no cookie, no storage, no replay, no identification), unless a GPC or Do Not Track signal is present.
+- **Audience measurement refused**: the persistent id, the queue and the flag cache are erased, and no more events are sent. Exception: with exempt measurement, the strict in-memory measurement goes on (no cookie, no storage, no replay, no identification), unless a GPC or Do Not Track signal is present or the visitor also refused audience measurement.
+- **Accepted later**: the full measurement resumes and the current page view is counted once.
 - **Audience measurement accepted**: the SDK writes a persistent anonymous id in \`localStorage\` and sends events.
 - **Session replay**: starts only with the "replay" category. Removing that category stops the recording in progress.
 - **\`identify\`**: applied only with the "personalisation" category. Otherwise the call is kept on hold and runs if the visitor accepts later. Removing the category makes the user anonymous again.
-- **No banner** (turned off or outside the regions): in-memory measurement only, with no cookie or persistent storage. Exempt measurement does not remove the banner: it comes on top of it.
+- **No banner** (turned off or outside the regions): in-memory measurement only, with no cookie or persistent storage; strict measurement if exempt measurement is on. Exempt measurement does not remove the banner: it comes on top of it.
 
 **Visitors can change their mind or withdraw consent at any time** (GDPR: withdrawing must be as easy as giving).
 
@@ -92,7 +97,7 @@ From code:
 \`\`\`
 SheepTrack.consent.open();          // reopens the preferences ("Manage my cookies")
 SheepTrack.optIn(['analytics']);    // records a choice from code
-SheepTrack.optOut();                // withdrawal: erases local data
+SheepTrack.optOut();                // withdrawal: erases local data and stops the strict measurement too
 \`\`\`
 
 **Drive your other tools** (PostHog, gtag, pixels loaded from npm or in JS) from the SheepTrack choice, with no second banner:

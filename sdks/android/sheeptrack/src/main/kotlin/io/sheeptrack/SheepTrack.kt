@@ -89,5 +89,10 @@ object SheepTrack {
         fun rejectAll() { safe(Unit) { c()?.applyChoice(emptyMap(), "api") } }
         /** Withdraw/change: categories not listed are refused. Withdrawal purges queues and persistent ids. */
         fun set(choices: Map<String, Boolean>) { safe(Unit) { c()?.applyChoice(choices, "api") } }
+        /**
+         * Refuses everything, the exempt measurement included: nothing at all is measured until the visitor accepts audience measurement
+         * (the refusal outlives a new banner version, not the consent validity). Use it for a "Refuse measurement" entry in your settings.
+         */
+        fun optOut() { safe(Unit) { c()?.applyChoice(emptyMap(), "api", refuseExempt = true) } }
     }
 }

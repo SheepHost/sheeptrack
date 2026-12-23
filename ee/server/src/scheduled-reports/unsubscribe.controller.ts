@@ -5,15 +5,15 @@ import { RateLimiter } from '@sheeptrack/server/core/rate-limiter.js';
 import { translator, type Lang, type TextKey } from './i18n.js';
 import { esc } from './render.js';
 import { ScheduledReportsService } from './scheduled-reports.service.js';
-import { verifyUnsubscribe } from './token.js';
+import { verifyExternalUnsubscribe, verifyUnsubscribe } from './token.js';
 
 /** The part of Express's request and response used here (ee/ does not depend on Express types). */
-interface Request { ip?: string }
-interface Response {
+export interface Request { ip?: string }
+export interface Response {
   status(code: number): Response; setHeader(name: string, value: string): Response; type(t: string): Response; send(body: string): Response;
 }
 
-const page = (lang: Lang, title: string, body: string) => `<!doctype html>
+export const page = (lang: Lang, title: string, body: string) => `<!doctype html>
 <html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title></head>
 <body style="margin:0;background:#f4f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#111111;">
 <main style="max-width:30rem;margin:12vh auto;padding:1.5rem;background:#ffffff;border:1px solid #e3e7ea;border-radius:12px;">
@@ -36,14 +36,22 @@ export class UnsubscribeController {
   private invalid(res: Response) { this.send(res, 404, page('en', translator('en')('unsub.title'), `<p>${esc(translator('en')('unsub.invalid'))} / ${esc(translator('fr')('unsub.invalid'))}</p>`)); }
   private tooMany(req: Request) { return this.limit.take(`unsub:${req.ip}`, 1, 20); }
 
+  /** A member's link or the link of someone outside the organization (their own token version); `apply` unsubscribes, otherwise only reads. */
+  private async lookup(token: string, apply: boolean) {
+    const m = verifyUnsubscribe(token);
+    if (m) return apply ? this.svc.unsubscribe(m.orgId, m.scheduleId, m.userId) : this.svc.unsubscribeInfo(m.orgId, m.scheduleId, m.userId);
+    const x = verifyExternalUnsubscribe(token);
+    if (x) return apply ? this.svc.externalUnsubscribe(x.orgId, x.scheduleId, x.recipientId) : this.svc.externalUnsubscribeInfo(x.orgId, x.scheduleId, x.recipientId);
+    return null;
+  }
+
   @Public()
   @ApiExcludeEndpoint()
   @Get()
   async confirm(@Query('token') token: string, @Req() req: Request, @Res() res: Response) {
     if (this.tooMany(req)) return this.send(res, 429, page('en', 'Too many requests', '<p>Try again in a moment.</p>'));
-    const c = verifyUnsubscribe(token);
-    const info = c && (await this.svc.unsubscribeInfo(c.orgId, c.scheduleId, c.userId));
-    if (!c || !info) return this.invalid(res);
+    const info = await this.lookup(token, false);
+    if (!info) return this.invalid(res);
     const t = translator(info.lang);
     const action = `?token=${encodeURIComponent(token)}`;
     const body = info.already
@@ -58,9 +66,8 @@ export class UnsubscribeController {
   @HttpCode(200)
   async unsubscribe(@Query('token') token: string, @Req() req: Request, @Res() res: Response) {
     if (this.tooMany(req)) return this.send(res, 429, page('en', 'Too many requests', '<p>Try again in a moment.</p>'));
-    const c = verifyUnsubscribe(token);
-    const info = c && (await this.svc.unsubscribe(c.orgId, c.scheduleId, c.userId));
-    if (!c || !info) return this.invalid(res);
+    const info = await this.lookup(token, true);
+    if (!info) return this.invalid(res);
     const t = translator(info.lang);
     const key: TextKey = info.already ? 'unsub.already' : 'unsub.done';
     this.send(res, 200, page(info.lang, t('unsub.title'), `<p>${esc(t(key, { dashboard: info.dashboard }))}</p>`));

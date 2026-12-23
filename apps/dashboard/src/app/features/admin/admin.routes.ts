@@ -13,6 +13,7 @@ export default [
       { path: 'plans', title: 'admin.tab.plans', loadComponent: () => import('./admin-plans.page').then((m) => m.AdminPlansPage) },
       { path: 'billing', title: 'admin.tab.billing', loadComponent: () => import('./admin-billing.page').then((m) => m.AdminBillingPage) },
       { path: 'ai', title: 'admin.tab.ai', loadComponent: () => import('./admin-ai.page').then((m) => m.AdminAiPage) },
+      { path: 'contracts', title: 'admin.tab.contracts', loadComponent: () => import('./admin-contracts.page').then((m) => m.AdminContractsPage) },
       { path: 'domains', title: 'admin.tab.domains', loadComponent: () => import('./admin-domains.page').then((m) => m.AdminDomainsPage) },
       { path: 'licenses', title: 'admin.tab.licenses', loadComponent: () => import('./admin-licenses.page').then((m) => m.AdminLicensesPage) },
       { path: '**', redirectTo: 'overview' },

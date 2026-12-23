@@ -26,7 +26,7 @@ Persons authorized to process the data are bound by a confidentiality commitment
 
 ## Article 5: security
 
-The processor implements the measures in Annex 2 (encryption in transit and at rest, per-organization access control, logging, daily backups, quarterly restore tests, replay masking by default).
+The processor implements the measures in Annex 2 (encryption in transit, encryption of stored secrets, per-organization access control, logging of administration actions, daily database backups kept 14 days, masking of form fields in replay by default). Encryption at rest and restore tests: **[host: describe only what is actually in place, with its frequency]**.
 
 ## Article 6: sub-processors
 
@@ -38,7 +38,7 @@ The processor assists the controller in responding to access and erasure request
 
 ## Article 8: personal data breaches
 
-The processor notifies the controller of any personal data breach within [48] hours of becoming aware of it.
+The processor notifies the controller of any personal data breach without undue delay after becoming aware of it, and gives the information listed in Article 33(3) GDPR as it becomes available. **[Agreed maximum delay, if any, only if the processor can meet it at any time: for example on-call staff.]**
 
 ## Article 9: fate of the data
 
@@ -46,7 +46,7 @@ At the end of the contract, the processor returns and then deletes the data with
 
 ## Article 10: audit
 
-Once a year, the controller may request evidence of compliance with this agreement (test reports, security policy, results of the cross-organization leak tests).
+Once a year, the controller may request evidence of compliance with this agreement (security policy, results of the automated tests that check organizations cannot read each other's data, **[host: other reports you actually produce]**).
 
 ## Annex 1: description of the processing
 
@@ -60,8 +60,10 @@ See the specification, section "Privacy, security and compliance" (SEC-01 to SEC
 
 | Sub-processor | Role | Location |
 |---|---|---|
-| [Hosting provider] | Dokploy hosting | [France] |
-| [RustFS instance] | object storage | [France] |
+| **[host: provider]** | servers and database | **[host: country]** |
+| **[host: provider]** | object storage (replays, backups) | **[host: country]** |
+| **[host: provider]** | e-mail sending | **[host: country]** |
+| **[host: provider, if AI summaries are offered]** | AI summaries of sessions | **[host: country]** |
 
 ## Signatures
 

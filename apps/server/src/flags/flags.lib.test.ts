@@ -62,10 +62,11 @@ test('regexProblem: every vicious pattern it accepts is fast on hostile input, 3
     ['.+x.+y.+z', rep('x')], ['a*b*c*d*e', rep('a')], ['(a)*(b)*(c)*(d)*', rep('a')], ['^\\s*\\w+\\s*=\\s*\\w+\\s*$', (n) => 'a'.repeat(n - 1) + ' '], ['^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$', (n) => 'a'.repeat(n / 2) + '@' + 'a'.repeat(n / 2)],
     ['^.*@.*$', rep('@')], ['a*b*c*', rep('a')], ['^(\\w+)\\s+(\\w+)$', rep('a')], ['\\d+\\.\\d+\\.\\d+', rep('1')],
   ];
+  // processor time, not the time on the clock: on a busy machine the test waits for its turn
   const run = (pattern: string, input: string) => {
-    const t0 = process.hrtime.bigint();
-    try { vm.runInNewContext('new RegExp(p).test(s)', { p: pattern, s: input }, { timeout: 2000 }); } catch { return Infinity; }
-    return Number(process.hrtime.bigint() - t0) / 1e6;
+    const t0 = process.cpuUsage();
+    try { vm.runInNewContext('new RegExp(p).test(s)', { p: pattern, s: input }, { timeout: 10_000 }); } catch { return Infinity; }
+    return process.cpuUsage(t0).user / 1e3;
   };
   let accepted = 0;
   for (const [pattern, input] of vicious) {
@@ -73,7 +74,7 @@ test('regexProblem: every vicious pattern it accepts is fast on hostile input, 3
     accepted++;
     for (const [n, limit] of [[30, 200], [1024, 500]] as const) {
       const ms = run(pattern, input(n));
-      assert.ok(ms < limit, `${pattern}: accepted, but ${ms === Infinity ? 'did not finish in 2 s' : `took ${ms.toFixed(0)} ms`} on ${n} characters`);
+      assert.ok(ms < limit, `${pattern}: accepted, but ${ms === Infinity ? 'did not finish in 10 s' : `took ${ms.toFixed(0)} ms`} on ${n} characters`);
     }
   }
   assert.ok(accepted > 5 && accepted < vicious.length - 20, `the list must hold both patterns the guard refuses and patterns it lets through, or the test proves nothing (${accepted}/${vicious.length} accepted)`);

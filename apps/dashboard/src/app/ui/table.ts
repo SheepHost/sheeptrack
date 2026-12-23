@@ -217,6 +217,7 @@ export class Table<T = any> {
       const a = Object.assign(document.createElement('a'), { href: url, download: `${this.csvName()}.csv`, hidden: true });
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000); // not at once: the download may not have read the blob yet
+      this.toasts.show(this.i18n.t('table.exported', { file: a.download }), 'success');
     } catch { this.toasts.show(this.i18n.t('table.exportFailed'), 'error'); }
   }
 }

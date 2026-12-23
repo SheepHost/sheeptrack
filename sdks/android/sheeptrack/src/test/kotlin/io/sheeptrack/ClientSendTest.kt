@@ -49,7 +49,7 @@ class ClientSendTest {
     @Test fun nonPersistentEventsAreNotResentForEverAfterAFinalRefusal() {
         val s = exempt()
         backend.statuses = mapOf("/i/v1/events" to 400)
-        s.send("a")
+        s.send("\$screen") // the exempt measurement is strict: a screen, not a custom event
         assertEquals(1, backend.count("/i/v1/events"))
         backend.statuses = emptyMap()
         s.client.flush(); s.idle(); Thread.sleep(50); s.client.flush(); s.idle()
@@ -59,7 +59,7 @@ class ClientSendTest {
     @Test fun nonPersistentEventsStayWhenTheServerIsUnavailableAndGoOutAfterTheBackoff() {
         val s = exempt()
         backend.statuses = mapOf("/i/v1/events" to 503)
-        s.send("a")
+        s.send("\$screen") // the exempt measurement is strict: a screen, not a custom event
         assertEquals(1, backend.count("/i/v1/events"))
         backend.statuses = emptyMap()
         s.client.flush(); s.idle()
@@ -67,7 +67,7 @@ class ClientSendTest {
         Thread.sleep(1_100)
         s.client.flush(); s.idle()
         assertEquals(2, backend.count("/i/v1/events"))
-        assertEquals("a", backend.events().last().getString("event"))
+        assertEquals("\$screen", backend.events().last().getString("event"))
         s.client.flush(); s.idle()
         assertEquals("sent once accepted", 2, backend.count("/i/v1/events"))
     }
@@ -75,7 +75,7 @@ class ClientSendTest {
     @Test fun retryAfterIsHonouredForEventsToo() {
         val s = exempt()
         backend.statuses = mapOf("/i/v1/events" to 429); backend.retryAfter = "3600"
-        s.send("a")
+        s.send("\$screen") // the exempt measurement is strict: a screen, not a custom event
         backend.statuses = emptyMap(); backend.retryAfter = null
         for (i in 0 until 3) { s.client.flush(); s.idle() }
         assertEquals(1, backend.count("/i/v1/events"))

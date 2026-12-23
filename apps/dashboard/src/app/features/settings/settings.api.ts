@@ -24,6 +24,8 @@ export interface GithubSettingsInput { repo: string; token?: string; sourceRoot?
 export interface ShareLink {
   id: string; targetKind: 'replay' | 'project'; targetId: string | null; createdAt: string; expiresAt: string | null; revokedAt: string | null;
   status: 'active' | 'expired' | 'revoked'; mine: boolean;
+  /** Asks for a password before showing anything (absent from older servers). */
+  hasPassword?: boolean;
 }
 export interface PersonHit { distinctId: string; email: string | null; firstSeen: string; lastSeen: string }
 export interface PersonSearch { items: PersonHit[]; truncated: boolean }

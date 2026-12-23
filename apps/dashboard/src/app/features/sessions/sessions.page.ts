@@ -11,7 +11,7 @@ import { Workspace } from '../../core/workspace';
 import { ListFilter } from 'lucide-angular';
 import { Badge, Button, Column, Icon, Input, Option, Select, Sheet, Table, Toasts } from '../../ui';
 import { Autocomplete } from '../observe/autocomplete';
-import { countryName, fmtDuration, shortUrl, valueOf } from '../observe/format';
+import { countryName, fmtDuration, pageLabel, valueOf, visitorName } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { PLAYLIST_NAME_MAX, SORTS, SessionFilters, TEXT_KEYS, TRI_KEYS, TextKey, TriKey, activeCount, countryOptions, durationKey, durationPatch, flagFilterOptions, frustrationTone, nextTri, parseSessionFilters, savedFilterParams, serializeSessionFilters, toSessionQuery, withCurrent } from './sessions.logic';
 import { ListPager, listPager, listReturn } from './list-return';
@@ -95,13 +95,13 @@ const PHONE_QUERY = '(max-width: 1100px)';
         @if (!(phone() && rows().length)) {
         <st-table [columns]="columns()" [rows]="rows()" [loading]="!list.hasValue()" [clickable]="true" [caption]="t('nav.sessions')"
           [emptyTitle]="count() ? t('sessions.noMatch') : f().playlist ? t('playlists.emptyCollection') : received() ? t('sessions.empty') : t('events.empty')" [emptyHelp]="'replays'"
-          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t('sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
+          [emptyText]="count() ? '' : f().playlist ? t('playlists.collectionHint') : received() ? t(byCohort() ? 'sessions.emptyCohort' : 'sessions.emptyCause') : t('events.emptyText')" (rowClick)="open($event)">
           <ng-template #stCell let-row let-col="col">
             @switch (col.key) {
               @case ('user') {
                 <span class="nw">
                   @if (row.viewed === false) { <span class="unseen" [title]="t('sessions.unviewed')"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
-                  <code class="user" [title]="row.distinctId ?? t('sessions.userHidden')">{{ row.distinctId ?? t('sessions.userHidden') }}</code>
+                  <span class="user" [title]="row.distinctId ?? t('sessions.userHidden')">{{ visitorName(t, row.distinctId) }}</span>
                 </span>
               }
               @case ('device') { <span class="nw">{{ row.device }}</span> }
@@ -120,7 +120,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
           </ng-template>
           @if (count()) { <button empty-action st-button variant="secondary" type="button" (click)="reset()">{{ t('sessions.reset') }}</button> }
           @if (!count() && received()) { <button empty-action st-button variant="primary" type="button" (click)="global.set(wide)">{{ t('observe.widen') }}</button> }
-          @if (!count() && received()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="global.params()">{{ t('nav.consent') }}</a> }
+          @if (!count() && received() && !byCohort()) { <a empty-action st-button routerLink="/settings/consent" [queryParams]="global.params()">{{ t('nav.consent') }}</a> }
           @if (!count() && received() === false) { <a empty-action st-button variant="primary" routerLink="/settings/install" [queryParams]="global.params()">{{ t('overview.install') }}</a> }
         </st-table>
         } @else {
@@ -133,11 +133,11 @@ const PHONE_QUERY = '(max-width: 1100px)';
                   <span class="m-main">
                     <span class="m-top">
                       @if (row.viewed === false) { <span class="unseen"><span class="sr-only">{{ t('sessions.unviewed') }}</span></span> }
-                      <span class="m-user">{{ row.distinctId ?? t('sessions.userHidden') }}</span><span class="m-time">{{ row.startedAt }}</span>
+                      <span class="m-user">{{ visitorName(t, row.distinctId) }}</span><span class="m-time">{{ row.startedAt }}</span>
                     </span>
                     <!-- line 2: the facts, then the marker pushed right, so the time on line 1 always ends at the same place -->
                     <span class="m-line2">
-                      <span class="m-meta num">{{ row.duration }} · {{ row.country }} · {{ row.device }}</span>
+                      <span class="m-meta num">{{ row.where }}</span>
                       @if (row.errorCount) { <span class="mk err"><i aria-hidden="true"></i>{{ row.errorCount === 1 ? t('sessions.m.error1') : t('sessions.m.errors', { n: row.errorCount }) }}</span> }
                       @else if (row.tone) { <span class="mk" [title]="row.frustrationTitle"><i aria-hidden="true"></i>{{ t('sessions.m.frustrated') }}</span> }
                     </span>
@@ -197,7 +197,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
     @media (max-width: 480px) { .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .more summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); font-weight: 560; color: var(--text-2); }
     .more[open] summary { margin-bottom: var(--sp-2); }
-    .user { display: inline-block; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    .user { display: inline-block; max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .page-cell { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
     .nw { white-space: nowrap; }
     .pager { justify-content: flex-end; }
@@ -210,6 +210,7 @@ const PHONE_QUERY = '(max-width: 1100px)';
 export class SessionsPage {
   protected readonly t = inject(I18n).t;
   protected readonly valueOf = valueOf;
+  protected readonly visitorName = visitorName;
   private readonly i18n = inject(I18n);
   private readonly api = inject(ObserveApi);
   private readonly router = inject(Router);
@@ -260,6 +261,8 @@ export class SessionsPage {
     // The query is kept with its page: the replay queue pages on with the same bounds as the cursor it got.
     loader: async ({ params }) => ({ ...(await this.api.sessions(params.project, params.q)), query: params.q }),
   });
+  /** The shared cohort filter is the likely cause of an empty list, before the consent banner or the sampling. */
+  protected readonly byCohort = computed(() => !!this.global.value().cohort || !!this.global.value().notCohort);
   /** Asked for an empty list without filters; not for an empty collection, which says nothing about the project. */
   protected readonly received = everReceived(() => !this.count() && !this.f().playlist && valueOf(this.list)?.items.length === 0);
   protected readonly wide = WIDE_FILTERS;
@@ -330,13 +333,14 @@ export class SessionsPage {
 
   protected readonly columns = computed<Column[]>(() => [
     { key: 'startedAt', label: this.t('sessions.col.started') }, { key: 'user', label: this.t('sessions.col.user') }, { key: 'duration', label: this.t('sessions.col.duration'), num: true },
-    { key: 'country', label: this.t('sessions.col.country') }, { key: 'device', label: this.t('sessions.col.device') }, { key: 'page', label: this.t('sessions.col.page') },
+    // A server without a location file knows no country: no empty column then.
+    ...(this.rows().some((r) => r.country && r.country !== '-') ? [{ key: 'country', label: this.t('sessions.col.country') }] : []), { key: 'device', label: this.t('sessions.col.device') }, { key: 'page', label: this.t('sessions.col.page') },
     { key: 'errorCount', label: this.t('sessions.col.errors'), num: true }, { key: 'frustration', label: this.t('sessions.col.frustration'), num: true }, { key: 'replay', label: '' },
     ...(this.f().playlist && this.ws.canWrite() ? [{ key: 'actions', label: '' }] : []),
   ]);
   protected readonly rows = computed(() => (valueOf(this.list)?.items ?? []).map((s: SessionRow) => ({
-    ...s, startedAt: this.i18n.recent(s.startedAt), startedExact: this.i18n.date(s.startedAt), duration: fmtDuration(s.durationMs), country: countryName(s.country, this.i18n.lang()),
-    device: [s.platform, s.os].filter(Boolean).join(' / ') || '-', page: shortUrl(s.entryUrl), tone: frustrationTone(s.frustrationScore),
+    ...s, where: [fmtDuration(s.durationMs), s.country ? countryName(s.country, this.i18n.lang()) : '', [s.platform, s.os].filter(Boolean).join(' / ')].filter(Boolean).join(' · '), startedAt: this.i18n.recent(s.startedAt), startedExact: this.i18n.date(s.startedAt), duration: fmtDuration(s.durationMs), country: countryName(s.country, this.i18n.lang()),
+    device: [s.platform, s.os].filter(Boolean).join(' / ') || '-', page: pageLabel(this.t, s.entryUrl), tone: frustrationTone(s.frustrationScore),
     frustrationTitle: this.t('sessions.frustrationDetail', { rage: s.rageClicks ?? 0, dead: s.deadClicks ?? 0, ec: s.errorClicks ?? 0, errors: s.errorCount }),
   })));
 

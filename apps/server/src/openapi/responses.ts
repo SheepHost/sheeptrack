@@ -38,7 +38,7 @@ const projectProps: Record<string, S> = {
   allowedOrigins: arr(str), allowedAppIds: arr(str), timezone: str, environmentDefault: str,
   eventSampleRate: num, sessionSampleRate: num, replaySampleRate: num,
   retentionEventsDays: int, retentionReplayDays: int, retentionReplayExtendedDays: nul(int), retentionReplayExtendedLostAt: nul(dt), replayQuotaMonth: nul(int),
-  settings: free, mcpEnabled: bool, mcpTools: arr(str), mcpWrite: bool,
+  settings: free, revenue: { ...nref('RevenueSetting'), description: 'Purchase event, amount and currency of the revenue figures; null when not set up' }, mcpEnabled: bool, mcpTools: arr(str), mcpWrite: bool,
   githubRepo: nul(str), githubRepoId: nul(int), githubHtmlUrl: nul(str), githubSourceRoot: str, githubTagPrefix: str,
   githubAutoIssues: bool, githubAutoThreshold: int, githubAutoSince: nul(dt), createdAt: dt,
 };
@@ -76,11 +76,16 @@ const sessionProps: Record<string, S> = {
 const shareLinkProps: Record<string, S> = {
   id: str, targetKind: en('replay', 'project'), targetId: nul(str), createdAt: dt, expiresAt: nul(dt), revokedAt: nul(dt),
   status: en('active', 'expired', 'revoked'),
+  hasPassword: { ...bool, description: 'The link asks for a password before showing anything (the password itself is never returned)' },
 };
 
 const comparison = obj({
   rateControl: num, rateTest: num, diff: num, relativeLift: nul(num), z: num, pValue: num,
   ci: arr(num), relativeCi: nul(arr(num)), reliable: bool, significant: bool,
+});
+const sampleRatio = obj({
+  expected: { ...free, description: 'Share (0..1) of the exposures each variant should get, by variant key' },
+  chi2: num, df: int, pValue: num, mismatch: bool,
 });
 const bayes = obj({ probBest: num, probBeatControl: nul(num), expectedLoss: num, credible95: arr(num), mean: num });
 
@@ -90,7 +95,11 @@ const funnelStep = obj({
   index: int, event: str, optional: bool, count: int, reached: int,
   conversionFromPrevious: nul(num), conversionFromFirst: nul(num), dropOff: int, medianSecondsFromFirst: nul(num),
 });
-const funnelGroup = obj({ breakdown: str, steps: arr(funnelStep), conversionRate: nul(num), medianConversionSeconds: nul(num) }, ['breakdown']);
+const funnelGroup = obj({ breakdown: str, steps: arr(funnelStep), conversionRate: nul(num), medianConversionSeconds: nul(num), revenue: { ...ref('Revenue') } }, ['breakdown', 'revenue']);
+const revenueProps: Record<string, S> = {
+  buyers: { ...int, description: 'People with at least one purchase' }, purchases: int,
+  amounts: { ...arr(obj({ currency: { ...nul(str), description: 'ISO 4217 code; null when the event does not name one' }, amount: num })), description: 'One total per currency, refunds deducted' },
+};
 const frustrationCounts = { rageClicks: int, deadClicks: int, errorClicks: int };
 
 /** Named schemas added to the document (only those an operation uses are kept). */
@@ -131,22 +140,40 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   ExperimentListItem: obj({ ...experimentProps, flag: nul(obj({ id: str, key: str, environment: str })) }),
   ExperimentDetail: obj({ ...experimentProps, flag: nref('FeatureFlagRow') }),
   VariantResult: obj({ variant: str, exposed: int, converted: int, rate: num, frequentist: nul(comparison), bayesian: bayes }),
+  ExperimentEstimate: obj({
+    measured: { ...nul(num), description: 'Share of the people seen over the last 30 days who did the goal; null when nobody did' }, baseline: nul(num), people: int,
+    days: { ...int, description: 'Days of history measured, 30 at most' }, share: { ...num, description: 'Share of visitors the flag lets in' }, targeted: bool,
+    perVariant: nul(int), daysNeeded: nul(int), perDay: num,
+    problem: nul({ ...str, enum: ['no_split', 'zero_rollout', 'no_history', 'too_high', 'no_traffic'] }),
+  }),
   ExperimentAnalysis: obj({
     control: str, alpha: num, alphaPerComparison: num, variants: arr(ref('VariantResult')),
     chiSquare: obj({ chi2: nul(num), df: int, pValue: nul(num) }),
     minSampleSizePerVariant: nul(num), mde: num, sampleSizeReached: bool, significant: bool, reliable: bool, leader: nul(str),
-    sampleRatio: nul(obj({
-      expected: { ...free, description: 'Share (0..1) of the exposures each variant should get, by variant key' },
-      chi2: num, df: int, pValue: num, mismatch: bool,
-    })),
+    sampleRatio: nul(sampleRatio),
+  }),
+  RevenueVariantResult: obj({
+    variant: str, exposed: int, buyers: int, revenue: num, perUser: num, stdDev: num,
+    comparison: nul(obj({ diff: num, relativeLift: nul(num), t: num, df: num, pValue: num, ci: arr(num), relativeCi: nul(arr(num)), reliable: bool, significant: bool })),
+  }),
+  RevenueAnalysis: obj({
+    currency: str, control: str, alpha: num, alphaPerComparison: num, variants: arr(ref('RevenueVariantResult')), mde: num,
+    minSampleSizePerVariant: nul(num), sampleSizeReached: bool, minBuyersPerVariant: int, significant: bool, reliable: bool, leader: nul(str),
+    sampleRatio: nul(sampleRatio),
+    otherCurrencies: { ...arr(obj({ currency: nul(str), purchases: int })), description: 'Purchases left out because they are in another currency' },
   }),
   ExperimentResults: obj({
     status: str, frozen: { ...bool, description: 'True once the experiment is stopped: the results no longer change' },
-    flagKey: str, from: dt, to: dt, computedAt: dt, analysis: nref('ExperimentAnalysis'), note: str, winner: nul(str), shipped: bool,
-  }, ['flagKey', 'from', 'to', 'computedAt', 'analysis', 'note', 'winner', 'shipped']),
+    flagKey: str, from: dt, to: dt, computedAt: dt, analysis: { ...nref('ExperimentAnalysis'), description: 'Null for a revenue goal (see revenue)' }, revenue: { ...nref('RevenueAnalysis'), description: 'Results of a revenue goal: Welch t-test on the revenue per exposed person' }, note: str, winner: nul(str), shipped: bool,
+  }, ['flagKey', 'from', 'to', 'computedAt', 'analysis', 'revenue', 'note', 'winner', 'shipped']),
 
   Issue: obj(issueProps),
-  IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })) }),
+  IssuePlace: obj({ path: { ...str, description: 'Path of the page (no query string) or name of the app screen' }, people: int, occurrences: int }),
+  IssueSeen: obj({
+    kind: { ...str, enum: ['blocked', 'request', 'repeated', 'click'] }, button: { ...bool, description: 'The element clicked is a button' },
+    status: { ...int, description: 'kind=request: HTTP status of the failed request' }, path: str, afterClick: bool,
+  }, ['button', 'status', 'path', 'afterClick']),
+  IssueListItem: obj({ ...issueProps, replay: nul(obj({ sessionId: str, ts: dt })), people: { ...int, description: 'People affected over the period' }, pages: arr(ref('IssuePlace')), pageCount: int, seen: nref('IssueSeen') }),
   IssuePage: page('IssueListItem'),
   IssueOccurrence: obj({ id: str, ts: dt, distinctId: nul(str), sessionId: nul(str), release: nul(str), message: nul(str), stack: nul(str), stackResolved: nul(str), url: nul(str) }),
   IssueSession: obj({
@@ -159,7 +186,7 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     reason: nul(en('not_linked', 'no_release', 'no_frame', 'not_found', 'paused', 'unavailable')),
     frame: nul(obj({ path: str, line: int, ref: str })),
   }),
-  IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')) }),
+  IssueDetail: obj({ issue: ref('Issue'), occurrences: arr(ref('IssueOccurrence')), sessions: arr(ref('IssueSession')), impact: obj({ people: int, occurrences: int, pages: arr(ref('IssuePlace')), pageCount: int }), seen: nref('IssueSeen') }),
 
   Session: obj(sessionProps, ['viewed']),
   SessionPage: page('Session'),
@@ -198,6 +225,11 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
   }, ['formula', 'previous']),
   FunnelResult: obj({ order: en('strict', 'loose'), windowSeconds: int, groups: arr(funnelGroup), previous: obj({ groups: arr(funnelGroup) }) }, ['previous']),
   FunnelDroppedResult: obj({ total: int, users: arr(obj({ distinctId: str, sessionId: nul(str), lastEventAt: dt })) }),
+  FunnelDropErrorsResult: obj({
+    total: int, examined: int, withoutSession: int, affected: int, errors: int, failedRequests: int, rageClicks: int,
+    topErrors: arr(obj({ issueId: nul(str), title: str, users: int })),
+    topRequests: arr(obj({ method: str, host: nul(str), path: str, status: int, users: int })),
+  }),
   RetentionResult: obj({
     period: en('day', 'week'), periods: int,
     cohorts: arr(obj({ date: str, size: int, retained: arr(nul(int)), rates: arr(nul(num)) })), averageRates: arr(nul(num)),
@@ -218,7 +250,11 @@ export const RESPONSE_COMPONENTS: Record<string, S> = {
     }, ['value'])),
     propertiesWithheld: bool,
   }, ['propertiesWithheld']),
-  AttributionResult: obj({ conversions: int, rows: arr(obj({ label: str, firstTouch: int, lastTouch: int })) }),
+  AttributionResult: obj({ conversions: int, rows: arr(obj({ label: str, firstTouch: int, lastTouch: int, revenue: obj({ first: ref('Revenue'), last: ref('Revenue') }) }, ['revenue'])) }),
+  RevenueSetting: obj({ event: str, amountProperty: str, currency: str, currencyProperty: str }, ['currency', 'currencyProperty']),
+  Revenue: obj(revenueProps),
+  RankedRevenue: obj({ value: str, ...revenueProps }),
+  RevenueResult: obj({ configured: { ...bool, description: 'False when the project has no revenue setting' }, ...revenueProps, sources: arr(ref('RankedRevenue')), campaigns: arr(ref('RankedRevenue')) }),
   WebResult: obj({
     pageviews: int, visitors: int, sessions: int, avgSessionSeconds: nul(num), bounceRate: nul(num),
     series: arr(obj({ bucket: str, pageviews: int, visitors: int })),
@@ -252,6 +288,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   analyticsTrends: json(ref('TrendsResult')),
   analyticsFunnel: json(ref('FunnelResult')),
   analyticsDropped: json(ref('FunnelDroppedResult')),
+  analyticsDropErrors: json(ref('FunnelDropErrorsResult')),
   analyticsRetention: json(ref('RetentionResult')),
   analyticsPaths: json(ref('PathsResult')),
   analyticsLifecycle: json(ref('LifecycleResult')),
@@ -259,6 +296,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   analyticsCorrelation: json(ref('CorrelationResult')),
   analyticsAttribution: json(ref('AttributionResult')),
   analyticsWeb: json(ref('WebResult')),
+  analyticsRevenue: json(ref('RevenueResult')),
 
   flagsList: json(arr(ref('Flag')), 'At most 500 flags; the next page cursor is in the X-Next-Cursor header'),
   flagsGet: json(ref('Flag')),
@@ -291,6 +329,7 @@ export const RESPONSES: Record<string, ResponseDoc> = {
   experimentsGet: json(ref('ExperimentDetail')),
   experimentsCreate: json(ref('Experiment')),
   experimentsUpdate: json(ref('Experiment')),
+  experimentsEstimate: json(ref('ExperimentEstimate')),
   experimentsStart: json(ref('Experiment')),
   experimentsResults: json(ref('ExperimentResults')),
 

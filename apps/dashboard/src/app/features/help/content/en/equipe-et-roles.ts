@@ -28,7 +28,8 @@ const guide: Guide = {
 
 **Owner**: everything an admin does, plus
 - grant or remove the owner role, invite an owner;
-- configure the organization's SSO, export the organization, request its deletion, grant support access;
+- configure the organization's SSO, export the organization, request its deletion, accept the data processing agreement;
+- give the support team access for a limited time, and withdraw it ([Organization](/organization?tab=privacy), **Contracts and privacy** tab);
 - subscribe to a plan and manage billing (when the instance offers it).
 
 An organization always keeps at least one owner: the last one can be neither demoted nor removed.

@@ -1,5 +1,5 @@
-import { ConflictException, Injectable } from '@nestjs/common';
-import { CATEGORY_KEYS, csvCell, defaultContent, mergeSettings, normalizeContent, type ConsentContent } from './consent.lib.js';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { CATEGORY_KEYS, EXEMPT_MAX_EVENTS_DAYS, csvCell, defaultContent, exemptOn, mergeSettings, normalizeContent, readyTexts, type ConsentContent } from './consent.lib.js';
 import type { ConsentConfig, Prisma } from '../generated/prisma/client.js';
 import { AuditService } from '../core/audit.service.js';
 import { PrismaService } from '../core/prisma.service.js';
@@ -25,6 +25,8 @@ export class ConsentService {
       draft, published,
       /** What the editor starts from: the draft, else the published version, else the CNIL-aligned defaults. */
       working: { version: draft?.version ?? (rows[0]?.version ?? 0) + 1, ...(base ? content(base) : defaultContent()) },
+      /** Ready-made texts by language, the editor's starting point when a language is added. */
+      templates: readyTexts(),
       versions: rows.filter((r) => r.publishedAt).map((r) => ({ version: r.version, publishedAt: r.publishedAt, categories: content(r).categories.map((c) => c.key) })),
     };
   }
@@ -57,6 +59,15 @@ export class ConsentService {
       const draft = await tx.consentConfig.findFirst({ where: { projectId, publishedAt: null } });
       if (!draft) throw new ConflictException('No draft to publish: save the configuration first');
       normalizeContent(content(draft), content(draft).settings.style); // a stored draft stays publishable even if the rules tightened
+      // Turning exempt measurement on: events are kept 760 days at most with it. Refused, not shortened behind the owner's back. A project
+      // that already has it on can still edit its banner.
+      if (exemptOn(draft)) {
+        const before = await tx.consentConfig.findFirst({ where: { projectId, publishedAt: { not: null } }, orderBy: { version: 'desc' }, select: { settings: true } });
+        const { retentionEventsDays: days } = await tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { retentionEventsDays: true } });
+        if (days > EXEMPT_MAX_EVENTS_DAYS && !exemptOn(before)) {
+          throw new BadRequestException(`This project keeps its events ${days} days, and exempt measurement allows ${EXEMPT_MAX_EVENTS_DAYS} at most: shorten the retention in the project settings first`);
+        }
+      }
       const { count } = await tx.consentConfig.updateMany({ where: { id: draft.id, publishedAt: null }, data: { publishedAt: new Date() } });
       if (!count) throw new ConflictException('Already published');
       return tx.consentConfig.findUniqueOrThrow({ where: { id: draft.id } });

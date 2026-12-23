@@ -65,13 +65,30 @@ L'adresse IP n'est jamais enregistrée : seul le pays en est déduit.`,
 - Un délai de grâce s'applique : 14 jours par défaut (variable \`ORG_DELETION_GRACE_DAYS\`). Pendant ce délai, tous les membres voient la date de suppression en haut de la page Organisation, et un propriétaire peut l'annuler dans le même onglet.
 - Un abonnement encore actif bloque la suppression : résiliez-le d'abord depuis l'onglet **Plan**.
 - L'opérateur de l'instance peut aussi programmer ou annuler une suppression dans Administration, Organisations. Sur une instance à organisation unique, l'onglet ne propose pas la suppression.
-- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation, archives d'export comprises.
+- Ensuite, la tâche de 02:30 supprime les fichiers, les événements et tout le reste de l'organisation, archives d'export comprises. Seule la preuve d'acceptation du contrat de traitement des données reste, pendant cinq ans.
 
 **Exporter toute l'organisation.** Dans le même onglet, **Créer un export** prépare une archive JSON compressée : membres, projets, sessions, événements (1 million au plus) et le reste des données. Les fichiers de replay n'y sont pas, l'archive en donne la liste. Une grande organisation demande plusieurs minutes ; l'archive apparaît ensuite dans la liste, prête à télécharger. Faites-le avant de supprimer l'organisation. Une archive est une copie : effacer une personne plus tard ne la modifie pas.
 
 Les routes de l'API (\`/api/v1/organizations/ORG_ID/deletion\` et \`/export\`) n'acceptent que la session d'un propriétaire connecté. Une clé d'API est refusée (403).
 
 **Sauvegardes.** Une sauvegarde de la base est faite chaque jour à 04:15 dans le stockage objet (\`backups/\`) et conservée 14 jours. Une donnée effacée ou expirée reste donc dans les sauvegardes jusqu'à 14 jours, et revient si vous restaurez une sauvegarde antérieure à l'effacement. Les fichiers de replay ne sont pas dans la sauvegarde de la base : ils sont dans le stockage objet. Voir le guide « Auto-hébergement ».`,
+    },
+    {
+      id: 'contrat',
+      title: 'Signer le contrat de traitement des données',
+      body: `Quand SheepTrack héberge vos données, un contrat de traitement des données les couvre (article 28 du RGPD). Si vous hébergez SheepTrack vous-même, vous n'avez rien à signer et cet onglet n'existe pas.
+
+Ouvrez [Organisation](/organization?tab=privacy), onglet **Contrats et confidentialité**. Les admins peuvent lire le contrat, et seul un **propriétaire** peut l'accepter.
+
+- 1. Choisissez la langue et lisez le texte. La liste des sous-traitants est en dessous.
+- 2. Remplissez le nom légal, l'adresse et le pays de votre entreprise, puis le nom et la fonction de la personne qui signe. Le numéro d'immatriculation est facultatif.
+- 3. Cochez la case, puis **Accepter le contrat**. Une copie du texte part à votre adresse e-mail.
+
+**Copie signée** ouvre une page à imprimer ou à enregistrer en PDF. **Texte exact** télécharge le fichier que vous avez accepté, même après la publication d'une nouvelle version.
+
+Une nouvelle organisation accepte le contrat avant de créer son premier projet. Une organisation plus ancienne voit une bannière, et rien ne s'arrête. Quand une nouvelle version sort, vous restez lié par celle que vous avez acceptée jusqu'à ce qu'un propriétaire accepte la nouvelle.
+
+Si le texte est marqué comme brouillon, vous pouvez le lire, mais personne ne peut encore l'accepter.`,
     },
     {
       id: 'modeles',

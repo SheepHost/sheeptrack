@@ -55,6 +55,7 @@ export class ReplayController {
   async list(@Tenant() t: TenantStore, @Param('projectId') projectId: string, @Query() q: SessionsQuery) {
     const hidden = personalDataHidden(t);
     if (q.distinctId) refusePersonalData(PERSONAL_DATA_DETAIL.distinct_id, t);
+    if (hidden) await this.replay.refuseNamingCohorts(t, projectId, q);
     const page = await this.replay.list(t.orgId!, projectId, q, t.principal?.kind === 'user' ? t.principal.id : undefined, { pathOnlyUrls: hidden });
     return hidden ? { ...page, items: page.items.map(sessionWithoutPersons) } : page;
   }

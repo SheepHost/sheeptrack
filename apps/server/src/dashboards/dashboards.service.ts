@@ -104,7 +104,8 @@ export class DashboardsService {
     const widgets = d.widgets as unknown as (WidgetDto & { id: string })[];
     const slot = limiter(2);
     return Promise.all(widgets.map((w) => slot(async () => {
-      try { return { id: w.id, type: w.type, result: await this.analytics.run(projectId, w.type as QueryType, w.params, orgId, { tenant }) }; }
+      // No money: the widgets do not show it, and a dashboard may be shared publicly by someone who never meant to publish their sales.
+      try { return { id: w.id, type: w.type, result: await this.analytics.run(projectId, w.type as QueryType, w.params, orgId, { tenant, revenue: false }) }; }
       catch (e) {
         if (e instanceof CapabilityRequiredException) return { id: w.id, type: w.type, error: e.message, code: 'capability_required', capability: e.capability, reason: e.detail?.reason };
         return { id: w.id, type: w.type, error: (e as Error).message };

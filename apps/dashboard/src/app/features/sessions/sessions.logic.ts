@@ -49,12 +49,12 @@ export const activeCount = (f: SessionFilters) => [...TEXT_KEYS, ...TRI_KEYS].fi
 export const PLAYLIST_NAME_MAX = 100;
 
 /**
- * API query of the list: session filters + the global period / environment / version. A collection is a choice made by hand: it is listed
+ * API query of the list: session filters + the global period / environment / version / cohorts. A collection is a choice made by hand: it is listed
  * whole, whatever the global filters (a session older than the period would vanish from it without a word).
  */
-export function toSessionQuery(f: SessionFilters, g: Pick<Filters, 'env' | 'version'>, b: Bounds, cursor?: string | null, limit = 25) {
+export function toSessionQuery(f: SessionFilters, g: Pick<Filters, 'env' | 'version' | 'cohort' | 'notCohort'>, b: Bounds, cursor?: string | null, limit = 25) {
   const ms = (s: string | null) => (s === null ? undefined : Number(s) * 1000);
-  const global = f.playlist ? {} : { from: b.from.toISOString(), to: b.to.toISOString(), environment: g.env ?? undefined, appVersion: g.version ?? undefined };
+  const global = f.playlist ? {} : { from: b.from.toISOString(), to: b.to.toISOString(), environment: g.env ?? undefined, appVersion: g.version ?? undefined, cohortIds: g.cohort ?? undefined, excludeCohortIds: g.notCohort ?? undefined };
   return {
     ...global,
     durationMin: ms(f.durMin), durationMax: ms(f.durMax), country: f.country?.replaceAll(' ', ''), platform: f.platform ?? undefined, os: f.os ?? undefined,

@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { Connectivity } from '../core/api';
 import { I18n } from '../core/i18n';
-import { WifiOff } from 'lucide-angular';
+import { PageLoad } from '../core/page-load';
+import { TriangleAlert, WifiOff } from 'lucide-angular';
 import { Button } from './button';
 import { Icon } from './icon';
 
-/** Discreet banner at the bottom of the window, above the phone's bottom bar, shown when the network or API is unreachable. */
+/** Discreet banner at the bottom of the window, above the phone's bottom bar, shown when the network or API is unreachable, or a page's file did not load. */
 @Component({
   selector: 'st-offline-banner',
   imports: [Button, Icon],
@@ -15,6 +16,11 @@ import { Icon } from './icon';
       <div class="bar" role="status">
         <st-icon [icon]="icon" [size]="16" /> <span>{{ t('offline.message') }}</span>
         <button st-button size="sm" variant="secondary" type="button" (click)="net.retry()">{{ t('offline.retry') }}</button>
+      </div>
+    } @else if (page.failed()) {
+      <div class="bar" role="alert">
+        <st-icon [icon]="alert" [size]="16" /> <span>{{ t('pageload.message') }}</span>
+        <button st-button size="sm" variant="secondary" type="button" (click)="page.retry()">{{ t('offline.retry') }}</button>
       </div>
     }
   `,
@@ -31,6 +37,8 @@ import { Icon } from './icon';
 })
 export class OfflineBanner {
   protected readonly net = inject(Connectivity);
+  protected readonly page = inject(PageLoad);
   protected readonly t = inject(I18n).t;
   protected readonly icon = WifiOff;
+  protected readonly alert = TriangleAlert;
 }

@@ -4,16 +4,16 @@ import { BadRequestException } from '@nestjs/common';
 import { afterCursor, decodeCursor, encodeCursor, type IssueSort } from './issues.cursor.js';
 
 const ID = '0b7f9f0e-1c2d-4e3f-8a4b-5c6d7e8f9a0b';
-const row = { id: ID, lastSeen: new Date('2026-05-01T10:00:00.123Z'), firstSeen: new Date('2026-04-01T08:30:00.000Z'), count: 12n };
+const row = { id: ID, lastSeen: new Date('2026-05-01T10:00:00.123Z'), firstSeen: new Date('2026-04-01T08:30:00.000Z'), count: 12n, people: 7 };
 const b64 = (v: unknown) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 
 test('cursor: round trip for every sort, opaque and url-safe', () => {
-  for (const sort of ['lastSeen', 'firstSeen', 'count'] as IssueSort[]) {
+  for (const sort of ['lastSeen', 'firstSeen', 'count', 'people'] as IssueSort[]) {
     const raw = encodeCursor(sort, row);
     assert.match(raw, /^[A-Za-z0-9_-]+$/);
     const c = decodeCursor(raw, sort);
     assert.equal(c.id, ID);
-    assert.deepEqual(c.value, sort === 'count' ? 12n : row[sort]);
+    assert.deepEqual(c.value, sort === 'count' ? 12n : sort === 'people' ? 7n : row[sort]);
   }
   assert.equal(decodeCursor(encodeCursor('lastSeen', { ...row, lastSeen: new Date('2026-05-01T10:00:00.000Z') }), 'lastSeen').value.valueOf(), new Date('2026-05-01T10:00:00.000Z').valueOf(), 'a round millisecond survives');
   assert.equal(decodeCursor(encodeCursor('count', { ...row, count: 123456789012345678n }), 'count').value, 123456789012345678n);
@@ -38,7 +38,7 @@ test('cursor: anything but what encodeCursor produces for this sort is a 400', (
 });
 
 // ---------- keyset semantics against an in-memory table ----------
-type R = { id: string; lastSeen: Date; firstSeen: Date; count: bigint };
+type R = { id: string; lastSeen: Date; firstSeen: Date; count: bigint; people: bigint };
 /** Evaluates the Prisma clause produced by afterCursor on a row: the redundant `lte` bound AND the `OR`. */
 const matches = (w: ReturnType<typeof afterCursor>, r: R, sort: IssueSort) => {
   const bound = (w as unknown as Record<string, { lte: Date | bigint }>)[sort].lte;
@@ -54,13 +54,14 @@ const cmpDesc = (sort: IssueSort) => (a: R, b: R) => (a[sort] > b[sort] ? -1 : a
 const pageOf = (table: R[], sort: IssueSort, limit: number, raw?: string) => {
   const c = raw ? decodeCursor(raw, sort) : undefined;
   const rows = table.filter((r) => !c || matches(afterCursor(sort, c), r, sort)).sort(cmpDesc(sort)).slice(0, limit + 1);
-  return { items: rows.slice(0, limit), next: rows.length > limit ? encodeCursor(sort, rows[limit - 1]) : null };
+  return { items: rows.slice(0, limit), next: rows.length > limit ? encodeCursor(sort, asRow(rows[limit - 1])) : null };
 };
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const mk = (n: number, t: number, count = 1n): R => ({ id: id(n), lastSeen: new Date(t), firstSeen: new Date(t - 1000), count });
+const mk = (n: number, t: number, count = 1n): R => ({ id: id(n), lastSeen: new Date(t), firstSeen: new Date(t - 1000), count, people: count });
+const asRow = (r: R) => ({ ...r, people: Number(r.people) });
 
 test('keyset pages: ties on the sort value, a single row, an exact page, no repeat and no gap', () => {
-  for (const sort of ['lastSeen', 'firstSeen', 'count'] as IssueSort[]) {
+  for (const sort of ['lastSeen', 'firstSeen', 'count', 'people'] as IssueSort[]) {
     // 9 rows, three of them sharing each sort value: ties are broken by id.
     const table = Array.from({ length: 9 }, (_, i) => mk(i + 1, 1_000_000 + Math.floor(i / 3) * 1000, BigInt(Math.floor(i / 3))));
     for (const limit of [1, 2, 3, 4, 9, 10]) {
@@ -90,7 +91,7 @@ test('keyset pages: an issue that moves to the top between two pages is neither 
 });
 
 test('afterCursor: the OR is doubled by a `<=` bound on the sort column, so the planner can start the index range at the cursor', () => {
-  for (const sort of ['lastSeen', 'firstSeen', 'count'] as IssueSort[]) {
+  for (const sort of ['lastSeen', 'firstSeen', 'count', 'people'] as IssueSort[]) {
     const c = decodeCursor(encodeCursor(sort, row), sort);
     const w = afterCursor(sort, c) as unknown as Record<string, unknown>;
     assert.deepEqual(w[sort], { lte: c.value });
@@ -100,7 +101,7 @@ test('afterCursor: the OR is doubled by a `<=` bound on the sort column, so the 
 
 test('afterCursor: the bound never removes a row the OR accepts (rows at, below and above the cursor value)', () => {
   const table = [mk(1, 3000), mk(2, 2000), mk(3, 2000), mk(4, 2000), mk(5, 1000)];
-  const c = decodeCursor(encodeCursor('lastSeen', table[2]), 'lastSeen'); // the middle of the three rows tied at 2000
+  const c = decodeCursor(encodeCursor('lastSeen', asRow(table[2])), 'lastSeen'); // the middle of the three rows tied at 2000
   const w = afterCursor('lastSeen', c);
   assert.deepEqual(table.filter((r) => matches(w, r, 'lastSeen')).map((r) => r.id), [id(2), id(5)]);
 });

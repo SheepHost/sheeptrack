@@ -1,10 +1,10 @@
-import { Bounds, Issue, IssueStatus } from '../../core/api-observe';
+import { Bounds, Issue, IssueSeen, IssueStatus, Occurrence } from '../../core/api-observe';
 import { Filters } from '../../core/filters';
 
 /** Status filter of the list: the default view hides what is done with. */
 export const STATUS_FILTERS = { active: 'open,regressed', resolved: 'resolved', ignored: 'ignored', all: 'open,regressed,resolved,ignored' } as const;
 export type StatusFilter = keyof typeof STATUS_FILTERS;
-export const ISSUE_SORTS = ['lastSeen', 'firstSeen', 'count'] as const;
+export const ISSUE_SORTS = ['lastSeen', 'people', 'firstSeen', 'count'] as const;
 
 export const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === 'string' && Object.hasOwn(STATUS_FILTERS, v); // not `in`: `?status=constructor` walks the prototype
 export const isIssueSort = (v: unknown): v is (typeof ISSUE_SORTS)[number] => ISSUE_SORTS.includes(v as never);
@@ -92,3 +92,24 @@ export function githubFrameLinks(rawStack: unknown, release: unknown, gh: Github
 /** Status after an action, applied optimistically before the server answers. */
 export const withStatus = (i: Issue, status: 'open' | 'resolved' | 'ignored'): Issue => ({ ...i, status, resolvedVersion: status === 'resolved' ? i.lastVersion : null });
 export const canTransition = (from: IssueStatus, to: 'open' | 'resolved' | 'ignored') => (to === 'open' ? from !== 'open' && from !== 'regressed' : from !== to);
+
+/** The sentence that says what the visitor saw: a translation key and its values. */
+export function seenSentence(s: IssueSeen): { key: string; params?: Record<string, string | number> } {
+  if (s.kind === 'request') return { key: s.afterClick ? 'errors.seen.requestAfterClick' : 'errors.seen.request', params: { status: s.status, path: s.path } };
+  return { key: `errors.seen.${s.kind}${s.button ? 'Button' : ''}` };
+}
+
+/** Occurrences that failed the same way: one stack to read, then the times it happened. */
+export interface OccurrenceGroup { first: Occurrence; shown: Occurrence[]; more: Occurrence[] }
+const SHOWN = 3;
+
+/** Groups the occurrences (newest first) by message and stack, so that the same failure 12 times is not 12 identical cards. */
+export function groupOccurrences(list: readonly Occurrence[]): OccurrenceGroup[] {
+  const groups = new Map<string, Occurrence[]>();
+  for (const o of list) {
+    const key = JSON.stringify([o.message, o.stackResolved ?? o.stack]), g = groups.get(key);
+    if (g) g.push(o); else groups.set(key, [o]);
+  }
+  // One row more than the limit is shown as it is: a button to open a single row costs as much room as the row.
+  return [...groups.values()].map((g) => { const n = g.length <= SHOWN + 1 ? g.length : SHOWN; return { first: g[0], shown: g.slice(0, n), more: g.slice(n) }; });
+}

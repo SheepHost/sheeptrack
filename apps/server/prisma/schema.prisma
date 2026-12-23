@@ -46,6 +46,8 @@ model BillingSettings {
   defaultCurrency String @default("eur") @map("default_currency")
   /// Allowance of every organization: { events_per_month?, replay_sessions_per_month?, replay_bytes_per_month? }; absent key = unlimited
   freeLimits      Json   @default("{}") @map("free_limits")
+  /// Monthly allowance of the Starter plan (same keys)
+  starterLimits   Json   @default("{\"events_per_month\": 250000, \"replay_sessions_per_month\": 500, \"replay_bytes_per_month\": 5368709120}") @map("starter_limits")
   /// Monthly allowance of the Premium plan (same keys)
   premiumLimits   Json   @default("{}") @map("premium_limits")
   /// Monthly allowance of the Enterprise plan (same keys)
@@ -62,7 +64,7 @@ model BillingSettings {
   @@map("billing_settings")
 }
 
-/// Sellable products: the plans `premium` and `enterprise` (kind plan). `project` and the module keys are legacy: off for sale, still recognized on old subscriptions
+/// Sellable products: the plans `starter`, `premium` and `enterprise` (kind plan). `project` and the module keys are legacy: off for sale, still recognized on old subscriptions
 model BillingProduct {
   key         String         @id
   /// plan | project | module
@@ -129,9 +131,9 @@ model Organization {
   billingStatus        String    @default("none") @map("billing_status")
   currentPeriodEnd     DateTime? @map("current_period_end") @db.Timestamptz
   cancelAtPeriodEnd    Boolean   @default(false) @map("cancel_at_period_end")
-  /// Hosted plan mirrored from the Stripe subscription by the webhook: free | premium | enterprise
+  /// Hosted plan mirrored from the Stripe subscription by the webhook: free | starter | premium | enterprise
   billingPlan          String    @default("free") @map("billing_plan")
-  /// Paid seats (Enterprise); 0 = no cap (Premium, or an old subscription kept as it was)
+  /// Paid seats (Enterprise); 0 = no cap (Starter, Premium, or an old subscription kept as it was)
   billingSeats         Int       @default(0) @map("billing_seats")
   /// Currency of the Stripe subscription (lower case); kept after cancellation, Stripe locks a customer to one currency
   billingCurrency      String?   @map("billing_currency")
@@ -139,6 +141,9 @@ model Organization {
   retainedPlan         String?   @map("retained_plan")
   retainedSeats        Int       @default(0) @map("retained_seats")
   retainedUntil        DateTime? @map("retained_until") @db.Timestamptz
+  /// Stripe price of the plan line, and of the rights kept after a decrease: an upgrade credits that price, never the one on sale now (null = unknown)
+  billingPriceId       String?   @map("billing_price_id")
+  retainedPriceId      String?   @map("retained_price_id")
   /// Unused: the AI summaries run on the instance key (ANTHROPIC_API_KEY), there is no per-organization key (kept: no destructive migration). Formerly an Anthropic API key, AES-256-GCM with ENCRYPTION_KEY, never returned by the API
   aiApiKey             String?   @map("ai_api_key")
   /// Last 4 characters of that key, shown in the dashboard
@@ -317,6 +322,8 @@ model Project {
   replayQuotaMonth    Int?               @map("replay_quota_month")
   /// RemoteConfig.replay overrides: { enabled, triggers, mask, wifi_only, canvas, cross_origin_iframes }
   settings            Json               @default("{}")
+  /// { event, amountProperty, currency | currencyProperty }: the purchase event revenue is read from (null = not set up)
+  revenue             Json?
   /// Hosted MCP server (/mcp): off by default; allow-list of tool names; write tools also need mcp_write and a write-scoped key
   mcpEnabled          Boolean            @default(false) @map("mcp_enabled")
   mcpTools            String[]           @default(["get_project_overview", "list_events", "query_trends", "query_funnel", "query_retention", "query_paths", "list_errors", "list_flags", "get_experiment_results", "install_check", "list_cohorts", "list_dashboards", "list_annotations", "get_dashboard_results", "list_heatmap_pages", "get_heatmap"]) @map("mcp_tools")
@@ -443,6 +450,11 @@ model ShareLink {
   createdBy      String?   @map("created_by") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
   revokedAt      DateTime? @map("revoked_at") @db.Timestamptz
+  /// argon2id of the optional password; null: anyone holding the link opens it
+  passwordHash   String?   @map("password_hash")
+  /// Unlock tries in the current window (see ShareLinksService.unlock)
+  unlockAttempts Int       @default(0) @map("unlock_attempts")
+  unlockWindowAt DateTime? @map("unlock_window_at") @db.Timestamptz
   project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId])
@@ -600,6 +612,50 @@ model CreditLedger {
   @@map("credit_ledger")
 }
 
+/// Contracts of the hosted offer (one row): is the data processing agreement offered, and the date announced to accept it (nothing is blocked after it).
+model LegalSettings {
+  id          String    @id @default("default")
+  dpaEnabled  Boolean   @default(false) @map("dpa_enabled")
+  dpaDeadline DateTime? @map("dpa_deadline") @db.Date
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("legal_settings")
+}
+
+/// Proof that an organization accepted the data processing agreement. Append-only and without any foreign key: it outlives the
+/// organization and the account (names copied as text), and is removed 5 years after the organization's deletion.
+model DpaAcceptance {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId        String    @map("organization_id") @db.Uuid
+  organizationName      String    @map("organization_name")
+  userId                String    @map("user_id") @db.Uuid
+  userEmail             String    @map("user_email")
+  userName              String?   @map("user_name")
+  userRole              String    @map("user_role")
+  version               String
+  /// YYYY-MM-DD, as written in the document
+  documentDate          String    @map("document_date")
+  /// fr | en
+  language              String
+  /// Exact content of the accepted file, and its SHA-256
+  text                  String
+  textSha256            String    @map("text_sha256")
+  legalName             String    @map("legal_name")
+  address               String
+  registrationNumber    String?   @map("registration_number")
+  /// ISO 3166-1 alpha-2
+  country               String
+  signatoryName         String    @map("signatory_name")
+  signatoryTitle        String    @map("signatory_title")
+  acceptedAt            DateTime  @default(dbgenerated("clock_timestamp()")) @map("accepted_at") @db.Timestamptz
+  /// Set by a trigger when the organization is deleted: starts the 5 years
+  organizationDeletedAt DateTime? @map("organization_deleted_at") @db.Timestamptz
+
+  @@index([organizationId, acceptedAt(sort: Desc)])
+  @@index([organizationDeletedAt])
+  @@map("dpa_acceptances")
+}
+
 /// Extra usage already converted into points, per month and quota (in rate units: thousands of events, sessions, 100 MB blocks).
 model CreditCharge {
   organizationId String       @map("organization_id") @db.Uuid
@@ -672,7 +728,7 @@ model PageviewFact {
   environment    String
   appVersion     String?  @map("app_version")
   path           String
-  source         String
+  source         String?
   campaign       String?
   country        String?
   browser        String?
@@ -786,6 +842,8 @@ model ReportSchedule {
   creator        User?    @relation(fields: [createdBy], references: [id], onDelete: SetNull)
   recipients     ReportRecipient[]
   deliveries     ReportDelivery[]
+  externalRecipients ReportExternalRecipient[]
+  externalDeliveries ReportExternalDelivery[]
 
   @@index([dashboardId])
   @@index([organizationId])
@@ -1429,4 +1487,60 @@ model AlertRule {
   @@index([projectId, createdAt])
   @@index([organizationId, enabled])
   @@map("alert_rules")
+}
+
+/// Someone outside the organization who gets a schedule's report once they confirmed their address (#198). No account, no role:
+/// their report leaves out every widget that shows personal data. The foreign keys (organization, inviting user) are in the SQL.
+model ReportExternalRecipient {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scheduleId     String    @map("schedule_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  email          String
+  language       String    @default("en")
+  /// pending | confirmed | unsubscribed
+  state          String    @default("pending")
+  tokenHash      String?   @unique @map("token_hash")
+  tokenExpiresAt DateTime? @map("token_expires_at") @db.Timestamptz
+  invitedAt      DateTime  @default(now()) @map("invited_at") @db.Timestamptz
+  invitedBy      String?   @map("invited_by") @db.Uuid
+  confirmedAt    DateTime? @map("confirmed_at") @db.Timestamptz
+  unsubscribedAt DateTime? @map("unsubscribed_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  schedule       ReportSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  deliveries     ReportExternalDelivery[]
+
+  @@unique([scheduleId, email], map: "report_external_recipients_schedule_email_key")
+  @@index([organizationId])
+  @@map("report_external_recipients")
+}
+
+/// Confirmation mails sent to outside addresses, kept 30 days: the caps count them, so removing and adding an address again changes nothing.
+model ReportExternalInvite {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  email          String
+  sentAt         DateTime @default(now()) @map("sent_at") @db.Timestamptz
+
+  @@index([organizationId, sentAt], map: "report_external_invites_org_sent_idx")
+  @@map("report_external_invites")
+}
+
+/// Same as ReportDelivery, for an external recipient.
+model ReportExternalDelivery {
+  scheduleId     String   @map("schedule_id") @db.Uuid
+  slot           DateTime @db.Timestamptz
+  recipientId    String   @map("recipient_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  /// pending | sent | failed
+  state          String   @default("pending")
+  attempts       Int      @default(0)
+  error          String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  schedule       ReportSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  recipient      ReportExternalRecipient @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@id([scheduleId, slot, recipientId])
+  @@index([slot])
+  @@map("report_external_deliveries")
 }

@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { defer, firstValueFrom } from 'rxjs';
 import { apiUrl, seg } from './api';
+import { ShareGrants } from './share-grants';
 import { Filters, dayEnd, dayStart, localDay, orderedDates, shiftDays } from './filters';
 
 // ---- period helpers (shared by overview, events, sessions, errors) ----
@@ -82,9 +83,16 @@ export interface Issue {
   lastVersion: string | null; versions: string[]; resolvedVersion: string | null;
   /** Latest occurrence inside a session with a replay (list only): open the replay at `ts`. */
   replay?: { sessionId: string; ts: string } | null;
+  /** Over the period (list only): people affected, the page that reaches most of them, how many pages there are, and what the last visitor saw. */
+  people?: number; pages?: IssuePlace[]; pageCount?: number; seen?: IssueSeen | null;
   /** Linked GitHub issue. pending = being created; gone = deleted on GitHub (it can be created again). Absent on older servers. */
   githubIssueNumber?: number | null; githubIssueUrl?: string | null; githubState?: 'pending' | 'open' | 'closed' | 'gone' | null; githubClaimedAt?: string | null;
 }
+export interface IssuePlace { path: string; people: number; occurrences: number }
+/** Facts recorded around the latest occurrence; never a cause. */
+export type IssueSeen =
+  | { kind: 'blocked' | 'repeated' | 'click'; button: boolean }
+  | { kind: 'request'; status: number; path: string; afterClick: boolean };
 export interface Occurrence { id: string; ts: string; distinctId: string | null; sessionId: string | null; release: string | null; message: string | null; stack: string | null; stackResolved: string | null; url: string | null }
 export interface IssueSession {
   id: string; distinctId: string | null; startedAt: string; durationMs: number; errorCount: number; hasReplay: boolean; platform: string | null; appVersion: string | null; country: string | null;
@@ -98,7 +106,11 @@ export interface SuspectCommit {
   frame: { path: string; line: number; ref: string } | null;
   pausedUntil?: string | null;
 }
-export interface IssueDetail { issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[] }
+export interface IssueDetail {
+  issue: Issue; occurrences: Occurrence[]; sessions: IssueSession[];
+  /** Absent on older servers. */
+  impact?: { people: number; occurrences: number; pages: IssuePlace[]; pageCount: number }; seen?: IssueSeen | null;
+}
 export type SegmentTone = 'good' | 'bad' | 'neutral';
 export interface AiSummary {
   sessionId: string; summary: string; intent: string; outcome: 'success' | 'failure' | 'unclear';
@@ -112,8 +124,10 @@ export type AiSummaryState =
   | { status: 'none'; usage: AiUsage }
   | { status: 'ready'; summary: AiSummary; usage: AiUsage };
 export interface Page<T> { items: T[]; nextCursor: string | null }
-export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; session?: SessionRow; events?: TimelineEvent[] }
-export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null }
+export interface ShareInfo { kind: 'replay' | 'project'; projectId: string; expiresAt: string | null; hasPassword?: boolean; session?: SessionRow; events?: TimelineEvent[] }
+export interface ShareLink { id: string; token: string; url: string; expiresAt: string | null; hasPassword?: boolean }
+/** Proof that the password of a share link was typed, sent back in the X-Share-Unlock header (never in the URL). */
+export interface ShareGrant { grant: string; expiresAt: string }
 
 /** Drops empty values so a query object can be passed as-is. */
 export function toParams(q: Record<string, string | number | boolean | null | undefined>): HttpParams {
@@ -134,9 +148,15 @@ export class ObserveApi {
   private del = (path: string) => firstValueFrom(defer(() => this.http.delete<void>(apiUrl(path))));
   private patch = <T>(path: string, body: unknown) => firstValueFrom(defer(() => this.http.patch<T>(apiUrl(path), body)));
   private p = (id: string) => `/projects/${seg(id)}`;
+  private readonly grants = inject(ShareGrants);
+  /** A public share route, with the unlock grant of the link when its password was typed in this tab. */
+  private shareGet = <T>(token: string, path: string, q: Q = {}) => {
+    const grant = this.grants.get(token);
+    return firstValueFrom(defer(() => this.http.get<T>(apiUrl(`/share/${seg(token)}${path}`), { params: toParams(q), headers: grant ? { 'X-Share-Unlock': grant } : {} })));
+  };
 
-  static filters(b: Bounds, env: string | null, version: string | null) {
-    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}) };
+  static filters(b: Bounds, env: string | null, version: string | null, cohorts: { cohortIds?: string[]; excludeCohortIds?: string[] } = {}) {
+    return { dateFrom: b.from.toISOString(), dateTo: b.to.toISOString(), ...(env ? { environment: env } : {}), ...(version ? { appVersion: version } : {}), ...cohorts };
   }
   web(project: string, filters: object, interval: 'hour' | 'day') { return this.post<WebResult>(`${this.p(project)}/analytics/web`, { interval, filters }); }
   trends(project: string, filters: object, interval: 'hour' | 'day', series: TrendSeries[], compare = true) {
@@ -171,10 +191,12 @@ export class ObserveApi {
   removeFromPlaylist(project: string, id: string, sessionId: string) {
     return this.del(`${this.p(project)}/session-playlists/${seg(id)}/items/${seg(sessionId)}`);
   }
-  createShare(project: string, sessionId: string, expiresInDays: number) { return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays }); }
+  createShare(project: string, sessionId: string, expiresInDays: number, password?: string) {
+    return this.post<ShareLink>(`${this.p(project)}/share-links`, { targetKind: 'replay', targetId: sessionId, expiresInDays, ...(password ? { password } : {}) });
+  }
 
   issues(project: string, q: Q) { return this.get<Page<Issue>>(`${this.p(project)}/issues`, q); }
-  issue(project: string, id: string) { return this.get<IssueDetail>(`${this.p(project)}/issues/${seg(id)}`, { limit: 30 }); }
+  issue(project: string, id: string, period: { from?: string; to?: string; version?: string } = {}) { return this.get<IssueDetail>(`${this.p(project)}/issues/${seg(id)}`, { limit: 30, ...period }); }
   setIssueStatus(project: string, id: string, status: 'open' | 'resolved' | 'ignored') {
     return this.patch<Issue>(`${this.p(project)}/issues/${seg(id)}`, { status });
   }
@@ -183,9 +205,14 @@ export class ObserveApi {
   /** Opens (or returns the existing) GitHub issue of an error in the project's linked repo. */
   createGithubIssue(project: string, id: string) { return this.post<Issue>(`${this.p(project)}/issues/${seg(id)}/github`, {}); }
 
-  shareInfo(token: string) { return this.get<ShareInfo>(`/share/${seg(token)}`); }
-  shareSessions(token: string, q: Q) { return this.get<Page<SessionRow>>(`/share/${seg(token)}/sessions`, q); }
-  shareSession(token: string, id: string) { return this.get<SessionDetail>(`/share/${seg(token)}/sessions/${seg(id)}`); }
-  shareChunks(token: string, id: string) { return this.get<ChunkInfo[]>(`/share/${seg(token)}/sessions/${seg(id)}/replay`); }
-  shareChunk(token: string, id: string, seq: number) { return this.get<unknown>(`/share/${seg(token)}/sessions/${seg(id)}/replay/${seq}`); }
+  shareInfo(token: string) { return this.shareGet<ShareInfo>(token, ''); }
+  /** Checks the password of a share link (401 wrong_password, 429 too many tries) and keeps the grant for this tab. */
+  async unlockShare(token: string, password: string): Promise<void> {
+    const g = await this.post<ShareGrant>(`/share/${seg(token)}/unlock`, { password });
+    this.grants.set(token, g);
+  }
+  shareSessions(token: string, q: Q) { return this.shareGet<Page<SessionRow>>(token, '/sessions', q); }
+  shareSession(token: string, id: string) { return this.shareGet<SessionDetail>(token, `/sessions/${seg(id)}`); }
+  shareChunks(token: string, id: string) { return this.shareGet<ChunkInfo[]>(token, `/sessions/${seg(id)}/replay`); }
+  shareChunk(token: string, id: string, seq: number) { return this.shareGet<unknown>(token, `/sessions/${seg(id)}/replay/${seq}`); }
 }

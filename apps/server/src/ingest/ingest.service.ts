@@ -26,8 +26,9 @@ import { customHostOf, graceOver } from '../modules/custom-hosts.js';
 import { ModuleRequiredException } from '../modules/gate.js';
 import { CohortsService } from '../cohorts/cohorts.service.js';
 import { effectiveActive, toFlagDefinition } from '../flags/flags.lib.js';
+import { exemptOn, servedTexts } from '../consent/consent.lib.js';
 import {
-  SESSION_ID_RE, TtlCache, isId, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, parseConsentReceipt, withdrawChoices, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, refererOrigin, parseUA, resolveCohorts,
+  SESSION_ID_RE, TtlCache, isId, MAX_SEQ, parseSeq, clampTs, cohortIds, consoleLevels, consentAllows, errorFingerprint, fromDevice, narrowStrict, parseConsentReceipt, withdrawChoices, flagProps, inflate, isCheckpoint, isGzip, isObject, isServerOnly, originAllowed, parseJson, refererOrigin, parseUA, resolveCohorts,
   type CleanEvent, type ConsentChoices, type ConsentLogLite, type ConsentPolicy, type parseBatch,
 } from './ingest.lib.js';
 
@@ -319,9 +320,11 @@ export class IngestService {
     } else if (!p.allowedOrigins.length) {
       checks.push({ id: 'origin', ok: false, message: 'No allowed origin: every browser request is refused', fix: 'Add your site origins in Settings > Project > Allowed origins, then re-run with &origin=https://your-site.' });
     }
-    checks.push({ id: 'consent', ok: true, message: (await this.consentConfig(p))
-      ? 'Consent banner published: the SDK shows it and stores ids only after the visitor agrees'
-      : 'No consent banner published: the SDK measures without cookies or storage (no replay); publish one in Consent to go further' });
+    const banner = await this.consentConfig(p), exempt = exemptOn(await this.publishedConsent(p));
+    checks.push({ id: 'consent', ok: true, message: banner
+      ? `Consent banner published: the SDK shows it and stores ids only after the visitor agrees${exempt ? '; until then, strict exempt measurement only (page views, clicks, scroll depth)' : ''}`
+      : exempt ? 'No consent banner published, strict exempt measurement on: page views, clicks and scroll depth only, without cookies or storage; publish a banner in Consent to go further'
+        : 'No consent banner published: the SDK measures without cookies or storage (no replay). Visitors in the EU must consent to this: publish a banner, or turn on strict exempt measurement, in Consent' });
     // Yes/no only: a timestamp would expose the site's live activity to anyone holding the (public) key.
     const [hit] = await this.prisma.withOrg(p.orgId, (tx) => tx.$queryRaw<unknown[]>`SELECT 1 FROM events WHERE project_id = ${p.id}::uuid LIMIT 1`);
     checks.push(hit ? { id: 'events', ok: true, message: 'Events received' }
@@ -330,13 +333,17 @@ export class IngestService {
   }
 
   // ---------- consent (FR-CMP-05/08, SEC-18) ----------
-  private consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
-    return this.consentConfigs.get(p.id, async () => {
-      const row = await this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
-        where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
-      }));
-      return row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
-    });
+  /** The latest published consent config, banner switched on or off: its settings also rule the measurement without a banner. */
+  private publishedConsent(p: ProjectCtx): Promise<ConsentConfig | null> {
+    return this.consentConfigs.get(p.id, () => this.prisma.withOrg(p.orgId, (tx) => tx.consentConfig.findFirst({
+      where: { projectId: p.id, publishedAt: { not: null } }, orderBy: { version: 'desc' },
+    })));
+  }
+
+  /** The banner the SDK shows, or null when none is published or the published one is switched off. */
+  private async consentConfig(p: ProjectCtx): Promise<ConsentConfig | null> {
+    const row = await this.publishedConsent(p);
+    return row && (row.settings as { enabled?: boolean } | null)?.enabled !== false ? row : null;
   }
 
   private async policy(p: ProjectCtx): Promise<ConsentPolicy | null> {
@@ -431,12 +438,20 @@ export class IngestService {
     const identified = (e: CleanEvent) => e.identified === true || e.event === '$identify';
     // FR-CMP-08: identified events (and $identify traits) need personalization consent, else they are dropped.
     const allowId = batch.events.some(identified) && (await this.allows(p, 'personalization', batch.consent));
-    const accepted = batch.events.filter((e) => allowId || !identified(e));
-    const rejected = batch.rejected + batch.events.length - accepted.length;
+    const kept = batch.events.filter((e) => allowId || !identified(e));
 
     const country = this.geo.country(req.ip); // the IP itself is never stored (SEC-04)
     const ua = typeof req.headers['user-agent'] === 'string' ? parseUA(req.headers['user-agent']) : {};
-    enrichEvents(accepted, ua, country);
+    enrichEvents(kept, ua, country);
+    // Strict exempt measurement: events the SDK marked, and with exempt measurement on, every event of a visitor who has not accepted
+    // analytics. With the banner switched off nobody can have accepted (and the client's claim is not checked then): all of them.
+    // The mark can only narrow, never widen. Other event types, and identified events, are dropped and counted as rejected.
+    // What the operator's own server declares (an invoice paid) is not measured on a visitor: it is left as it is.
+    const published = await this.publishedConsent(p);
+    const strictAll = exemptOn(published) && (!(await this.consentConfig(p)) || !(await this.allows(p, 'analytics', batch.consent)));
+    const device = typeof req.headers.origin === 'string' || batch.consent !== undefined;
+    const accepted = kept.filter((e) => !((strictAll && (device || fromDevice(e))) || e.props?.$strict === true) || narrowStrict(e));
+    const rejected = batch.rejected + batch.events.length - accepted.length;
 
     const inserted = accepted.length ? await this.prisma.withOrg(p.orgId, async (tx) => {
       const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -779,8 +794,10 @@ export class IngestService {
   // ---------- remote config & flags ----------
   async remoteConfig(p: ProjectCtx): Promise<RemoteConfig> {
     const replay = replaySettings(p);
-    const cfg = await this.consentConfig(p);
-    const st = (cfg?.settings ?? {}) as Partial<NonNullable<RemoteConfig['consent']>>;
+    const row = await this.publishedConsent(p);
+    const st = (row?.settings ?? {}) as Partial<NonNullable<RemoteConfig['consent']>> & { enabled?: boolean };
+    const cfg = row && st.enabled !== false ? row : null;
+    const measurement = { exempt_analytics: st.exempt_analytics ?? false, respect_gpc: st.respect_gpc ?? true, validity_days: st.validity_days ?? 180 };
     return {
       project_id: p.id,
       environment_default: p.environmentDefault,
@@ -799,14 +816,14 @@ export class IngestService {
       consent: cfg && {
         enabled: true,
         version: cfg.version,
-        exempt_analytics: st.exempt_analytics ?? false,
-        respect_gpc: st.respect_gpc ?? true,
-        validity_days: st.validity_days ?? 180,
+        ...measurement,
         regions: st.regions ?? 'eu',
         categories: cfg.categories as NonNullable<RemoteConfig['consent']>['categories'],
-        texts: cfg.texts as NonNullable<RemoteConfig['consent']>['texts'],
+        texts: servedTexts(cfg.texts, measurement, replay.mask?.all_inputs !== false) as NonNullable<RemoteConfig['consent']>['texts'],
         style: st.style ?? {},
       },
+      // A project without a banner (none published, or switched off): its own settings, for the measurement without a banner.
+      ...(!cfg && row && { measurement }),
       flags_etag: (await this.flagSet(p, p.environmentDefault)).etag,
     };
   }

@@ -4,16 +4,33 @@ const guide: Guide = {
   slug: 'cohortes',
   category: 'analytics',
   title: 'Cohorts',
-  summary: 'Group users by rules or by a list of identifiers, to target feature flags.',
+  summary: 'Group users by rules or by a list of identifiers, to filter the analyses and the replays, or to target feature flags.',
   sections: [
     {
       id: 'questions',
       title: 'What it answers',
-      body: `A cohort is a named group of users: "Pro subscribers", "bought at least twice this month", "beta testers". Once created, you pick it as a condition in the rules of a [feature flag](/flags) to reserve a feature for that group.
+      body: `A cohort is a named group of users: "Pro subscribers", "bought at least twice this month", "beta testers". Once created, it does two things: it shows what that group does in your analyses and replays, and it reserves a feature for that group in the rules of a [feature flag](/flags).
 
-Cohorts are managed in [Cohorts](/cohorts).
+Cohorts are managed in [Cohorts](/cohorts).`,
+    },
+    {
+      id: 'filter',
+      title: 'Filter an analysis or the replays by cohort',
+      body: `The short way: open the cohort, then click **See retention** or **See replays**. The filter is already set.
 
-The interface analyses (trends, funnels...) have no cohort filter yet. The API accepts it (\`filters.cohortIds\` to keep, \`filters.excludeCohortIds\` to exclude).`,
+From an analysis:
+
+1. Click "Filters" at the top of the page.
+2. In **In cohort**, pick the group to keep. In **Not in cohort**, pick the one to leave out. You can use both: "Pro subscribers" without "internal team", for example.
+3. A line at the top of the page names the chosen cohort. "Remove filter" goes back to everyone.
+
+The filter follows you from page to page: overview, trends, events, funnels, retention, paths, dashboards and replays. It is also in the page address, so a link sent to a colleague opens the same view. An analysis added to a dashboard keeps its cohort.
+
+Errors and heatmaps have no such filter: their figures are not kept per user. The page says so when a cohort is chosen.
+
+The filter uses the current members of the cohort, even when you look at an old period.
+
+Through the API: \`filters.cohortIds\` to keep and \`filters.excludeCohortIds\` to exclude in the analyses, \`cohortIds\` and \`excludeCohortIds\` in the session list.`,
     },
     {
       id: 'dynamic',
@@ -57,10 +74,11 @@ To change the list later, open the cohort and use "Replace members with a CSV fi
 - Behaviour rules count events. They cannot find people who have **never** done an event. With "<", "<=" or "is", the comparison only covers people who did it at least once: "< 3 times" means 1 or 2 times.
 - Person-property rules only see identified users, with the properties sent by \`identify\`. This needs the "Personalization" consent: see Identify users.
 - Static cohort identifiers must be exactly those sent to \`identify\` (case included).
+- If your role has no access to personal data, you can only filter by cohorts built on events. Fixed lists and property rules point to specific people.
 - In a flag, a cohort requires server-side evaluation: the flag is then not sent to SDKs.`,
     },
   ],
-  related: ['retention', 'feature-flags', 'identifier-utilisateurs', 'parcours'],
+  related: ['retention', 'replays', 'feature-flags', 'identifier-utilisateurs', 'parcours'],
 };
 
 export default guide;

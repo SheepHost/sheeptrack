@@ -6,12 +6,12 @@ import { I18n } from '../../core/i18n';
 import { PlayerFrame } from './player-frame';
 import { Settings } from '../../core/settings';
 import { Button, DetailHead, Option, SegmentedControl, Skeleton } from '../../ui';
-import { valueOf } from '../observe/format';
+import { valueOf, visitorName } from '../observe/format';
 import { LoadError } from '../observe/load-error';
 import { ChunkLoader } from './chunk-loader';
 import { ReadyWatchdog } from './ready-watchdog';
 import { ClickLabel, Marker, ParentMessage, parsePlayerMessage } from './player-protocol';
-import { buildConsole, buildNetwork, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref } from './player.logic';
+import { JUMP_LEAD_MS, buildConsole, buildNetwork, commentMarkers, jumpTarget, loadMeta, pageBase, reachedEnd, replayOrigin, saveSkipInactivePref, skipInactivePref } from './player.logic';
 import { ProblemRow, StoryRow, buildStory, indexAt, isProblem, labelAt, mergeLabels } from './story.logic';
 import { clock, duration, pageName, problemDetail, problemText, problemTone, rowDetail, rowText, seenText, sourceText } from './story.text';
 import { actionFor, missingView, replayInfo } from './replay-status';
@@ -27,7 +27,7 @@ export interface ReplaySource {
 /** ms from the replay origin, 0 for a date that does not parse. */
 const offsetOf = (iso: string, origin: number): number => { const t = Date.parse(iso) - origin; return Number.isFinite(t) ? Math.max(0, t) : 0; };
 
-const LEAD_MS = 2000; // context shown before an event when jumping to it
+const LEAD_MS = JUMP_LEAD_MS; // context shown before an event when jumping to it
 const PAGE_SHOWN_MS = 500; // a page view is recorded a few ms before the page is drawn
 interface RowView { row: StoryRow; i: number; text: string; detail: string; tone: '' | 'bad' | 'idle'; page: string }
 
@@ -50,7 +50,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
           <!-- not .page: the routed page around this component already sets the column, padding and width -->
           <div class="body">
           <st-detail-head>
-            <h1>{{ d.detail.session.distinctId === null ? t('sessions.userHidden') : d.detail.session.distinctId || t('sessions.anonymous') }}</h1>
+            <h1 [title]="d.detail.session.distinctId ?? ''">{{ visitorName(t, d.detail.session.distinctId) }}</h1>
             <div dh-actions><ng-content select="[replay-actions]" /></div>
             <p dh-meta class="sub">{{ summary() }}</p>
           </st-detail-head>
@@ -97,16 +97,18 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
             </nav>
           }
 
-          <div class="layout">
+          <div class="layout" [style.--ratio]="ratio()">
             <div class="main" #main>
               @if (d.chunks.length) {
                 @if (embed(); as e) {
                   <!-- sandbox must be static (Angular forbids binding it). allow-same-origin only for a player on another origin (SEC-07). -->
                   <!-- The one-item @for remounts the iframe (new key) when the player never answered and the user retries. -->
+                  <div class="screen">
                   @for (k of frameKeys(); track k) {
                     @if (e.external) { <iframe #frame class="player" [src]="e.url" sandbox="allow-scripts allow-same-origin" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                     @else { <iframe #frame class="player" src="/player/index.html" sandbox="allow-scripts" allow="fullscreen" [title]="t('sessions.playerTitle')" (load)="onFrameLoad()"></iframe> }
                   }
+                  </div>
                 }
                 @if (noDomain()) {
                   <p class="notice small" role="note">{{ t('sessions.playerDomain') }}@if (!shared()) { {{ ' ' }}<a routerLink="/help/auto-hebergement">{{ t('sessions.playerDomainHelp') }}</a> }</p>
@@ -185,6 +187,7 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
                     <details class="tech" (toggle)="techOpen.set($any($event.target).open)">
                       <summary class="small">{{ t('sessions.tech.show', { n: d.detail.events.length }) }}</summary>
                       @if (techOpen()) {
+                        @if (d.detail.session.distinctId; as id) { <p class="small muted">{{ t('sessions.tech.visitor') }} <code class="vid">{{ id }}</code></p> }
                         <h3 class="small">{{ t('sessions.tech.events') }}</h3>
                         <ol class="items">
                           @for (e of techEvents(); track $index) {
@@ -247,7 +250,10 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .tag.bad { background: var(--danger-tint); color: var(--danger-text); }
     .layout { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
     .main { display: grid; gap: var(--sp-3); }
-    .player { width: 100%; height: min(70vh, 640px); min-height: 320px; border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
+    /* The frame takes the proportions of the recorded window (--ratio, height over width) plus the player's own bars (86px), so a
+       desktop recording has no empty bands; a phone recording stops at the height of the screen. */
+    .screen { container-type: inline-size; }
+    .player { width: 100%; height: clamp(320px, calc(100cqw * var(--ratio, .625) + 88px), min(74vh, 800px)); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); display: block; }
     .player:fullscreen { border: 0; border-radius: 0; }
     .missing { background: var(--surface); border-radius: var(--r-card); padding: var(--sp-5); display: grid; gap: var(--sp-3); align-content: start; min-height: 300px; }
     .missing p { margin: 0; }
@@ -260,7 +266,9 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     /* Four tabs with the AI summary: columns sized to their labels (the thumb follows the measured button), so "Problems 2" and
        "AI summary" are not cut while "Story" has room to spare. */
     .side st-segmented { width: 100%; grid-auto-columns: auto; }
-    .story { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r-card); max-height: min(60vh, 560px); overflow-y: auto; }
+    .story { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r-card); overflow-y: auto;
+      /* the list ends with the player beside it: same height, minus the tabs above and the technical details below */
+      max-height: max(320px, calc(clamp(320px, calc((100cqw - 360px - var(--sp-4)) * var(--ratio, .625) + 88px), min(74vh, 800px)) - 2 * var(--hit) - 2 * var(--sp-3) - 20px)); }
     .pg { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; gap: var(--sp-2); background: var(--surface); padding: var(--sp-2) var(--sp-3) var(--sp-1);
       font-weight: 600; font-size: var(--fs-13); border-top: 1px solid var(--border); }
     .pg:first-child { border-top: 0; } .pg .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pg .num { font-weight: 400; color: var(--text-2); }
@@ -276,19 +284,21 @@ interface RowView { row: StoryRow; i: number; text: string; detail: string; tone
     .empty { margin: 0; padding: var(--sp-3); }
     .notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); }
     .tech summary { cursor: pointer; display: flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); color: var(--primary-text); font-weight: 560; }
+    .vid { overflow-wrap: anywhere; }
     .tech h3 { margin: var(--sp-2) 0 var(--sp-1); font-weight: 600; }
     .items { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; background: var(--surface); border-radius: var(--r-control); font-size: var(--fs-12); }
     .items button { display: grid; grid-template-columns: 2.8rem auto minmax(0, 1fr); gap: var(--sp-2); align-items: center; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border);
       background: none; padding: var(--sp-1) var(--sp-2); min-height: var(--hit); cursor: pointer; font: inherit; color: inherit; }
     .items button:hover, .items button:focus-visible { background: var(--hover); } .items button.bad code { color: var(--danger-text); }
     .items .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .story { max-height: 420px; } .player { height: 60vh; } }
+    @container (max-width: 820px) { .layout { grid-template-columns: minmax(0, 1fr); } .story { max-height: 420px; } }
   `,
 })
 export class SessionReplay {
   private readonly i18n = inject(I18n);
   protected readonly t = this.i18n.t;
   protected readonly valueOf = valueOf;
+  protected readonly visitorName = visitorName;
   protected readonly clock = clock;
   protected readonly actionFor = actionFor;
   private readonly settings = inject(Settings);
@@ -329,6 +339,8 @@ export class SessionReplay {
   readonly time = signal(0);
   /** Texts of the clicked elements, read by the player in the recorded page. */
   private readonly labels = signal<ClickLabel[]>([]);
+  /** Height over width of the recorded window, once the player knows it. */
+  protected readonly ratio = signal<number | null>(null);
   private playing = false;
   private ready = false;
   /** Seek asked before the player was ready, sent once it is. */
@@ -415,6 +427,14 @@ export class SessionReplay {
     return this.problems().map((row: ProblemRow) => ({ row, text: problemText(this.t, row, labels.get(row.id), shared), detail: problemDetail(this.t, row, shared), tone: problemTone(row) }));
   });
 
+  /** For the support ticket of a share link: the first problem found and the page it happened on (the first page when there is none). */
+  readonly firstProblem = computed<{ page: string | null; problem: { text: string; t: number } | null }>(() => {
+    const visits = this.visits(), first = this.problemViews()[0];
+    const pageOf = (i: number) => { const v = visits[i]; return v ? v.url ?? pageName(this.t, v) : null; };
+    if (!first) return { page: pageOf(0), problem: null };
+    return { page: pageOf(first.row.visit), problem: { text: first.text, t: first.row.t } };
+  });
+
   protected readonly rowNow = computed(() => {
     const rows = this.story().rows;
     let i = indexAt(rows, this.time());
@@ -476,6 +496,7 @@ export class SessionReplay {
         this.playing = m.playing;
       }
       else if (m.type === 'labels') { if (m.items.length) this.labels.update((cur) => mergeLabels(cur, m.items)); }
+      else if (m.type === 'pageSize') this.ratio.set(m.height / m.width);
       else if (m.type === 'skipInactive') saveSkipInactivePref((k, v) => store.set(k, v), m.value);
     };
     addEventListener('message', onMessage);
@@ -522,7 +543,7 @@ export class SessionReplay {
 
   private reset(): void {
     this.watchdog.disarm(); this.playing = false; this.ready = false; this.pendingSeek = null; this.pendingPlay = false; this.loader.reset(); this.chunkError.set(false); this.playerStalled.set(false);
-    this.time.set(0); this.labels.set([]); this.techOpen.set(false);
+    this.time.set(0); this.ratio.set(null); this.labels.set([]); this.techOpen.set(false);
   }
 
   private post(m: ParentMessage): void {

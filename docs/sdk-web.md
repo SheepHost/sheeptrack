@@ -16,6 +16,7 @@ A test (`packages/sdk-web/test/docs.test.ts`) fails when a public export, an ini
 - [Caps and limits](#caps-and-limits)
 - [Offline and page close](#offline-and-page-close)
 - [Session replay](#session-replay)
+- [No-code tools](#no-code-tools)
 - [Framework recipes](#framework-recipes)
 - [Troubleshooting](#troubleshooting)
 
@@ -34,7 +35,7 @@ Script tag. The file defines `window.SheepTrack` (the same functions as the npm 
 | `data-env` | `prod` or `dev`. Any other value is ignored (the project's default environment applies). |
 | `data-debug` | Present (any value, even empty): same as `debug: true`. |
 
-npm package: `npm install @sheeptrack/web`, then `import { init, track } from '@sheeptrack/web'`. The package is ESM only and has no side effect on import. The consent banner (`consent.js`), the replay recorder (`replay.js`) and the error fingerprint code (`fingerprint.js`, loaded on the first error; without it errors are sent with no fingerprint and the server computes one) and the setup error hints (`hints.js`) are separate chunks loaded on demand; with the script tag, serve the five files from the same folder (the instance does so under `/sdk/`).
+npm package: `npm install @sheeptrack/web`, then `import { init, track } from '@sheeptrack/web'`. The package is ESM only and has no side effect on import. The consent banner (`consent.js`), the replay recorder (`replay.js`) and the error fingerprint code (`fingerprint.js`, loaded on the first error; without it errors are sent with no fingerprint and the server computes one) the setup error hints (`hints.js`) and the strict exempt measurement (`strict.js`) are separate chunks loaded on demand; with the script tag, serve the six files from the same folder (the instance does so under `/sdk/`).
 
 Exported types: `InitOptions`, `ConsentCategory` (`'necessary' | 'analytics' | 'replay' | 'personalization' | 'marketing'`) and `ConsentChoices` (`Partial<Record<ConsentCategory, boolean>>`).
 
@@ -58,7 +59,7 @@ Exported types: `InitOptions`, `ConsentCategory` (`'necessary' | 'analytics' | '
 | `batchInterval` | `number` (ms) | `5000` | Delay before a queued event is sent. |
 | `batchSize` | `number` | `20` | Queue length that triggers an immediate send. It is a trigger, not a cap: one request carries up to 100 events. |
 | `flagsPollMs` | `number` (ms) | `30000` | How often feature flag definitions are refreshed (only while the tab is visible). |
-| `debug` | `boolean` | `false` | Logs to the console, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403), no consent banner published. The messages are loaded only in debug mode. On the script tag: `data-debug`. |
+| `debug` | `boolean` | `false` | Logs to the console, once each, what keeps events from arriving and the fix: missing key or host, key refused (401), origin refused (403), no consent banner published, custom events dropped by the strict exempt measurement. The messages are loaded only in debug mode. On the script tag: `data-debug`. |
 
 Options are read once: a second call to `init` is ignored, with its options. Nothing validates the numeric options; pass sensible values.
 
@@ -88,6 +89,8 @@ track(event: string, props?: Record<string, unknown>): void
 ```
 
 Sends a custom event. `event` must be a non-empty string (the server refuses names over 200 characters and drops the event). `props` is copied through JSON at call time: a value that cannot be serialized (circular object, `BigInt`) drops the whole event instead of blocking the queue. Standard properties (`url`, `referrer`, ...) are added; yours win on a name clash. Names starting with `$` are reserved: see [Reserved events](#reserved-events).
+
+Custom events are **not sent** in the strict exempt measurement (a project with exempt measurement on, and a visitor who has not accepted `analytics`): see [Strict exempt measurement](#strict-exempt-measurement). They are dropped, not held, and `debug: true` says so once in the console.
 
 ```ts
 track('plan_selected', { plan: 'pro', seats: 5 });
@@ -131,7 +134,7 @@ optIn(['analytics', 'replay']);   // personalization and marketing stay refused
 optOut(): void
 ```
 
-Withdraws consent: removes the persistent id, session, queue, stored user and cached config from storage, empties the in-memory queues, and records a refusal (source `withdraw`). The refusal itself stays in storage (`pt_consent`) so the next page knows about it. If the exempt measurement is on, anonymous in-memory measurement continues.
+Withdraws consent and refuses the exempt measurement too: removes the persistent id, session, queue, stored user and cached config from storage, empties the in-memory queues, and records a refusal (source `withdraw`). The refusal itself stays in storage (`pt_consent`, with `x: 1`) so the next page knows about it, for the consent validity (180 days without a banner) and across new banner versions. Nothing at all is measured meanwhile, with or without a banner. Use it for a "Refuse measurement" link in your footer. Up to 0.10.x, the exempt measurement went on after `optOut()` when a banner was published.
 
 ### `consent.open()`
 
@@ -139,7 +142,7 @@ Withdraws consent: removes the persistent id, session, queue, stored user and ca
 consent.open(): Promise<void> | undefined
 ```
 
-Shows the consent banner with the current choices, once the configuration has loaded. Nothing happens when the project has no published banner or no text for the visitor's language. Any element with `data-pt-consent-open` does the same on click, with no code.
+Shows the consent banner with the current choices, once the configuration has loaded. The texts are those of `navigator.language`: the exact variant (`pt-BR`), else the language (`pt`), else another variant of it, else English. Nothing happens when the project has no published banner. Any element with `data-pt-consent-open` does the same on click, with no code.
 
 ### `consent.get()`
 
@@ -183,7 +186,7 @@ Resumes after `replay.pause()`. It only records if replay is allowed (see [Sessi
 flags.isEnabled(key: string): boolean
 ```
 
-Evaluates the feature flag locally, with the same code as the server (`@sheeptrack/protocol`). An unknown flag, or a flag not loaded yet, gives `false`. The first evaluation of each known flag sends one `$feature_flag_called` event (`flag`, `enabled`, `variant`); the memory of those calls is cleared on a consent change, `identify` and `reset`. The first flag call also starts the periodic refresh.
+Evaluates the feature flag locally, with the same code as the server (`@sheeptrack/protocol`). An unknown flag, or a flag not loaded yet, gives `false`. Until the project configuration has loaded, and in the strict exempt measurement, every flag gives its default (`false`, no variant, no payload): nothing is evaluated, fetched or sent, so no visitor is put in an A/B group without consent. The first evaluation of each known flag sends one `$feature_flag_called` event (`flag`, `enabled`, `variant`); the memory of those calls is cleared on a consent change, `identify` and `reset`. The first flag call also starts the periodic refresh.
 
 ```ts
 if (flags.isEnabled('new-checkout')) renderNewCheckout();
@@ -236,9 +239,24 @@ The SDK is always in one of four modes, decided from the project's consent setti
 | Mode | When | What happens |
 |---|---|---|
 | `full` | The visitor granted `analytics`. | Events are sent. Anonymous id, session, queue, user and config are kept in storage. Replay and `identify` become possible. |
-| `mem` | No banner applies (consent not enabled for the project, or `regions: 'eu'` and the time zone is outside the EU/EEA), or "exempt measurement" is on and the visitor has not chosen, or refused. | Events are sent, anonymously, and nothing is written to storage: the id, session and queue live in memory only. No replay, no `identify`. |
+| `mem` | No banner applies (no banner published, or `regions: 'eu'` and the time zone is outside the EU/EEA), or "exempt measurement" is on and the visitor has not chosen, or refused in the banner. | Events are sent, anonymously, and nothing is written to storage: the id, session and queue live in memory only. No replay, no `identify`. With exempt measurement on, this is the [strict exempt measurement](#strict-exempt-measurement). |
 | `wait` | A banner applies, no valid choice yet, no exempt measurement. | Nothing is sent. Events are held (100 at most) and released when the visitor chooses. |
-| `off` | The visitor refused and the exempt measurement does not apply (this includes a refusal kept from before the banner was switched off), or there is no choice and the browser sends Global Privacy Control / Do Not Track while the project respects it (`respect_gpc`, on by default). | Nothing is sent, nothing is stored. |
+| `off` | The visitor refused the exempt measurement itself (`optOut()` or the banner's own control); or refused and the exempt measurement does not apply (this includes a refusal kept from before the banner was switched off); or there is no choice and the browser sends Global Privacy Control / Do Not Track while the project respects it (`respect_gpc`, on by default), with a banner or without one. | Nothing is sent, nothing is stored. |
+
+### Strict exempt measurement
+
+When the project turns on "exempt measurement" (in **Consent**, with or without a published banner), a visitor who has not accepted `analytics` is measured strictly, to stay within the audience-measurement exemption of the CNIL:
+
+- only page views, clicks (`$autocapture`) and scroll depth (`$scroll_depth`) are sent, marked `$strict: true`;
+- custom events (`track()`, `data-pt-event`), errors, console, network requests, web vitals, rage, dead and error clicks, `$identify` and replay are not sent; they are dropped, not held;
+- no campaign parameter (`utm_*`, `gclid`, `fbclid`, `msclkid` and the like) is sent, neither as a property nor in a recorded address (query, encoded names, hash, encoded path);
+- the referrer is reduced to its site (`https://news.example/`);
+- flags give their default, without any request;
+- the server keeps only the major browser and OS versions of these events.
+
+The campaign of the page stays in memory: if the visitor accepts later on the same page, the full measurement resumes with it, and the page view already counted is not sent twice. With exempt measurement on, the banner adds a small "refuse audience measurement too" control after its three buttons; it has the same effect as `optOut()`. "Reject all" refuses the other categories and lets the strict measurement go on. The strict narrowing lives in the lazy `strict.js` file: if it cannot load, these events are not sent at all.
+
+Without a banner and with exempt measurement off, the in-memory measurement sends everything as before, unless the browser sends GPC / Do Not Track (`respect_gpc`).
 
 A stored choice is only valid while the configuration is known, younger than `validity_days` (default 180) and made on the current policy version. Otherwise it counts as no choice, and what was stored is removed.
 
@@ -247,7 +265,7 @@ A stored choice is only valid while the configuration is known, younger than `va
 | Category | Effect when granted | Effect when refused or withdrawn |
 |---|---|---|
 | `necessary` | Always on, cannot be refused. | Not applicable. |
-| `analytics` | Persistent measurement (`full` mode): ids, sessions and the event queue survive page loads. | Persistent id, session, queue, user, cached config and flags are removed; in-memory measurement only if the exempt mode applies. |
+| `analytics` | Persistent measurement (`full` mode): ids, sessions and the event queue survive page loads. | Persistent id, session, queue, user, cached config and flags are removed; strict in-memory measurement only if the exempt mode applies. |
 | `replay` | Session replay may start (it also needs `analytics`). | The recorder stops and what it holds is discarded. A `403` from the server also stops it. |
 | `personalization` | `identify` works; events carry the user id; the server accepts identified events. | The user, traits and pending identify are forgotten, and queued events lose the user id and their `$identify`. |
 | `marketing` | Releases third-party scripts marked `data-pt-category="marketing"`. | Nothing sent by the SDK itself; the choice is reported to `consent.onChange` and stored as proof. |
@@ -353,6 +371,29 @@ Replay is configured in the dashboard (project settings), not in `init`. It star
 - **Chunks**: sent every 5 s or when about 1 MB would travel (2 MB raw). Up to 20 chunks wait during an outage; beyond that the newest are dropped, and a new full snapshot is taken once there is room. A full snapshot is taken at the start and at least every 2 minutes.
 - **403**: the server refused the replay (no replay consent, or replay disabled): the recorder stops, discards its data, and stays paused until `replay.resume()` or a reload.
 - Canvas content and cross-origin iframes are opt-in project settings: see [replay-canvas.md](replay-canvas.md) and [install.md](install.md).
+
+## No-code tools
+
+The script tag works on any site that lets you add code to `<head>`. The dashboard (Settings > Installation) shows these steps with your key filled in.
+
+- **WordPress and WooCommerce**: Plugins > Add Plugin, install WPCode, then Code Snippets > Header & Footer, paste the tag in **Header** and save. WooCommerce cart and checkout are WordPress pages, so they are covered.
+- **Shopify**: Online Store > Themes > "…" > Edit code, paste the tag before `</head>` in `layout/theme.liquid`. The checkout, thank you and order status pages do not run theme code, so the tag does not see purchases.
+- **Webflow**: Site settings > Custom code > Head code, save and publish. Needs a paid Site plan or a paid Workspace.
+- **Google Tag Manager**: GTM strips `data-*` attributes from script tags, so use a Custom HTML tag (trigger All Pages) that creates the element in JavaScript:
+
+```html
+<script>
+  (function () {
+    var s = document.createElement('script');
+    s.src = 'https://YOUR-HOST/sdk/sheeptrack.js';
+    s.setAttribute('data-key', 'pk_xxx');
+    s.setAttribute('data-host', 'https://YOUR-HOST');
+    document.head.appendChild(s);
+  })();
+</script>
+```
+
+With the default consent banner, a visit only counts after the visitor accepts it, including your own test visit.
 
 ## Framework recipes
 

@@ -46,11 +46,34 @@ Areas: `analytics` (events, analyses, heatmaps, real time), `flags`, `experiment
 
 An optional step never changes who reaches the required steps: they are matched as if the optional steps were not there. An optional step counts as done (`count`) only when the user did it in order: after the previous step they went through and before the next required step, inside the conversion window. The next required step is the user's first event of it after the previous required step, the same event that counts for that step. A user who never reaches the next required step has done the optional step when it happened after the previous one, inside the window. An optional event done after the next required step is ignored, and the user still goes on (with `a`, `c`, `b` and with `a`, `c`, `b`, `c` the user reaches `c` and skips `b`). Several optional steps in a row are matched in their order, earliest event first. `reached` of an optional step is the number of users who reached the step before it. In loose order an optional step counts when the user did it at all, at any time, once they reached the step before it.
 
+### Revenue
+
+`PATCH /projects/{id}` takes `revenue: { event, amountProperty, currency }`, or `currencyProperty` in place of `currency` when each purchase carries its own code; `null` turns it off. The setting is replaced as a whole and needs the `manage_project` capability. Two routes with the same capability help to fill it in: `GET /analytics/revenue/suggestions` lists the events of the last 30 days whose name looks like a purchase and, with `?event=`, the numeric properties and the currencies seen in it; `POST /analytics/revenue/preview` answers with what a setting would give over the last 30 days.
+
+Once it is set:
+
+- each group of `POST /analytics/funnel` has `revenue: { buyers, purchases, amounts }`: the purchases of the people who reach the last step, from their first step to the end of the conversion window;
+- each row of `POST /analytics/attribution` has `revenue.first` and `revenue.last`;
+- `POST /analytics/revenue` gives buyers and revenue in total, per source and per campaign. A purchase counts for the last visit that came from somewhere, up to 30 days before it;
+- an experiment accepts `goal: { kind: 'revenue' }` (with `currency` when it comes from a property). `GET .../results` then has `analysis: null` and `revenue`: revenue per exposed person, compared with Welch's t-test. People who bought nothing count as zero. There is no verdict under 30 buyers in a variant. The experiment keeps the setting it was created with.
+
+`amounts` has one entry per currency; amounts in different currencies are never added together, and `currency: null` holds those whose currency could not be read. An amount is a JSON number or a string that is only a number (`"19.90"`); anything else is left out. Negative amounts are refunds: they are deducted, and do not make a buyer. Dashboard widgets, share links and scheduled reports do not carry revenue. Over MCP, amounts of fewer than 5 buyers or in several currencies are null.
+
+### Problems met before a funnel drop
+
+`POST /analytics/funnel/dropped/errors` takes the body of `funnel/dropped` without `limit` and `offset`: the funnel, `step`, and `breakdownValue` when there is a breakdown. It answers with counts of people, never with who they are, so it needs no `view_personal_data`: `total` (people who dropped at the step), `examined` (the 2,000 latest at most), `withoutSession`, `affected` (at least one problem), then `errors`, `failedRequests` and `rageClicks`. A person counts when the problem is in the session of their last funnel event, at most a day before or after it. `topErrors` and `topRequests` hold the three most frequent. A failed request has a status of 0 (no answer) or 400 and above; `host` is null for the site's own hosts. Errors marked as ignored are left out. `topRequests` is empty for a role without `view_personal_data`, since an address may contain a name, and such a role is refused breakdowns and property filters as in `POST /analytics/funnel`.
+
 ### Size limits of an analysis
 
 `filters.lastDays: n` covers today and the `n - 1` days before, from midnight in the project's time zone up to now; `lastDays: 1` is the last 24 hours. `compare: true` answers with the same days shifted back, up to the same time of day while the period is still running. A period is at most 400 days.
 
 Options that set the size of a query or of its answer are bounded, and a value out of range is a 400 with the reason: `offset` of `funnel/dropped` is 0 to 100 000, `minUsers` of `correlation` is 1 to 1 000 000, and one period of a trend returns at most 500 000 values (buckets × series × breakdown values, a formula counting as one more series; hourly over 400 days with 5 series and 10 breakdown values fits, 50 breakdown values do not).
+
+### Filtering by cohort
+
+Analyses take `filters.cohortIds` and `filters.excludeCohortIds` in their body. `GET /projects/{id}/sessions` and `GET /projects/{id}/events` take the same two names in the query string, as ids separated by commas (`?cohortIds=<id>,<id>&excludeCohortIds=<id>`). Each takes 20 ids at most. With several ids in `cohortIds`, being in one of them is enough. A person is recognised under every id they were seen with, before and after they signed in. The members are those of the last computation of the cohort. An id that is not a cohort of the project matches nobody: `cohortIds` then returns an empty list and `excludeCohortIds` leaves nothing out.
+
+A role without `view_personal_data` is refused (403 `capability_required`) a cohort made from a list of people or from what is known about them, because filtering by it would tell who is in it. Cohorts built only on events are allowed. Public share links ignore both parameters. Heatmaps and errors cannot be filtered by cohort.
 
 ## Rate limit
 
@@ -68,9 +91,13 @@ Lists that can grow are read with a cursor: `limit` and `cursor`; the response c
 |---|---|---|
 | `GET /projects/{id}/events` | `events` | 50, 200 |
 | `GET /projects/{id}/sessions` | `items` | 50, 100 |
-| `GET /projects/{id}/issues` | `items` | 50, 200 |
+| `GET /projects/{id}/issues` | `items` | 50, 200 (`sort=people` counts the people affected over `from`/`to`) |
 
 An invalid cursor or an out-of-range `limit` returns 400. Session cursors are tied to the requested sort order. The flag list keeps its array body (for compatibility): it returns at most 500 flags per page (`limit` from 1 to 500), and when more remain, the next page's cursor is in the `X-Next-Cursor` header (absent on the last page; pass it back as `cursor`). The annotation list (1000 notes per page, oldest first) and the organization audit log (newest first, `limit` up to 1000) work the same way: array body, `X-Next-Cursor` header, `cursor` parameter; entries that share a timestamp stay in a fixed order across pages. `from`, `to`, `dateFrom`, `dateTo` and the other date filters answer 400 for a day that does not exist (2026-02-31). An id in the path that is not a UUID answers 404. A query that runs past the database time limit answers 503 (narrow the period or the filters). Cohort, experiment and dashboard lists are returned in full; a cohort's members are read with `limit` and `offset`. The dashboard consumes the same shapes, which do not change.
+
+## Experiment sample size
+
+`POST /projects/{id}/experiments/estimate` with `{ flagId, goal, mde?, alpha?, baseline? }` answers, before anything is created: the rate of the goal among the people seen in the flag's environment over the last 30 days (`measured`, `people`, `days`), the sample needed in each variant (`perVariant`) and how many days that takes at this traffic (`daysNeeded`). `baseline` (0 to 1) replaces the measured rate, for a goal with no history. When a number cannot be given, `problem` says why: `no_history`, `no_traffic`, `too_high`, `no_split` or `zero_rollout`. `targeted: true` means the flag's rules keep some people out, so the days are a lower bound. It writes nothing, but like every `POST` an API key needs `experiments:write` (or `write`).
 
 ## Concurrent flag changes
 

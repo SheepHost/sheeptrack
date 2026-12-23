@@ -108,6 +108,75 @@ describe('consent', () => {
     expect(be.calls.find((c) => c.url.endsWith('/consent'))!.body.choices).toMatchObject({ necessary: true, analytics: false, replay: false });
   });
 
+  describe('page view of a page accepted after a refusal', () => {
+    const names = (be: ReturnType<typeof mockFetch>) => be.events().flatMap((c) => c.body.batch).map((e: any) => e.event);
+    const start = async (o: object = {}, consent: object = {}) => {
+      const be = mockFetch(baseCfg({ consent: consentCfg(consent) }));
+      const sdk = await load();
+      sdk.init('pk', { ...opts, pageviews: true, ...o });
+      await tick(10);
+      return { be, sdk };
+    };
+
+    it('is sent once when the refusal was made on this page', async () => {
+      const { be, sdk } = await start();
+      sdk.optOut();
+      await tick(6000);
+      expect(names(be)).toEqual([]);
+      sdk.optIn();
+      sdk.track('x');
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview', 'x']);
+      sdk.optIn(['analytics']); // changing the choice again does not count the page twice
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview', 'x']);
+    });
+
+    it('is sent once when the refusal comes from an earlier visit', async () => {
+      localStorage.setItem('pt_consent', JSON.stringify({ id: 'c1', v: 1, t: Date.now(), c: { necessary: true, analytics: false } }));
+      const { be, sdk } = await start();
+      await tick(6000);
+      expect(names(be)).toEqual([]);
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+    });
+
+    it('is sent once, not twice, when the first choice is to accept', async () => {
+      const { be, sdk } = await start();
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+    });
+
+    it('is not sent when page views are turned off', async () => {
+      const { be, sdk } = await start({ pageviews: false });
+      sdk.optOut();
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual([]);
+    });
+
+    it('is sent once in full when optOut() dropped the exempt one before it left', async () => {
+      const { be, sdk } = await start({}, { exempt_analytics: true });
+      sdk.optOut(); // the strict page view was still queued: it goes with the refusal of the exempt measurement
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+      expect(be.events()[0].body.batch[0].props.$strict).toBeUndefined();
+    });
+
+    it('is not sent again when the exempt measurement already sent it', async () => {
+      const { be, sdk } = await start({}, { exempt_analytics: true });
+      await tick(6000);
+      sdk.optOut();
+      sdk.optIn();
+      await tick(6000);
+      expect(names(be)).toEqual(['$pageview']);
+      expect(be.events()[0].body.batch[0].props.$strict).toBe(true);
+    });
+  });
+
   it('withdrawal removes the id and empties the offline queue', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg() }), { status: () => 503 });
     const sdk = await load();
@@ -136,14 +205,14 @@ describe('consent', () => {
     expect(await shown()).toHaveLength(3);
   });
 
-  it('exempt mode keeps measuring without any persistent write', async () => {
+  it('exempt mode keeps measuring without any persistent write, strictly (no custom event)', async () => {
     const be = mockFetch(baseCfg({ consent: consentCfg({ exempt_analytics: true, enabled: false }) }));
     const sdk = await load();
     sdk.init('pk', { ...opts, pageviews: true });
     await tick(10);
     sdk.track('x');
     await tick(6000);
-    expect(be.events().flatMap((c) => c.body.batch).map((e: any) => e.event)).toEqual(['$pageview', 'x']);
+    expect(be.events().flatMap((c) => c.body.batch).map((e: any) => [e.event, e.props.$strict])).toEqual([['$pageview', true]]);
     expect(writes).toEqual([]);
     expect(localStorage.length).toBe(0);
     expect(bannerButtons()).toHaveLength(0);
@@ -152,15 +221,19 @@ describe('consent', () => {
   describe('exempt measurement with a banner (FR-CMP-04)', () => {
     const exempt = () => baseCfg({ consent: consentCfg({ exempt_analytics: true }) });
     const names = (be: ReturnType<typeof mockFetch>) => be.events().flatMap((c) => c.body.batch).map((e: any) => e.event);
+    // The strict measurement keeps page views (and clicks, scroll depth) only: the tests navigate instead of calling track().
+    const go = (path: string) => history.pushState(null, '', path);
+    const pv = { ...opts, pageviews: true };
+    afterEach(() => history.replaceState(null, '', '/'));
 
     it('measures in memory before any choice and still shows the banner', async () => {
       const be = mockFetch(exempt());
       const sdk = await load();
-      sdk.init('pk', opts);
+      sdk.init('pk', pv);
       await tick(10);
       sdk.track('x');
       await tick(6000);
-      expect(names(be)).toEqual(['x']);
+      expect(names(be)).toEqual(['$pageview']);
       expect(writes).toEqual([]);
       expect(await shown()).toHaveLength(3);
     });
@@ -168,15 +241,14 @@ describe('consent', () => {
     it('a refusal does not stop it: same in-memory id and session, nothing persistent, no replay, no identified event', async () => {
       const be = mockFetch(exempt());
       const sdk = await load();
-      sdk.init('pk', opts);
+      sdk.init('pk', pv);
       await tick(10);
-      sdk.track('before');
       (await shown())[0].click();
-      sdk.track('after');
+      go('/after');
       sdk.identify('u1', { plan: 'pro' });
       await tick(10_000);
       const evs = be.events().flatMap((c) => c.body.batch);
-      expect(evs.map((e: any) => e.event)).toEqual(['before', 'after']);
+      expect(evs.map((e: any) => e.event)).toEqual(['$pageview', '$pageview']);
       expect(evs[1].distinct_id).toBe(evs[0].distinct_id); // refusing did not split the visit in two
       expect(evs[1].session_id).toBe(evs[0].session_id);
       expect(evs.some((e: any) => e.identified)).toBe(false);
@@ -193,11 +265,9 @@ describe('consent', () => {
       writes.length = 0;
       const be = mockFetch(exempt());
       const sdk = await load();
-      sdk.init('pk', opts);
-      await tick(10);
-      sdk.track('x');
+      sdk.init('pk', pv);
       await tick(6000);
-      expect(names(be)).toEqual(['x']);
+      expect(names(be)).toEqual(['$pageview']);
       expect(writes).toEqual([]);
       expect(bannerButtons()).toHaveLength(0);
     });
@@ -223,10 +293,10 @@ describe('consent', () => {
       sdk.optIn(['personalization']);
       await tick(10);
       sdk.identify('u1', { plan: 'pro' });
-      sdk.track('after');
+      sdk.track('$pageview');
       await tick(10_000);
       const evs = be.events().flatMap((c) => c.body.batch);
-      expect(evs.map((e: any) => e.event)).toEqual(['after']);
+      expect(evs.map((e: any) => e.event)).toEqual(['$pageview']);
       expect(evs[0].identified).toBeUndefined();
       expect(evs[0].distinct_id).toMatch(/^anon_/);
       expect(localStorage.getItem('pt_u')).toBeNull();
@@ -276,15 +346,14 @@ describe('consent', () => {
     it('accepting afterwards switches to the persistent id and keeps the events already measured', async () => {
       const be = mockFetch(exempt());
       const sdk = await load();
-      sdk.init('pk', opts);
+      sdk.init('pk', pv);
       await tick(10);
-      sdk.track('before');
       (await shown())[2].click();
       sdk.track('after');
       await tick(6000);
       const evs = be.events().flatMap((c) => c.body.batch);
-      expect(evs.map((e: any) => e.event)).toEqual(['before', 'after']);
-      expect(evs[1].distinct_id).toBe(localStorage.getItem('pt_id')!.replace(/"/g, ''));
+      expect(evs.map((e: any) => [e.event, e.props.$strict])).toEqual([['$pageview', true], ['after', undefined]]);
+      expect(evs.map((e: any) => e.distinct_id)).toEqual(Array(2).fill(localStorage.getItem('pt_id')!.replace(/"/g, '')));
     });
 
     it('a batch being retried when the persistent choice is withdrawn is not sent again, though the exempt measurement goes on', async () => {
@@ -298,7 +367,7 @@ describe('consent', () => {
       await tick(6000); // first attempt: 503, now sleeping before the retry
       const before = be.events().length;
       expect(before).toBeGreaterThanOrEqual(1);
-      sdk.optOut();
+      sdk.optIn([]); // a refusal of every category: the exempt measurement goes on (optOut() would stop it too)
       await tick(10 * 60_000);
       expect(be.events().slice(before).flatMap((c) => c.body.batch).filter((e: any) => e.event === 'persisted')).toHaveLength(0);
     });
@@ -314,12 +383,14 @@ describe('consent', () => {
       await tick(1500);
       const oldId = localStorage.getItem('pt_id')!.replace(/"/g, '');
       expect(localStorage.getItem('pt_q')).toContain('persisted');
-      sdk.optOut();
+      sdk.optIn([]);
       await tick(10);
       for (const k of ['pt_id', 'pt_q', 'pt_s', 'pt_u']) expect(localStorage.getItem(k)).toBeNull();
-      sdk.track('later');
+      sdk.track('later'); // dropped: a custom event
+      sdk.track('$pageview');
       await tick(120_000);
-      const sentIds = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === 'later').map((e: any) => e.distinct_id);
+      expect(be.events().flatMap((c) => c.body.batch).some((e: any) => e.event === 'later')).toBe(false);
+      const sentIds = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$pageview').map((e: any) => e.distinct_id);
       expect(sentIds.length).toBeGreaterThan(0);
       expect(sentIds.every((i: string) => i !== oldId)).toBe(true);
       expect(be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === 'persisted' && e.distinct_id !== oldId)).toHaveLength(0);
@@ -600,4 +671,17 @@ it("clicks on SheepTrack's own banner and cookies button are not captured (they 
   await tick(6000);
   const clicks = be.events().flatMap((c) => c.body.batch).filter((e: any) => e.event === '$autocapture');
   expect(clicks.map((e: any) => e.props.tag)).toEqual(['a']); // the site's own link still counts
+});
+
+describe('banner language', () => {
+  const base = consentCfg()!.texts.en;
+  const texts = Object.fromEntries(['en', 'fr', 'pt', 'pt-BR', 'es-mx'].map((l) => [l, { ...base, accept_all: l }]));
+  it.each([['pt-BR', 'pt-BR'], ['pt-PT', 'pt'], ['pt', 'pt'], ['es-ES', 'es-mx'], ['ES-MX', 'es-mx'], ['fr-CA', 'fr'], ['fil-PH', 'en'], ['de-DE', 'en']])('a browser in %s reads %s', async (language, want) => {
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    mockFetch(baseCfg({ consent: consentCfg({ texts }) }));
+    const sdk = await load();
+    sdk.init('pk', opts);
+    await tick(10);
+    expect((await shown())[2].textContent).toBe(want);
+  });
 });

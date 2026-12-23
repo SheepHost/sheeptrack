@@ -19,7 +19,7 @@ SheepTrack is a self-hostable product analytics tool: event ingestion, session r
 | `packages/action` | GitHub Action that uploads source maps with the CLI (MIT, not published to npm). See `docs/github-action.md` |
 | `sdks/android` | Kotlin SDK (`sheeptrack`, `sheeptrack-compose`) and `sample` app (MIT), Gradle |
 | `ee/` | Commercial modules (`ee/server` = `@sheeptrack/ee-server`, `ee/tools` = licence-key issuing). See `ee/README.md` |
-| `deploy/` | `Dockerfile`, production compose (Dokploy), dev compose (Postgres + RustFS), k6 load scripts |
+| `deploy/` | `Dockerfile`, production compose (Dokploy), `selfhost/` (one server without Dokploy), dev compose (Postgres + RustFS), k6 load scripts |
 | `docs/` | `ARCHITECTURE.md`, `install.md`, `ops.md`, `api.md`, `perf.md`, privacy templates, brand |
 
 Workspace: `pnpm-workspace.yaml` covers `apps/*`, `packages/*`, `ee/*`. Android is not a pnpm package.
@@ -37,7 +37,7 @@ pnpm --filter @sheeptrack/server start         # http://localhost:3000
 ```
 
 - Dashboard dev server: `pnpm --filter @sheeptrack/dashboard start` (`ng serve`, proxies `/api` to `localhost:3000`).
-- Lint: there is no `lint` script in this repo (CI runs `pnpm -r --if-present run lint`, which currently does nothing). Type checking is the compile step: `pnpm -r build`, plus `pnpm --filter @sheeptrack/web typecheck`.
+- Lint: `pnpm lint` (ESLint, whole repo). Type checking is the compile step: `pnpm -r build`, plus `pnpm --filter @sheeptrack/web typecheck`, which also checks the SDK tests.
 - Unit tests, all packages: `pnpm -r test` (server tests build first, then run `node --test` on `dist/**/*.test.js`).
 - Server e2e (needs `db:up` and `.env`): `pnpm --filter @sheeptrack/server test:e2e`. It builds, creates the bucket, migrates, then runs `dist/**/*.e2e.js` with concurrency 1. Without `ee/`: `SHEEPTRACK_EE=off pnpm --filter @sheeptrack/server test:e2e`.
 - `ee/` tests: `pnpm --filter @sheeptrack/ee-server test`, `test:e2e`, and `pnpm --filter @sheeptrack/ee-tools test`.

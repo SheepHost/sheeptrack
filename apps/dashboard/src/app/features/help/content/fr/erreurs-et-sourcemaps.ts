@@ -24,11 +24,15 @@ Le SDK web capture les erreurs non gérées et les promesses rejetées, 20 par c
       body: `[Erreurs](/errors) liste les problèmes, 25 par page. Par défaut, vous voyez ceux à traiter (Ouvertes et en régression).
 
 - **Statut** : Ouvertes (ouvertes + régressions), Résolues, Ignorées, Toutes.
-- **Trier par** : Dernière occurrence, Première occurrence, Occurrences (total).
+- **Trier par** : Dernière occurrence, Personnes touchées, Première occurrence, Occurrences (total).
 - **Rechercher** : texte contenu dans le titre (\`Type: message\`).
 - La période en haut de page garde les problèmes actifs pendant la période : apparus avant sa fin, et revus depuis son début. Le nombre d'occurrences reste le total depuis la première ; le filtre « Version de l'app » ne garde que les problèmes vus sur cette version.
 
 Ouvrez un problème pour voir ses dernières occurrences (30 au plus : date, utilisateur, version, message, pile, page) et les sessions concernées. « Voir le replay » ouvre la session au moment de l'erreur, pour les sessions enregistrées.
+
+**Personnes touchées** compte les personnes différentes sur la période choisie, et non les occurrences : un visiteur qui tombe six fois sur la même erreur compte pour une personne. Sous le titre, la liste indique la page où l'erreur touche le plus de monde. La page d'un problème donne les cinq principales.
+
+Quand c'est certain, une phrase dit ce que le visiteur a vu la dernière fois : bouton sur lequel il a cliqué plusieurs fois sans réponse, demande au serveur en échec (avec son code) juste avant l'erreur, ou erreur juste après un clic. Elle ne devine jamais la cause. Sur la page du problème, **Copier pour l'envoyer** met cette phrase, la page et le lien dans le presse-papiers. Les clics répétés et les demandes en échec viennent du SDK web ; sans eux, aucune phrase n'est affichée.
 
 Statuts :
 - **Ouverte** : à traiter.

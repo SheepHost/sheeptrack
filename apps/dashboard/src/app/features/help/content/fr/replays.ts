@@ -11,17 +11,17 @@ const guide: Guide = {
       title: 'Retrouver une session',
       body: `[Replays](/sessions) liste les sessions du projet sur la période choisie en haut de page, 25 par page (Précédent / Suivant). Une session peut exister sans replay : son badge « Replay » indique si elle a été enregistrée.
 
-Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **Frustrées** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
+Triez par **Date**, **Durée**, **Erreurs** ou **Frustration**, en ordre croissant ou décroissant. **Visiteur frustré** et **Non vues** sont à un clic ; « Filtres » ouvre les autres. Tous se cumulent, s'appliquent dès qu'ils sont choisis, et leur nombre s'affiche.
 
 - **Pays**, **Navigateur**, **Système**, **Plateforme**, **Durée** : à choisir dans une liste.
 - **Événement** : la session contient cet événement.
 - **Flag** : la session a reçu cette valeur du flag.
-- **Avec erreurs**, **Avec rage clicks**, **Avec clics en erreur**, **Avec replay** : un premier clic garde les sessions qui en ont, un deuxième celles qui n'en ont pas (« Sans erreur »), un troisième retire le filtre.
+- **Avec erreurs**, **Avec clics répétés**, **Avec clics en erreur**, **Avec replay** : un premier clic garde les sessions qui en ont, un deuxième celles qui n'en ont pas (« Sans erreur »), un troisième retire le filtre.
 - Sous « Plus de critères », **Page ou écran** : la session a visité une adresse qui contient ce texte. **Utilisateur** : identifiant exact. **Message d'erreur** : une erreur de la session contient ce texte. **Appareil** : contient ce texte. **Sélecteur cliqué** : sélecteur CSS exact, tel que capturé.
 
 Quelques recherches utiles :
 
-- Où les gens se frustrent : **Frustrées**, ou **Avec rage clicks**.
+- Où les gens se frustrent : **Visiteur frustré**, ou **Avec clics répétés**.
 - Une erreur suivie d'un clic raté : **Avec clics en erreur**.
 - Ce qui s'est passé pour un client précis : **Utilisateur**.
 - Les longues sessions problématiques : tri par **Erreurs**, ordre décroissant.`,
@@ -35,7 +35,7 @@ Quelques recherches utiles :
 - Lecture / pause, barre de progression, vitesse 0,5×, 1×, 2×, 4× ou 8×, « Sauter les inactivités », plein écran.
 - Clavier : espace (lecture/pause), flèches gauche et droite (5 secondes), \`[\` et \`]\` (vitesse), \`f\` (plein écran).
 - Le panneau « Réseau et console » liste les requêtes et les messages de la console de la session.
-- Les **marqueurs** sur la barre de progression signalent les problèmes (erreurs, requêtes en échec avec un code 400 et plus ou sans réponse, rage clicks, dead clicks et clics en erreur) et vos notes. Cliquez sur un marqueur pour y aller.
+- Les **marqueurs** sur la barre de progression signalent les problèmes (erreurs, requêtes en échec avec un code 400 et plus ou sans réponse, clics répétés, clics sans effet et clics en erreur) et vos notes. Cliquez sur un marqueur pour y aller.
 
 **Parcours** (à droite) : ce que le visiteur a fait, page par page, en phrases simples. **Problèmes** ne garde que ce qui s'est mal passé, **Notes** contient les commentaires de votre équipe. Cliquer sur une ligne place la lecture 2 secondes avant. « Afficher le détail technique », sous le parcours, liste les événements bruts, les requêtes et les messages de la console. Le parcours est limité à 5 000 événements par session.
 
@@ -66,7 +66,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
     {
       id: 'share',
       title: 'Partager et supprimer',
-      body: `**Partager** : sur la page d'une session, « Partager », durée du lien (1, 7 ou 30 jours), « Créer le lien ». Copiez-le tout de suite : il n'est affiché qu'une fois. Toute personne qui a le lien voit cette session en lecture seule jusqu'à l'expiration, sans compte. [Paramètres, Liens de partage](/settings/share) liste les liens et permet de les révoquer. Supprimer la session révoque ses liens.
+      body: `**Partager** : sur la page d'une session, « Partager », durée du lien (1, 7 ou 30 jours), « Créer le lien ». Copiez-le tout de suite : il n'est affiché qu'une fois. Toute personne qui a le lien voit cette session en lecture seule jusqu'à l'expiration, sans compte. [Paramètres, Liens de partage](/settings/share) liste les liens et permet de les révoquer. Supprimer la session révoque ses liens. Vous pouvez aussi demander un mot de passe et ouvrir le lien au moment en cours : voir le guide « Partage sécurisé de replays ».
 
 **Supprimer** : le bouton « Supprimer » retire la session, son replay et ses événements, définitivement. Il est réservé aux administrateurs et propriétaires.`,
     },
@@ -78,7 +78,7 @@ Le replay n'est enregistré que si le visiteur a accepté la catégorie « Relec
 - **Conservation** : 30 jours par défaut pour les replays, 395 pour les événements ; réglable dans [Paramètres, Projet](/settings/project), section Conservation des données. Avec ces valeurs, le replay disparaît bien avant les événements de la session.
 - **Le replay reste blanc** (auto-hébergement) : le lecteur exige un second domaine, voir « PLAYER_ORIGIN » dans le guide d'auto-hébergement.
 - **Polices différentes** : le lecteur charge les polices du site depuis le site, et les navigateurs refusent une police venue d'un autre domaine si son serveur ne l'autorise pas. Sans l'en-tête \`Access-Control-Allow-Origin\` sur les fichiers de police (\`*\`, ou l'origine du lecteur), le texte s'affiche dans une police par défaut. L'enregistrement, lui, est complet.
-- La période filtre sur le début de la session. Une collection liste toutes ses sessions, quels que soient la période, l'environnement et la version.
+- La période filtre sur le début de la session. Une collection liste toutes ses sessions, quels que soient la période, l'environnement, la version et la cohorte.
 - Les filtres sur le contenu (URL, événement, erreur...) cherchent dans les événements de la session, ±10 minutes autour d'elle.
 - Un lien partagé donne accès au contenu enregistré. Vérifiez le masquage avant de le diffuser.`,
     },

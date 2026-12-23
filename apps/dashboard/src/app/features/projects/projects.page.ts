@@ -13,6 +13,7 @@ import { LoadError } from '../observe/load-error';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Sheet } from '../../ui/sheet';
+import { Skeleton } from '../../ui/skeleton';
 import { Column, Table } from '../../ui/table';
 import { Toasts } from '../../ui/toast';
 import { NgTemplateOutlet } from '@angular/common';
@@ -21,14 +22,16 @@ import { hasEvents, nameProblem, siteOrigin } from '../settings/settings.logic';
 import { SettingsApi } from '../settings/settings.api';
 import { starterDashboard } from '../dashboards/widget.logic';
 import { HelpLink } from '../help/help-link';
+import { ContractStatusStore } from '../legal/contract-status';
 
-/** i18n key of a refused project creation: the plan's project limit (429 "Project limit…") says so, anything else is generic. */
+/** i18n key of a refused project creation: the contract to accept first, or the plan's project limit (429 "Project limit…"); anything else is generic. */
 export const createErrorKey = (err: unknown): string =>
-  err instanceof HttpErrorResponse && err.status === 429 && /project limit/i.test(String(err.error?.message ?? '')) ? 'projects.limitReached' : 'projects.failed';
+  err instanceof HttpErrorResponse && err.error?.error === 'dpa_required' ? 'projects.contractFirst'
+  : err instanceof HttpErrorResponse && err.status === 429 && /project limit/i.test(String(err.error?.message ?? '')) ? 'projects.limitReached' : 'projects.failed';
 
 @Component({
   selector: 'st-projects-page',
-  imports: [HelpLink, LoadError, Table, Button, Sheet, Input, NgTemplateOutlet, RouterLink],
+  imports: [HelpLink, LoadError, Table, Button, Sheet, Skeleton, Input, NgTemplateOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-template #form>
@@ -53,7 +56,15 @@ export const createErrorKey = (err: unknown): string =>
             <li><span class="n" aria-hidden="true">2</span>{{ t('welcome.step2') }}</li>
             <li><span class="n" aria-hidden="true">3</span>{{ t('welcome.step3') }}</li>
           </ol>
-          @if (canCreate()) { <ng-container [ngTemplateOutlet]="form" /> }
+          @if (contract.pending()) { <st-skeleton [loading]="true" [lines]="3" /> }
+          @else if (contract.beforeFirstProject()) {
+            <div class="stack" data-test="contract-first">
+              <p>{{ t('welcome.contract') }}</p>
+              @if (ws.org()?.role === 'owner') { <div class="row"><a st-button variant="primary" routerLink="/organization" [queryParams]="{ tab: 'privacy' }">{{ t('welcome.contract.read') }}</a></div> }
+              @else { <p class="muted" role="status">{{ t('welcome.contract.askOwner') }}</p> }
+            </div>
+          }
+          @else if (canCreate()) { <ng-container [ngTemplateOutlet]="form" /> }
           @else { <p class="muted" role="status">{{ t('welcome.askAdmin') }}</p> }
           <p class="small muted">{{ t('welcome.help') }} <a routerLink="/help/prise-en-main">{{ t('welcome.guide') }}</a></p>
         </section>
@@ -79,6 +90,7 @@ export const createErrorKey = (err: unknown): string =>
 })
 export class ProjectsPage {
   protected readonly ws = inject(Workspace);
+  protected readonly contract = inject(ContractStatusStore);
   private readonly auth = inject(Auth);
   private readonly api = inject(ProjectsApi);
   private readonly analytics = inject(AnalyticsApi);
@@ -121,7 +133,7 @@ export class ProjectsPage {
 
   /** Opens the install page (snippet + live verification) of that project. */
   protected async open(p: Project, path = '/settings/install'): Promise<void> {
-    await this.router.navigate([path], { queryParams: { org: p.organizationId, project: p.id }, queryParamsHandling: 'merge' });
+    await this.router.navigate([path], { queryParams: { org: p.organizationId, project: p.id, cohort: null, notCohort: null }, queryParamsHandling: 'merge' });
   }
 
   /** A row opens the project itself; one that never received an event opens its install page instead. */
@@ -152,6 +164,10 @@ export class ProjectsPage {
       if (!this.ws.projects().some((x) => x.id === p.id)) { this.toasts.show(this.t('projects.created.stale'), 'error'); return; }
       this.toasts.show(this.t('projects.created.toast'), 'success');
       await this.open(p).catch(() => undefined); // UC1: straight to the snippet
-    } catch (err) { this.error.set(this.t(createErrorKey(err))); } finally { this.busy.set(false); }
+    } catch (err) {
+      const key = createErrorKey(err);
+      this.error.set(this.t(key));
+      if (key === 'projects.contractFirst') void this.contract.load(); // a version was published meanwhile: show the way to it
+    } finally { this.busy.set(false); }
   }
 }

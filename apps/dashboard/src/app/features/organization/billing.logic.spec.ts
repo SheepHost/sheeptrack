@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, upcomingModules, formatMoney, minorDigits, moneyText, parseMoney, planAction, planTotal, seatFloor, usageRows } from './billing.logic';
+import { GB, MAX_SEATS, chargesNow, clampSeats, extraModules, upcomingModules, formatMoney, minorDigits, moneyText, parseMoney, planAction, planTotal, projectsRow, refusalText, seatFloor, usageRows } from './billing.logic';
 import { BillingCatalog } from './organization.api';
 
 const catalog: BillingCatalog = {
@@ -110,6 +110,13 @@ describe('planAction', () => {
     expect(planAction('enterprise', 'premium', true, null, 3)).toBe('upgrade');
     expect(planAction('premium', 'enterprise', true, 5, 5)).toBe('downgrade');
   });
+  it('Starter sits between Free and Premium', () => {
+    expect(planAction('starter', 'free', false, null, 3)).toBe('subscribe');
+    expect(planAction('starter', 'starter', true, null, 3)).toBe('current');
+    expect([planAction('premium', 'starter', true, null, 3), planAction('enterprise', 'starter', true, null, 3)]).toEqual(['upgrade', 'upgrade']);
+    expect([planAction('starter', 'premium', true, null, 3), planAction('starter', 'enterprise', true, 5, 5)]).toEqual(['downgrade', 'downgrade']);
+    expect(planAction('premium', 'premium', true, null, 3, true)).toBe('keep'); // Starter scheduled
+  });
 });
 
 describe('usageRows', () => {
@@ -124,6 +131,25 @@ describe('usageRows', () => {
   it('a limit of 0 is full as soon as something is used', () => {
     expect(usageRows({ events: 0 }, { events_per_month: 0 })[0].pct).toBe(0);
     expect(usageRows({ events: 1 }, { events_per_month: 0 })[0].pct).toBe(100);
+  });
+});
+
+describe('projectsRow', () => {
+  it('fills up to the cap without alarm and warns only above it', () => {
+    expect([projectsRow(0, 5), projectsRow(1, 1), projectsRow(5, 5), projectsRow(6, 5), projectsRow(3, 0)].map((r) => [r!.pct, r!.tone]))
+      .toEqual([[0, 'ok'], [100, 'ok'], [100, 'ok'], [100, 'warn'], [100, 'warn']]);
+  });
+  it('unlimited has no bar; an older server has no row', () => {
+    expect(projectsRow(40, null)).toMatchObject({ limit: null, pct: null, tone: 'ok' });
+    expect(projectsRow(2, undefined)).toBeNull();
+    expect(projectsRow(undefined, 5)).toBeNull();
+  });
+});
+
+describe('refusalText', () => {
+  const t = (k: string, p?: Record<string, string | number>) => k + (p?.['plan'] ? ':' + p['plan'] : '');
+  it('a refused upgrade with a kept plan names that plan', () => {
+    expect(refusalText(t, { status: 402, error: { error: 'payment_failed_kept', plan: 'premium', message: 'x' } })).toBe('org.billing.refused.payment_failed_kept:org.billing.plan.premium');
   });
 });
 

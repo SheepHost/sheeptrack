@@ -6,7 +6,7 @@ import { Badge, Button, ConfirmSheet, Skeleton, Toasts } from '../../ui';
 import { Select } from '../../ui/select';
 import { formatBytes } from '../admin/admin.logic';
 import { LoadError } from '../observe/load-error';
-import { MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, refusalText, seatFloor, upcomingModules, usageRows } from './billing.logic';
+import { MAX_SEATS, PLAN_ORDER, PlanAction, UsageRow, chargesNow, clampSeats, extraModules, formatMoney, planAction, planOf, planTotal, projectsRow, refusalText, seatFloor, upcomingModules, usageRows } from './billing.logic';
 import { Entitlements } from './entitlements';
 import { OrganizationCredits } from './organization-credits';
 import { BillingCatalog, Billing, BillingOrder, CatalogPlan, Limits, OrganizationApi, PlanKey, SoldPlan } from './organization.api';
@@ -19,9 +19,9 @@ export const PAID_STATUSES = ['active', 'trialing', 'past_due'];
 export const billingTone = (status: string) => (status === 'active' || status === 'trialing' ? 'success' : status === 'past_due' || status === 'unpaid' ? 'danger' : 'neutral');
 
 /**
- * Organization > Plan: this month's usage against the limits, then the three plans (Free, Premium, Enterprise) as cards with their
+ * Organization > Plan: this month's usage against the limits, then the plans on sale (Free, Starter, Premium, Enterprise) as cards with their
  * price, what they include and one button each (subscribe, upgrade, downgrade, change seats). Enterprise is per seat (a seat is a
- * member of the organization, at least 3) with a total that follows the seat selector. Prices come from the server catalog; no
+ * member of the organization, at least 3) with a total that follows the seat selector. Starter appears once it has a price. Prices come from the server catalog; no
  * currency is hard-coded. Changes go through Stripe Checkout (first subscription) or the subscription change (then no new payment page).
  */
 @Component({
@@ -68,6 +68,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
             </li>
           }
         </ul>
+        @if (overProjects(b.projectLimit)) { <p class="small" data-test="projects-over">{{ t('org.billing.projectsOver', { n: projects(), max: b.projectLimit! }) }}</p> }
 
         <h3>{{ t('org.billing.plans') }}</h3>
         @if (paid()) {
@@ -77,7 +78,7 @@ export const billingTone = (status: string) => (status === 'active' || status ==
           <st-select [label]="t('org.billing.currency')" [options]="currencyOptions()" [value]="currency()" (valueChange)="currency.set($event)" />
         }
 
-        <div class="plans">
+        <div class="plans-box"><div class="plans" [class.four]="plans().length > 3">
           @for (p of plans(); track p.key) {
             <article class="plan" [class.is-current]="p.key === current()" [attr.data-test]="'plan-' + p.key" [attr.aria-labelledby]="'plan-' + p.key">
               <div class="row between">
@@ -86,11 +87,11 @@ export const billingTone = (status: string) => (status === 'active' || status ==
               </div>
               <p class="price num" [attr.data-test]="'price-' + p.key">{{ priceLabel(p) }}</p>
               <ul class="feat" role="list">
-                <li>{{ p.projects == null ? t('org.billing.feat.projectsUnlimited') : t('org.billing.feat.projects', { n: p.projects }) }}</li>
+                <li>{{ p.projects == null ? t('org.billing.feat.projectsUnlimited') : t(p.projects === 1 ? 'org.billing.feat.projects.one' : 'org.billing.feat.projects', { n: p.projects }) }}</li>
                 <li>{{ quota(p.limits, 'events_per_month', 'org.billing.feat.events') }}</li>
                 <li>{{ quota(p.limits, 'replay_sessions_per_month', 'org.billing.feat.replays') }}</li>
                 <li>{{ replayStorage(p.limits) }}</li>
-                @if (p.key === 'free') { <li>{{ t('org.billing.feat.noModule') }}</li> }
+                @if (p.key === 'free' || p.key === 'starter') { <li>{{ t('org.billing.feat.noModule') }}</li> }
                 @else {
                   @if (p.key === 'enterprise') { <li>{{ t('org.billing.feat.everythingPremium') }}</li> }
                   @for (m of moduleList(p.key); track m) { <li>{{ moduleLabel(m) }}</li> }
@@ -111,17 +112,18 @@ export const billingTone = (status: string) => (status === 'active' || status ==
               }
               @if (p.key !== 'free' && owner()) {
                 @let act = action(p.key);
-                <button st-button [variant]="act === 'current' ? 'secondary' : 'primary'" type="button" [attr.data-test]="'choose-' + p.key"
-                        [loading]="busy() === p.key" [disabled]="!!busy() || act === 'current' || !orderable(p)" (click)="choose(p.key)">
-                  {{ t('org.billing.action.' + act, { plan: planName(p.key) }) }}
+                <button st-button [variant]="act === 'current' || scheduled(p) ? 'secondary' : 'primary'" type="button" [attr.data-test]="'choose-' + p.key"
+                        [loading]="busy() === p.key" [disabled]="!!busy() || act === 'current' || scheduled(p) || !orderable(p)" (click)="choose(p.key)">
+                  {{ t('org.billing.action.' + (scheduled(p) ? 'scheduled' : act), { plan: planName(p.key) }) }}
                 </button>
                 @if (!orderable(p)) { <p class="err small" role="alert">{{ t('org.billing.noPrice', { currency: currency() }) }}</p> }
-                @else if (act === 'downgrade') { <p class="muted small">{{ t('org.billing.downgradeNote') }}</p> }
+                @else if (act === 'downgrade' && !scheduled(p)) { <p class="muted small">{{ t('org.billing.downgradeNote') }}</p> }
                 @else if (act === 'keep') { <p class="muted small" data-test="keep-note">{{ t('org.billing.keepNote') }}</p> }
               }
+              @if (paid() && p.key !== current() && overProjects(p.projects)) { <p class="muted small" [attr.data-test]="'projects-note-' + p.key">{{ t('org.billing.projectsKept', { n: projects(), max: p.projects!, plan: planName(p.key) }) }}</p> }
             </article>
           }
-        </div>
+        </div></div>
         @if (catalog()?.taxEnabled) { <p class="muted small" data-test="tax-note">{{ t('org.billing.taxNote') }}</p> }
         @if (plannedNames(); as names) { <p class="muted small" data-test="planned-modules">{{ t('org.billing.plannedNote', { names }) }}</p> }
         @if (paid()) { <p class="muted small">{{ t('org.billing.freeNote') }}</p> }
@@ -151,12 +153,18 @@ export const billingTone = (status: string) => (status === 'active' || status ==
     .bar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin-top: var(--sp-1); }
     .bar span { display: block; height: 100%; background: var(--primary); transition: width var(--dur-standard) var(--ease); }
     .bar[data-tone='warn'] span { background: var(--warning); } .bar[data-tone='danger'] span { background: var(--danger); }
-    .plans { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); align-items: stretch; }
+    .plans-box { container-type: inline-size; }
+    .plans { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+    /* Never a card alone on its line: four plans go 1, 2 x 2, 4; three plans go 1, 3. */
+    @container (min-width: 34rem) { .plans.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @container (min-width: 44rem) { .plans:not(.four) { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } }
+    @container (min-width: 60rem) { .plans.four { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
     .plan { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
     .plan.is-current { border-color: var(--primary); }
     .price { font-size: 1.25rem; font-weight: 600; margin: 0; }
     .feat { list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: var(--sp-1); font-size: var(--fs-14); flex: 1; }
-    .feat li::before { content: '✓ '; color: var(--primary-text); }
+    .feat li { padding-left: 1.25em; text-indent: -1.25em; } /* a wrapped line stays under the text, not under the tick */
+    .feat li::before { content: '✓'; display: inline-block; width: 1.25em; text-indent: 0; color: var(--primary-text); }
     .seats { display: grid; gap: var(--sp-2); }
     .stepper { display: flex; gap: var(--sp-2); align-items: center; }
     .stepper input { width: 5rem; min-height: var(--hit); text-align: center; border: 1px solid var(--border-strong); border-radius: var(--r-control); background: var(--control-bg); color: var(--text); font: inherit; }
@@ -193,8 +201,10 @@ export class OrganizationBilling {
   protected readonly paid = computed(() => PAID_STATUSES.includes(this.data()?.status ?? ''));
   /** Plan of the live subscription; free without one (or on an older server). */
   protected readonly current = computed<PlanKey>(() => (this.paid() ? this.data()?.billingPlan ?? 'free' : 'free'));
-  protected readonly usage = computed<UsageRow[]>(() => usageRows(this.data()?.usage, this.data()?.limits));
-  protected readonly plans = computed<CatalogPlan[]>(() => PLAN_ORDER.map((k) => planOf(this.catalog(), k)).filter((p): p is CatalogPlan => !!p));
+  protected readonly usage = computed<UsageRow[]>(() => [...usageRows(this.data()?.usage, this.data()?.limits), projectsRow(this.data()?.usage?.projects, this.data()?.projectLimit)].filter((r): r is UsageRow => !!r));
+  protected readonly projects = computed(() => this.data()?.usage?.projects ?? 0);
+  /** The plans on sale, plus the organization's own (or next) plan when it was taken off sale. */
+  protected readonly plans = computed<CatalogPlan[]>(() => PLAN_ORDER.map((k) => planOf(this.catalog(), k) ?? this.data()?.unlistedPlans?.find((p) => p.key === k)).filter((p): p is CatalogPlan => !!p));
   protected readonly floor = computed(() => seatFloor(this.data()?.minSeats, this.data()?.members));
   protected readonly currencyOptions = computed(() => {
     const list = new Set([...(this.catalog()?.currencies ?? []), ...(this.currency() ? [this.currency()] : [])]);
@@ -204,7 +214,7 @@ export class OrganizationBilling {
     const total = planTotal(planOf(this.catalog(), 'enterprise'), this.currency(), this.seats());
     return total == null ? '—' : this.t('org.billing.perMonth', { price: formatMoney(this.i18n.lang(), this.currency(), total) });
   });
-  /** A subscription that ends at the period end can be resumed, whatever else is chosen: only for the two sold plans. */
+  /** A subscription that ends at the period end can be resumed, whatever else is chosen: only for the sold plans. */
   protected readonly resumable = computed(() => this.current() !== 'free');
 
   constructor() {
@@ -259,13 +269,16 @@ export class OrganizationBilling {
   protected action(plan: SoldPlan): PlanAction { return planAction(plan, this.current(), this.paid(), this.data()?.seats ?? null, this.seats(), !!this.data()?.pendingChange); }
   protected priced(p: CatalogPlan) { return p.prices[this.currency()] != null; }
   /**
-   * The subscription line is on this plan (the plan paid for, with no other plan scheduled): seat changes, keep and resume reuse the
-   * line's own price, so they work even when the operator took that price off sale.
+   * The subscription line is on this plan (the scheduled one, else the plan paid for): seat changes, keep and resume reuse the line's own
+   * price, so they work even when the operator took that price off sale.
    */
   protected holds(p: CatalogPlan) {
     const pc = this.data()?.pendingChange;
-    return this.paid() && p.key === this.current() && (!pc || pc.plan === p.key);
+    return this.paid() && p.key === (pc?.plan ?? this.current());
   }
+  /** Already planned for the end of the period: nothing left to choose on that card. */
+  protected scheduled(p: CatalogPlan) { return this.paid() && p.key !== this.current() && this.data()?.pendingChange?.plan === p.key; }
+  protected overProjects(max: number | null | undefined) { return max != null && this.projects() > max; }
   protected orderable(p: CatalogPlan) { return this.priced(p) || this.holds(p); }
   protected moduleLabel(m: string) { return this.t('premium.module.' + m); }
   protected plannedNames() { return upcomingModules(this.catalog()).map((m) => this.moduleLabel(m)).join(', '); }

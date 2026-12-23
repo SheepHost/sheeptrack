@@ -251,6 +251,7 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
     console: ['error'], canvas: true, cross_origin_iframes: false, iframe_parent_origins: ['https://a.example'],
   });
   assert.equal(cfg.consent, null, 'no published consent config');
+  assert.equal(cfg.measurement, undefined, 'nothing ever published: the SDK falls back to its defaults (GPC respected)');
   assert.equal(cfg.flags_etag, defs.etag);
   await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, texts, settings, published_at)
     VALUES ($1, $2, 3, '[{"key":"replay","required":false}]', '{"en":{"title":"Cookies"}}', '{"validity_days":90,"exempt_analytics":true,"regions":"always"}', now())`, [p.id, A.orgId]);
@@ -259,8 +260,85 @@ test('GET /i/v1/config: defaults, project settings and the published consent blo
   const withConsent = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json;
   assert.deepEqual(withConsent.consent, {
     enabled: true, version: 3, exempt_analytics: true, respect_gpc: true, validity_days: 90, regions: 'always',
-    categories: [{ key: 'replay', required: false }], texts: { en: { title: 'Cookies' } }, style: {},
-  });
+    categories: [{ key: 'replay', required: false }], texts: { en: { title: 'Cookies', refuse_measurement: 'Also refuse audience measurement' } }, style: {},
+  }, 'exempt measurement on: the banner gets its own refusal control, with a default label');
+  assert.equal(withConsent.measurement, undefined, 'a served banner carries its own settings');
+  // The banner switched off: no banner for the SDK (old SDKs keep reading consent: null), its settings in `measurement`.
+  await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, texts, settings, published_at)
+    VALUES ($1, $2, 4, '[]', '{}', '{"enabled":false,"exempt_analytics":true,"respect_gpc":false}', now())`, [p.id, A.orgId]);
+  h.app.get(IngestService).invalidate(p.id);
+  const off = (await sdk().req('GET', `/i/v1/config?key=${p.publicKey}`)).json;
+  assert.equal(off.consent, null);
+  assert.deepEqual(off.measurement, { exempt_analytics: true, respect_gpc: false, validity_days: 180 });
+});
+
+test('strict exempt measurement: marked events and visitors without analytics consent keep only page views, clicks and scroll depth, narrowed', async () => {
+  const p = (await A.client.req('POST', '/api/v1/projects', { name: `strict-${randomUUID()}`, allowedOrigins: ['https://shop.example.com'] })).json;
+  await dropConsent(h, p.id);
+  const ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5_1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.61 Safari/537.36';
+  const post = (batch: unknown[], extra: Record<string, unknown> = {}) =>
+    new Client(h.base, { origin: 'https://shop.example.com', 'user-agent': ua }).req('POST', '/i/v1/events', { api_key: p.publicKey, sent_at: nowIso(), batch, ...extra });
+  const props = async (id: string) => (await h.owner.query('SELECT props FROM events WHERE id = $1', [id])).rows[0]?.props;
+  const pv = (over: Record<string, unknown> = {}) => ev({ distinct_id: `anon-${randomUUID()}`, props: {
+    url: 'https://shop.example.com/p?id=1&utm_source=news#/x?gclid=9', referrer: 'https://news.example/a?id=2', utm_campaign: 'xmas', browser_version: '200.1.2', ...over } });
+
+  // 1. No banner, exempt off: the mark alone narrows (a strict SDK), unmarked events are kept as sent.
+  const marked = pv({ $strict: true }), loose = pv(), custom = ev({ event: 'signup', props: { $strict: true } });
+  assert.deepEqual(accepted(await post([marked, loose, custom])), [2, 0, 1], 'a marked custom event is refused');
+  assert.deepEqual(await props(marked.id), {
+    url: 'https://shop.example.com/p?id=1', referrer: 'https://news.example/', browser: 'Chrome', browser_version: '200', os: 'macOS', os_version: '14', $strict: true,
+  }, 'versions sent by the client are cut too');
+  const l = await props(loose.id);
+  assert.equal(l.utm_campaign, 'xmas');
+  assert.equal(l.browser_version, '200.1.2');
+  assert.equal(l.os_version, '14.5.1');
+
+  // 2. Banner with exempt measurement: every event of a visitor who has not accepted analytics is strict, whatever the client claims.
+  await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, settings, published_at)
+    VALUES ($1, $2, 1, '[{"key":"analytics","required":false}]', '{"exempt_analytics":true}', now())`, [p.id, A.orgId]);
+  const { IngestService } = await import('../ingest/ingest.service.js');
+  h.app.get(IngestService).invalidate(p.id);
+  const cid = `c_${randomUUID()}`, claim = { id: cid, version: 1, categories: { analytics: true } };
+  const unmarked = pv({ $strict: false }), err = ev({ event: '$error', props: { message: 'x' } }), scroll = ev({ event: '$scroll_depth', props: { depth: 50 } });
+  assert.deepEqual(accepted(await post([unmarked, err, scroll], { consent: claim })), [2, 0, 1], 'a claim without a consent log is not consent');
+  assert.equal((await props(unmarked.id)).$strict, true);
+  assert.equal((await props(unmarked.id)).utm_campaign, undefined);
+  assert.equal((await props(scroll.id)).depth, 50);
+  // Refused in the banner: still strict.
+  await sdk().req('POST', '/i/v1/consent', { api_key: p.publicKey, consent_id: cid, policy_version: 1, choices: { analytics: false }, source: 'banner' });
+  const refused = ev({ event: 'purchase' });
+  assert.deepEqual(accepted(await post([refused], { consent: claim })), [0, 0, 1]);
+  // Accepted: the full measurement, untouched (and a stale mark still narrows: it can only take away).
+  await sdk().req('POST', '/i/v1/consent', { api_key: p.publicKey, consent_id: cid, policy_version: 1, choices: { analytics: true }, source: 'banner' });
+  const full = pv(), buy = ev({ event: 'purchase' }), stale = pv({ $strict: true });
+  assert.deepEqual(accepted(await post([full, buy, stale], { consent: claim })), [3, 0, 0]);
+  assert.equal((await props(full.id)).utm_campaign, 'xmas');
+  assert.equal((await props(full.id)).$strict, undefined);
+  assert.equal((await props(stale.id)).utm_campaign, undefined);
+  // Analytics accepted but personalization too: an identified event marked strict is refused (strict is anonymous).
+  const who = pv({ $strict: true });
+  assert.deepEqual(accepted(await post([{ ...who, identified: true, distinct_id: 'user-9' }], { consent: claim })), [0, 0, 1]);
+
+  // 3. Banner switched off, exempt measurement still on: nobody can have accepted, so the client's claim is not enough.
+  await h.owner.query(`INSERT INTO consent_configs (project_id, organization_id, version, categories, settings, published_at)
+    VALUES ($1, $2, 2, '[]', '{"enabled":false,"exempt_analytics":true}', now())`, [p.id, A.orgId]);
+  h.app.get(IngestService).invalidate(p.id);
+  const off = pv(), offBuy = ev({ event: 'purchase' });
+  assert.deepEqual(accepted(await post([off, offBuy], { consent: { categories: { analytics: true } } })), [1, 0, 1]);
+  assert.equal((await props(off.id)).$strict, true);
+
+  // 4. The operator's own server declares a sale: nothing was read on a visitor's device, so it is kept as it is. The same event with a
+  // trace of the device (session, page, platform) or a consent field comes from a visitor.
+  await A.client.req('PATCH', `/api/v1/projects/${p.id}`, { allowedAppIds: ['com.shop.backend'] });
+  const server = (batch: unknown[], extra: Record<string, unknown> = {}) =>
+    new Client(h.base, { 'x-app-id': 'com.shop.backend' }).req('POST', '/i/v1/events', { api_key: p.publicKey, sent_at: nowIso(), batch, ...extra });
+  const paid = ev({ event: 'invoice_paid', distinct_id: 'customer-42', props: { amount: 49, currency: 'EUR' } });
+  assert.deepEqual(accepted(await server([paid])), [1, 0, 0]);
+  assert.equal((await props(paid.id)).amount, 49);
+  assert.equal((await props(paid.id)).$strict, undefined);
+  const traces = [ev({ event: 'invoice_paid', session_id: randomUUID() }), ev({ event: 'invoice_paid', props: { platform: 'android' } }), ev({ event: 'invoice_paid', props: { url: 'https://shop.example.com/' } })];
+  assert.deepEqual(accepted(await server(traces)), [0, 0, 3]);
+  assert.deepEqual(accepted(await server([ev({ event: 'invoice_paid' })], { consent: { categories: {} } })), [0, 0, 1]);
 });
 
 test('project settings apply to the ingestion at once: an origin just added is accepted, a removed one is refused', async () => {
