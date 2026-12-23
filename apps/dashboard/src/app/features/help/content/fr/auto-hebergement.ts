@@ -4,7 +4,7 @@ const guide: Guide = {
   slug: 'auto-hebergement',
   category: 'admin',
   title: 'Auto-hébergement',
-  summary: 'Déployez SheepTrack avec Dokploy et Docker, réglez les variables d\'environnement importantes, planifiez les sauvegardes et supervisez l\'instance.',
+  summary: 'Déployez SheepTrack sur votre serveur, avec ou sans Dokploy : réglez les variables d\'environnement importantes, planifiez les sauvegardes et supervisez l\'instance.',
   sections: [
     {
       id: 'sans-dokploy',
