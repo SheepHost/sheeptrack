@@ -24,8 +24,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Which parts a pull request touches. The server e2e shards and the Android tests are skipped when
-  # nothing they cover changed: on a busy Pitlane each of them costs several minutes of disk. Any other
+  # Which parts a pull request touches. The server e2e shards, the Android tests and the image build are
+  # skipped when nothing they cover changed: on a busy Pitlane each of them costs several minutes of disk,
+  # and a job that starts only to skip its steps still waits for a runner and holds it. Any other
   # event (nightly, manual, tag) runs everything, and so does a failure to list the files.
   scope:
     name: changed parts
@@ -36,6 +37,7 @@ jobs:
     outputs:
       server: ${{ steps.scope.outputs.server }}
       android: ${{ steps.scope.outputs.android }}
+      image: ${{ steps.scope.outputs.image }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -181,7 +183,8 @@ jobs:
           node-version: '24'
       - run: pnpm install --frozen-lockfile
       - name: build
-        run: pnpm -r build
+        # Not the dashboard: no e2e test serves it, and ng build is the heaviest of the builds.
+        run: pnpm -r --filter '!@sheeptrack/dashboard' build
       - name: server e2e tests (Postgres 17 + S3), shard ${{ matrix.shard }}/3, with coverage
         working-directory: apps/server
         env:
@@ -239,12 +242,12 @@ jobs:
           persist-credentials: false
       - run: semgrep scan --config p/default --config p/typescript --error --exclude dist --exclude node_modules
 
-  # Required check: when the change touches no Android file, the job still runs and reports success,
-  # without the SDK setup and the Gradle build.
+  # Required check: skipped when the change touches no Android file, which GitHub counts as passed. If the
+  # scope job fails it is skipped too, but then the required "lint, build, tests, e2e, SDK size" job fails.
   android:
     name: Android tests (JUnit)
     needs: scope
-    if: github.event_name != 'merge_group'
+    if: github.event_name != 'merge_group' && needs.scope.outputs.android == 'true'
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     timeout-minutes: 30
     permissions:
@@ -253,29 +256,24 @@ jobs:
       run:
         working-directory: sdks/android
     steps:
-      - name: skipped, no Android change
-        if: needs.scope.outputs.android != 'true'
-        working-directory: .
-        run: echo "no Android file changed, Gradle skipped" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: needs.scope.outputs.android == 'true'
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: needs.scope.outputs.android == 'true'
         with:
           distribution: temurin
           java-version: '17'
       # The Android SDK is not preinstalled on the self-hosted runners (it is on
       # ubuntu-latest): installed here, then reused from the local cache.
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        if: needs.scope.outputs.android == 'true'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/wrapper
+          key: gradle-wrapper-${{ hashFiles('sdks/android/gradle/wrapper/gradle-wrapper.properties') }}
       - run: chmod +x gradlew
-        if: needs.scope.outputs.android == 'true'
       - run: ./gradlew :sheeptrack:test :sheeptrack:createDebugUnitTestCoverageReport --no-daemon
-        if: needs.scope.outputs.android == 'true'
       - name: keep the coverage for the SonarQube job
-        if: needs.scope.outputs.android == 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-android
@@ -287,10 +285,13 @@ jobs:
   # Pull request analysis needs an edition with branch analysis. Fork pull requests are skipped: they have no secrets.
   sonarqube:
     name: SonarQube analysis
-    needs: [scope, node, unit, e2e, android]
-    # always(): a skipped e2e shard must not skip the analysis; node checks that the skip was allowed.
+    # Not the "node" job, which only sums up these results: waiting for it is one more wait for a runner.
+    needs: [scope, checks, unit, e2e, android]
+    # always(): a skipped job must not skip the analysis. e2e and android may only be skipped by scope.
     if: >-
-      always() && needs.node.result == 'success' && needs.android.result == 'success'
+      always() && needs.scope.result == 'success' && needs.checks.result == 'success' && needs.unit.result == 'success'
+      && (needs.e2e.result == 'success' || (needs.e2e.result == 'skipped' && needs.scope.outputs.server == 'false'))
+      && (needs.android.result == 'success' || (needs.android.result == 'skipped' && needs.scope.outputs.android == 'false'))
       && (github.event_name == 'workflow_dispatch'
       || github.event_name == 'schedule'
       || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
@@ -325,6 +326,11 @@ jobs:
         with:
           name: coverage-android
           path: coverage/android
+      # The scanner starts sdks/android/gradlew to detect the build system, which downloads and unpacks Gradle.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.gradle/wrapper
+          key: gradle-wrapper-${{ hashFiles('sdks/android/gradle/wrapper/gradle-wrapper.properties') }}
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -338,7 +344,11 @@ jobs:
   # publish job builds the image.
   docker-build:
     name: linux/amd64 image build (no publication)
-    if: github.event_name != 'merge_group' && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v'))
+    needs: scope
+    # On a pull request, only when a file that shapes the image changed (ci-scope.sh). Code changes are
+    # already built and tested by the other jobs, and ten image builds at once saturate Pitlane's disk
+    # (30 to 60 minutes each instead of about 10). The nightly run and a manual run always build it.
+    if: github.event_name != 'merge_group' && needs.scope.outputs.image == 'true' && (github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v'))
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
@@ -346,38 +356,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          # The pull request merge commit and its first parent (the base): enough to list the changed files.
-          fetch-depth: 2
-      # On a pull request, the image is built only when a file that shapes it changed. Code changes
-      # are already built and tested by the other jobs, and ten image builds at once saturate
-      # Pitlane's disk (30 to 60 minutes each instead of about 10). The nightly run and a manual
-      # run always build it. The job still reports success when it skips, like before.
-      - name: does this change touch the image?
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" != "pull_request" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          files=$(git diff --name-only HEAD^1 HEAD) || { echo "cannot list the changed files: building to be safe"; echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; }
-          hits=$(printf '%s\n' "$files" | grep -E '^(deploy/Dockerfile|deploy/entrypoint\.sh|\.dockerignore|\.nvmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.github/workflows/ci\.yml|(.+/)?package\.json)$' || true)
-          if [ -n "$hits" ]; then
-            printf 'image inputs changed:\n%s\n' "$hits"
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "no image input changed: build skipped" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          fi
       # Build with the runner's own Docker daemon instead of a new BuildKit
       # container. Without a builder name, setup-buildx-action creates a
       # builder-<uuid> container for every job, so each build started cold
       # and re-read every layer from disk (TuroYT/pitlane#127). The daemon's
       # build cache is kept between jobs on Pitlane.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.scope.outputs.build == 'true'
         with:
           driver: docker
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        if: steps.scope.outputs.build == 'true'
         with:
           context: .
           file: deploy/Dockerfile
