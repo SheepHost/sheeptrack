@@ -235,11 +235,18 @@ jobs:
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'pitlane' }}
     permissions:
       contents: read
-    container: semgrep/semgrep@sha256:81474464c1f07483ba0682a44787fd93c91397419762a04abe2bafaae396304b
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # From PyPI, pinned by hash (pip's cache stays on the runner host): the Docker image is 1.2 GB
+      # to pull and unpack before each scan.
+      - name: Install Semgrep
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/pip" install --quiet --require-hashes -r .github/semgrep/semgrep.lock
+          # On PATH, not called by its path: semgrep looks up its own helpers there.
+          echo "$RUNNER_TEMP/semgrep/bin" >> "$GITHUB_PATH"
       - run: semgrep scan --config p/default --config p/typescript --error --exclude dist --exclude node_modules
 
   # Required check: skipped when the change touches no Android file, which GitHub counts as passed. If the
