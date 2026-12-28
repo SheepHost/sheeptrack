@@ -203,7 +203,7 @@ test('confirmation page: a scanner changes nothing, the button confirms once, co
   const token = decodeURIComponent(link.split('token=')[1]);
   const [v, org, rec, secret] = token.split('.');
   const otherOrg = B.orgId.replaceAll('-', '');
-  for (const bad of [`${v}.${org}.${rec}.${secret.slice(0, -1)}A`, `${v}.${otherOrg}.${rec}.${secret}`, `${v}.${org}.${randomUUID().replaceAll('-', '')}.${secret}`, 'c1.x.y.z', 'garbage', '', `${token}.x`]) {
+  for (const bad of [`${v}.${org}.${rec}.${secret[0] === 'A' ? 'B' : 'A'}${secret.slice(1)}`, `${v}.${otherOrg}.${rec}.${secret}`, `${v}.${org}.${randomUUID().replaceAll('-', '')}.${secret}`, 'c1.x.y.z', 'garbage', '', `${token}.x`]) {
     assert.equal((await anon().req('GET', `/api/v1/report-confirm?token=${encodeURIComponent(bad)}`)).status, 404, bad);
     assert.equal((await confirm(`/api/v1/report-confirm?token=${encodeURIComponent(bad)}`)).status, 404, bad);
   }
