@@ -200,12 +200,13 @@ export class AuthService implements BeforeApplicationShutdown {
     const row = await this.prisma.emailVerification.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw new NotFoundException('Verification link invalid or expired');
     // An address whose domain was put under enforced SSO after the account was created has no password account to confirm.
-    const owner = await this.prisma.user.findUnique({ where: { id: row.userId }, select: { email: true, emailVerifiedAt: true } });
+    const owner = await this.prisma.user.findUnique({ where: { id: row.userId }, select: { email: true, emailVerifiedAt: true, oidcIssuer: true } });
     if (owner) await this.assertNoSsoEnforced(owner.email);
     const { count } = await this.prisma.emailVerification.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } }); // atomic single use
     if (!count) throw new NotFoundException('Verification link invalid or expired');
-    // Confirms the address only: the caller opens no session. An identity linked while the address was unproven may belong to someone else: it is dropped.
-    return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date(), ...(owner?.emailVerifiedAt ? {} : { oidcIssuer: null, oidcSubject: null }) } });
+    // Confirms the address only: the caller opens no session. An identity linked while the address was unproven may belong to someone else:
+    // it is dropped, along with the sessions it may have opened.
+    return this.prisma.user.update({ where: { id: row.userId }, data: { emailVerifiedAt: new Date(), ...(owner?.emailVerifiedAt || !owner?.oidcIssuer ? {} : { oidcIssuer: null, oidcSubject: null, sessionVersion: { increment: 1 } }) } });
   }
 
   /**

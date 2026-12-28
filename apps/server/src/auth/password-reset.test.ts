@@ -68,6 +68,23 @@ test('password reset: an identity linked before the address was proven is droppe
   }
 });
 
+test('e-mail confirmation: an identity linked before the proof is dropped with its sessions; otherwise nothing is revoked', async () => {
+  for (const [verified, linked, revoked] of [[false, true, true], [false, false, false], [true, true, false]] as const) {
+    const s = setup();
+    let data: Record<string, unknown> = {};
+    const prisma = (s.auth as any).prisma;
+    prisma.emailVerification = {
+      findUnique: async () => ({ id: 'v', userId: 'u', usedAt: null, expiresAt: new Date(Date.now() + 60_000) }),
+      updateMany: async () => ({ count: 1 }),
+    };
+    prisma.user.findUnique = async () => ({ email: 'owner@example.com', emailVerifiedAt: verified ? new Date() : null, oidcIssuer: linked ? 'iss' : null });
+    prisma.user.update = async (a: { data: Record<string, unknown> }) => { data = a.data; return s.user; };
+    await s.auth.verifyEmail('tok');
+    assert.equal('oidcSubject' in data, revoked);
+    assert.deepEqual(data.sessionVersion, revoked ? { increment: 1 } : undefined);
+  }
+});
+
 test('password reset: link mailed, new password set, sessions revoked, single use', async () => {
   const s = setup();
   await s.request(' Owner@Example.com ', '1.1.1.1');
