@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { OidcService } from './oidc.service.js';
+import { config } from '../config.js';
+import { OidcService, googleOwnsEmail, isGoogleIssuer, oidcRedirectUri } from './oidc.service.js';
 
 /** A minimal OIDC provider: only discovery, counted. */
 async function provider() {
@@ -51,4 +52,46 @@ test('OIDC client cache: a failed discovery is not cached', async () => {
     await svc.start({ issuer: live.issuer, clientId: 'app', clientSecret: 's' });
     assert.equal(live.hits(), 1);
   } finally { await live.close(); }
+});
+
+test('isGoogleIssuer: the exact Google issuer only, never a look-alike', () => {
+  assert.ok(isGoogleIssuer('https://accounts.google.com'));
+  assert.ok(isGoogleIssuer('https://accounts.google.com/'));
+  for (const other of [undefined, null, '', 'accounts.google.com', 'http://accounts.google.com', 'https://accounts.google.com.evil.example', 'https://evil.example/accounts.google.com', 'https://accounts.google.com/x', 'https://google.com', 'https://id.example.com']) {
+    assert.equal(isGoogleIssuer(other), false, String(other));
+  }
+});
+
+test('googleOwnsEmail: @gmail.com or a Workspace account, and verified', () => {
+  const ok = { emailVerified: true };
+  assert.ok(googleOwnsEmail({ ...ok, email: 'a@gmail.com' }));
+  assert.ok(googleOwnsEmail({ ...ok, email: 'A@GMAIL.COM' }));
+  assert.ok(googleOwnsEmail({ ...ok, email: 'a@corp.example', hostedDomain: 'corp.example' }));
+  assert.ok(googleOwnsEmail({ ...ok, email: 'a@Corp.Example', hostedDomain: 'corp.example' }));
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@corp.example' }), 'no hd: verified once, not hosted by Google');
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@corp.example', hostedDomain: 'other.example' }), 'hd of another domain');
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@sub.corp.example', hostedDomain: 'corp.example' }));
+  assert.ok(!googleOwnsEmail({ ...ok, email: '@gmail.com' }));
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@notgmail.com' }));
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@gmail.com.evil.example' }));
+  assert.ok(!googleOwnsEmail({ emailVerified: false, email: 'a@gmail.com' }));
+  assert.ok(!googleOwnsEmail({ emailVerified: false, email: 'a@corp.example', hostedDomain: 'corp.example' }));
+  assert.ok(!googleOwnsEmail(ok));
+});
+
+test('account chooser: asked for on the Google instance login, not for another provider nor for an organization client', async () => {
+  const p = await provider(), before = config.oidc;
+  try {
+    const svc = new OidcService(), client = { issuer: p.issuer, clientId: 'app', clientSecret: 's' };
+    config.oidc = client;
+    const generic = new URL((await svc.start()).url);
+    assert.equal(generic.searchParams.get('prompt'), null);
+    assert.equal(generic.searchParams.get('redirect_uri'), oidcRedirectUri());
+    config.oidc = { ...client, issuer: 'https://accounts.google.com' };
+    // Discovery of the real issuer is not reachable from a test: serve the local one for it.
+    const cfgs = (svc as unknown as { configuration: (o?: object) => unknown }), real = cfgs.configuration.bind(svc);
+    cfgs.configuration = (o) => real(o ?? client);
+    assert.equal(new URL((await svc.start()).url).searchParams.get('prompt'), 'select_account');
+    assert.equal(new URL((await svc.start(client)).url).searchParams.get('prompt'), null);
+  } finally { config.oidc = before; await p.close(); }
 });

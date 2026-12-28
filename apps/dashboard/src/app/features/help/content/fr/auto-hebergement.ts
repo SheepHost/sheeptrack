@@ -58,7 +58,7 @@ Facultatives :
 - \`TENANCY_MODE\` : \`single\` (défaut) ou \`multi\` ;
 - \`SIGNUP_ENABLED\` : inscription libre, en mode \`multi\` seulement (\`false\` par défaut : en mode \`multi\`, personne ne peut créer de compte tant que vous ne l'activez pas) ;
 - \`SMTP_URL\` et \`SMTP_FROM\` : e-mails d'invitation, de vérification et de réinitialisation de mot de passe. Sans eux, rien n'est envoyé : le lien d'une invitation est affiché à la personne qui invite, et un mot de passe oublié ne peut pas être réinitialisé par e-mail ;
-- \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\` : SSO de toute l'instance ;
+- \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\` : SSO de toute l'instance. Avec \`OIDC_ISSUER=https://accounts.google.com\`, la page de connexion affiche **Continuer avec Google** (étapes dans \`docs/google-sign-in.md\`) ;
 - \`CONSENT_LOG_RETENTION_DAYS\` (395) et \`LOG_LEVEL\` (\`info\`).
 
 Ajoutées par l'exploitation (\`docs/ops.md\`) :

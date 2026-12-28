@@ -59,8 +59,8 @@ Sur une instance à organisation unique, l'adresse est considérée comme vérif
     },
     {
       id: 'oidc',
-      title: 'Lier votre identité SSO',
-      body: `Quand l'instance a un fournisseur SSO, la page de connexion affiche **Se connecter avec le SSO**.
+      title: 'Lier votre identité SSO ou Google',
+      body: `Quand l'instance a un fournisseur SSO, la page de connexion affiche **Se connecter avec le SSO**. Si ce fournisseur est Google, le bouton s'appelle **Continuer avec Google**, sur la connexion et sur l'inscription, et le bloc de Mon compte s'appelle **Compte Google**. Google ne peut créer un compte que pour une adresse @gmail.com ou Google Workspace : avec une autre adresse, créez le compte avec un mot de passe, puis liez Google.
 
 - Si aucun compte n'existe pour votre adresse, il est créé à la première connexion SSO, à condition que l'inscription soit autorisée et que le fournisseur confirme votre e-mail.
 - Si un compte existe déjà avec **un mot de passe ou un TOTP**, le SSO refuse de s'y rattacher tout seul. Connectez-vous avec votre mot de passe, puis liez l'identité vous-même.

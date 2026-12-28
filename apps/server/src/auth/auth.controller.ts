@@ -8,7 +8,7 @@ import type { TenantStore } from '../core/tenant-context.js';
 import { AuthService, normalizeEmail } from './auth.service.js';
 import { NoTenant, Public, Tenant } from './decorators.js';
 import { ChangePasswordDto, DeleteAccountDto, EmailDto, LanguageDto, LoginDto, ResetPasswordDto, SignupDto, SwitchOrgDto, TotpCodeDto, VerifyEmailDto } from './dto.js';
-import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, implicitLinkAllowed, type OidcChecks } from './oidc.service.js';
+import { OIDC_TOTP_COOKIE, OidcService, canAutoLink, googleOwnsEmail, implicitLinkAllowed, isGoogleIssuer, type OidcChecks } from './oidc.service.js';
 import { OidcRefusal, TOTP_PATH, finishOidc, finishOidcLogin, oidcStep, setOidcState, takeOidcState, type OidcExtra } from './oidc-flow.js';
 
 @ApiTags('auth')
@@ -21,7 +21,7 @@ export class AuthController {
   @Public()
   @Get('auth/config')
   async authConfig() {
-    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, orgSsoEnabled: await this.auth.orgSsoOffered(), tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, mailConfigured: this.auth.mailConfigured, playerOrigin: config.playerOrigin ?? null };
+    return { signupAllowed: await this.auth.signupAllowed(), oidcEnabled: !!config.oidc, oidcProvider: this.provider() ?? null, orgSsoEnabled: await this.auth.orgSsoOffered(), tenancyMode: config.tenancyMode, emailVerificationRequired: config.requireEmailVerification, mailConfigured: this.auth.mailConfigured, playerOrigin: config.playerOrigin ?? null };
   }
 
   /** Multi mode with verification: no session at sign-up. The e-mail link only confirms the address; the user signs in afterwards (201 status kept for the SPA). */
@@ -159,7 +159,7 @@ export class AuthController {
   @Get('auth/oidc/login')
   async oidcLogin(@Query('redirect') redirect: string | undefined, @Res() res: Response) {
     await oidcStep(res, this.log, async (flow) => {
-      flow.redirect = safePath(redirect);
+      Object.assign(flow, { redirect: safePath(redirect), provider: this.provider() });
       const { url, checks } = await this.oidc.start();
       await this.setState(res, checks, { redirect });
       res.redirect(url);
@@ -182,6 +182,7 @@ export class AuthController {
   @Get('auth/oidc/callback')
   async oidcCallback(@Req() req: Request, @Res() res: Response) {
     await oidcStep(res, this.log, async (flow) => {
+      flow.provider = this.provider();
       const state = await this.takeState(req, res);
       if (state.sso) throw new OidcRefusal('expired', 'OIDC flow expired');
       Object.assign(flow, { link: state.link, redirect: state.redirect });
@@ -244,6 +245,8 @@ export class AuthController {
     if (t.principal?.support) throw new ForbiddenException('Not available during a support session');
   }
 
+  private provider(): 'google' | undefined { return isGoogleIssuer(config.oidc?.issuer) ? 'google' : undefined; }
+
   private setState(res: Response, checks: OidcChecks, extra: OidcExtra) { return setOidcState(this.auth, res, checks, extra); }
   private takeState(req: Request, res: Response) { return takeOidcState(this.auth, req, res); }
   private finish(req: Request, checks: OidcChecks) { return finishOidc(this.oidc, this.log, req, checks); }
@@ -257,12 +260,16 @@ export class AuthController {
       if (byEmail) {
         // Never auto-link an account that holds a password or TOTP: the owner links explicitly from a signed-in session.
         if (!implicitLinkAllowed(byEmail) || !canAutoLink(info, config.oidc?.issuer)) throw new OidcRefusal('account_exists', 'An account already exists for this e-mail');
+        if (isGoogleIssuer(info.issuer) && !googleOwnsEmail(info)) throw new OidcRefusal('account_exists', 'Google does not vouch for the current owner of this e-mail');
         user = await this.prisma.user.update({ where: { id: byEmail.id }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() } });
       }
     }
     let orgId: string | undefined;
     if (!user) {
-      if (!info.email || !info.emailVerified || !(await this.auth.signupAllowed())) throw new OidcRefusal('no_account', 'No account for this identity');
+      if (!(await this.auth.signupAllowed())) throw new OidcRefusal('no_account', 'No account for this identity');
+      if (!info.email || !info.emailVerified) throw new OidcRefusal('email_unverified', 'The provider did not confirm an e-mail address');
+      // Whoever holds this Google account may no longer own the mailbox. Nothing is created and no mail leaves: confirming one would hand the owner's click to the identity linked here.
+      if (isGoogleIssuer(info.issuer) && !googleOwnsEmail(info)) throw new OidcRefusal('email_not_hosted', 'Google does not host this e-mail');
       const created = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } });
       if (!created) throw new OidcRefusal('account_exists', 'An account already exists for this e-mail');
       ({ user, orgId } = created);
@@ -277,6 +284,6 @@ export class AuthController {
     const taken = await this.prisma.user.findUnique({ where: { oidcIssuer_oidcSubject: { oidcIssuer: info.issuer, oidcSubject: info.subject } } });
     if (taken && taken.id !== userId) throw new OidcRefusal('already_linked', 'This identity is already linked to another account');
     await this.prisma.user.update({ where: { id: userId }, data: { oidcIssuer: info.issuer, oidcSubject: info.subject } });
-    res.redirect('/account?sso=linked');
+    res.redirect(`/account?sso=linked${this.provider() ? `&provider=${this.provider()}` : ''}`);
   }
 }

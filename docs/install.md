@@ -45,7 +45,7 @@ openssl rand -hex 32   # ENCRYPTION_KEY (never change it afterwards: it encrypts
 | `TENANCY_MODE` | no | `single` (default) or `multi` |
 | `SIGNUP_ENABLED` | no | open sign-up, `multi` only |
 | `SMTP_URL`, `SMTP_FROM` | no (**yes** in `multi`) | invitation, verification and password-reset emails ("Forgot your password?"). In `multi`, email verification is on by default: without SMTP, new accounts never receive their link (the logs hold only the subject and a masked recipient; the message itself is printed there only while `PUBLIC_URL` is plain http). In `single`, you can do without: the link of an invitation is then shown once to the person who invites, to pass on by hand, but a forgotten password cannot be reset by e-mail |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | no | SSO of the whole instance (any OpenID Connect provider). Redirect URI to declare there: `<PUBLIC_URL>/api/v1/auth/oidc/callback`. For Google, follow [google-sign-in.md](google-sign-in.md) |
 | `CONSENT_LOG_RETENTION_DAYS`, `LOG_LEVEL` | no | default to 395 and `info` |
 | `EXPORT_CONCURRENCY` | no | data exports running at the same time (default 2); each holds a database connection for up to 10 minutes |
 | `AUDIT_LOG_RETENTION_DAYS`, `AUDIT_LOG_ADVANCED_RETENTION_DAYS` | no | days the audit log is kept: 365 for everyone, 1825 for organizations with the `audit_log_advanced` module. `0` keeps entries forever |

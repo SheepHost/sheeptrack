@@ -215,6 +215,9 @@ importers:
       '@fontsource-variable/jetbrains-mono':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/google-sans':
+        specifier: ^5.3.5
+        version: 5.3.5
       lucide-angular:
         specifier: ^1.0.0
         version: 1.0.0(@angular/common@22.2.3(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.2.3(@angular/compiler@22.2.3)(rxjs@7.8.2))
@@ -1080,6 +1083,9 @@ packages:
 
   '@fontsource-variable/jetbrains-mono@5.3.0':
     resolution: {integrity: sha512-F32xpS2NsGYoQi2ADSkKTgpJj7ozajsGgDJ8woTnqjmIB+dxDIqImjl4pXZVEExu8UFZ2ndhmX18EBS/hdz3Lw==}
+
+  '@fontsource/google-sans@5.3.5':
+    resolution: {integrity: sha512-dQKLc00qvToZkqxFUO5h2z08Oq3ES1oH3wvAlJNSNx8iDItT+1O/D503JQQA5HOihvbca+wqPZ1H8wyV4NPsiA==}
 
   '@harperfast/extended-iterable@1.0.3':
     resolution: {integrity: sha512-sSAYhQca3rDWtQUHSAPeO7axFIUJOI6hn1gjRC5APVE1a90tuyT8f5WIgRsFhhWA7htNkju2veB9eWL6YHi/Lw==}
@@ -5380,6 +5386,8 @@ snapshots:
   '@fontsource-variable/inter@5.3.0': {}
 
   '@fontsource-variable/jetbrains-mono@5.3.0': {}
+
+  '@fontsource/google-sans@5.3.5': {}
 
   '@harperfast/extended-iterable@1.0.3':
     optional: true

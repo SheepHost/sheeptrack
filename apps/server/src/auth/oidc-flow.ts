@@ -18,11 +18,13 @@ export type OidcResponse = Response;
 
 /** `redirect`: page of the dashboard to open once signed in (see {@link safePath}). */
 export interface OidcExtra { sso?: string; link?: string; redirect?: string }
+/** What a step knows about the sign-in when it fails. `provider`: named in the message instead of "SSO" (instance login only). */
+export type OidcFlow = Pick<OidcExtra, 'link' | 'redirect'> & { provider?: 'google' };
 export interface OidcState extends OidcChecks, OidcExtra {}
 
 /** Why a sign-in through a provider stopped. The dashboard turns the code into a sentence; nothing the provider wrote goes into the URL. */
 export type OidcRefusalCode = 'expired' | 'cancelled' | 'failed' | 'unavailable' | 'account_exists' | 'no_account' | 'required' | 'no_org_sso' | 'unverified_domain'
-  | 'too_many' | 'already_linked' | 'seats_exhausted';
+  | 'email_unverified' | 'email_not_hosted' | 'too_many' | 'already_linked' | 'seats_exhausted';
 
 export class OidcRefusal extends ForbiddenException {
   constructor(readonly code: OidcRefusalCode, message: string) { super(message); }
@@ -40,12 +42,13 @@ function refusalCode(e: unknown): OidcRefusalCode {
  * whatever goes wrong sends them back to the login page (the account page when they were linking an identity) with a code.
  * `work` fills `flow` as soon as it knows it.
  */
-export async function oidcStep(res: Response, log: Logger, work: (flow: Pick<OidcExtra, 'link' | 'redirect'>) => Promise<unknown>) {
-  const flow: Pick<OidcExtra, 'link' | 'redirect'> = {};
+export async function oidcStep(res: Response, log: Logger, work: (flow: OidcFlow) => Promise<unknown>) {
+  const flow: OidcFlow = {};
   try { await work(flow); } catch (e) {
     const code = refusalCode(e);
     if (code === 'unavailable') log.error(`sign-in not completed: ${(e as Error).message}`, (e as Error).stack);
     const q = new URLSearchParams({ sso: code });
+    if (flow.provider) q.set('provider', flow.provider);
     if (flow.redirect && !flow.link) q.set('redirect', flow.redirect);
     res.redirect(`${flow.link ? '/account' : '/login'}?${q}`);
   }
