@@ -60,7 +60,7 @@ On a single-organization instance, the address counts as verified as soon as the
     {
       id: 'oidc',
       title: 'Link your SSO or Google identity',
-      body: `When the instance has an SSO provider, the sign-in page shows **Sign in with SSO**. If that provider is Google, the button is **Continue with Google**, on both sign-in and sign-up, and the block in My account is called **Google account**; everything else is the same.
+      body: `When the instance has an SSO provider, the sign-in page shows **Sign in with SSO**. If that provider is Google, the button is **Continue with Google**, on both sign-in and sign-up, and the block in My account is called **Google account**. Google can only create an account for an @gmail.com or Google Workspace address: with any other address, create the account with a password, then link Google.
 
 - If no account exists for your address, one is created at the first SSO sign-in, provided sign-up is allowed and the provider confirms your email.
 - If an account already exists with **a password or a TOTP**, SSO refuses to attach itself to it. Sign in with your password, then link the identity yourself.
