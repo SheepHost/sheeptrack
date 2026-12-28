@@ -11,7 +11,7 @@ import { DASHBOARD_ROUTES, dashboardShell, isDashboardRoute, noindexHost } from 
 
 test('DASHBOARD_ROUTES has the first segment of every route of the dashboard, and nothing else', () => {
   const source = readFileSync(fileURLToPath(new URL('../../dashboard/src/app/app.routes.ts', import.meta.url)), 'utf8');
-  const paths = [...source.matchAll(/^.*\{ path: '([^']*)'/gm)].filter((m) => !m[0].includes('isDevMode()')).map((m) => m[1].split('/')[0]);
+  const paths = [...source.matchAll(/^.*\bpath: '([^']*)'/gm)].filter((m) => !m[0].includes('isDevMode()')).map((m) => m[1].split('/')[0]);
   assert.ok(paths.length > 20, 'the routes were found in the file');
   assert.deepEqual([...DASHBOARD_ROUTES].sort(), [...new Set(paths)].filter((p) => p && p !== '**').sort());
 });
@@ -47,6 +47,11 @@ test('the dashboard page: noindex everywhere, 404 for an address that is no rout
     for (const path of ['/blog/tonte-2026', '/robots.txt', '/chunk-old.js', '/%E0%A4%A', '//evil.example/']) assert.deepEqual(await get(path), { status: 404, robots: 'noindex', body: 'shell' }, path);
     assert.deepEqual(await get('/login', { method: 'HEAD' }), { status: 200, robots: 'noindex', body: '' });
     assert.deepEqual(await get('/blog/x', { method: 'HEAD' }), { status: 404, robots: 'noindex', body: '' });
+    // A byte range must not turn the 404 into a 206 or a 416.
+    for (const range of ['bytes=0-1', 'bytes=9999-']) {
+      assert.deepEqual(await get('/blog/x', { range }), { status: 404, robots: 'noindex', body: 'shell' }, range);
+      assert.deepEqual(await get('/login', { range }), { status: 200, robots: 'noindex', body: 'shell' }, range);
+    }
     assert.deepEqual(await get('/main.js'), { status: 200, robots: undefined, body: 'js' });
     for (const [path, headers] of [['/api/v1/x', {}], ['/mcp', {}], ['/i/v1/x', {}], ['/llms.txt', {}], ['/healthz', {}], ['/login', { method: 'POST' }], ['/login', { accept: 'application/json' }]] as const) {
       assert.deepEqual(await get(path, headers), { status: 418, robots: undefined, body: 'server' }, path);

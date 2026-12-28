@@ -381,6 +381,7 @@ test('front office: /FR/ and /index.html addresses are 301s to the page, with th
     const evil = await s.get('//evil.example/index.html');
     assert.equal(evil.headers.get('location'), null);
     assert.equal((await s.get('/FR/../robots.txt')).status, 404);
+    for (const range of ['bytes=0-1', 'bytes=999999-']) assert.equal((await s.get('/fr/nope/', { range })).status, 404, range);
     assert.equal(await (await s.get('/FR/', {}, 'POST')).text(), 'dashboard /FR/');
     assert.equal(await (await s.get('/FR/index.html', { host: 'player.example' })).text(), 'dashboard /FR/index.html');
   } finally {

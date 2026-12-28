@@ -54,7 +54,8 @@ export function dashboardShell(dir: string): Router {
     compressible(res);
     noindex(res);
     if (!isDashboardRoute(req.path)) res.status(404);
-    res.sendFile('index.html', { root: dir }); // with a root, a dot folder above it (an install under ~/.local, say) does not turn into a 404
+    // With a root, a dot folder above it (an install under ~/.local, say) does not turn into a 404. No byte ranges: a 206 would replace the 404.
+    res.sendFile('index.html', { root: dir, acceptRanges: false });
   });
   return router;
 }

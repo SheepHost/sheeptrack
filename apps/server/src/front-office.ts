@@ -43,7 +43,7 @@ export function frontOffice(
   // `root` rather than an absolute path: send refuses absolute paths that cross a dot-folder.
   const notFound = (_req: Request, res: Response) => {
     compressible(res);
-    res.status(404).sendFile('404.html', { root: dir });
+    res.status(404).sendFile('404.html', { root: dir, acceptRanges: false }); // a byte range would turn the 404 into a 206
   };
   const getOnly = (handler: (req: Request, res: Response) => void) => (req: Request, res: Response, next: NextFunction) =>
     req.method === 'GET' || req.method === 'HEAD' ? handler(req, res) : next();
