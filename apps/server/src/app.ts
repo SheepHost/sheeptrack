@@ -17,6 +17,8 @@ import { jsonBody } from './cohorts/member-list-body.js';
 import { TenantContext } from './core/tenant-context.js';
 import { buildPublicSpec, operationId } from './openapi/public-spec.js';
 import { frontOffice } from './front-office.js';
+import { dashboardShell, noindex, noindexHost } from './dashboard-shell.js';
+import { compressible, compressPublic } from './core/compress.js';
 import { securityHeaders } from './core/security-headers.js';
 import { loadEdition } from './modules/ee-loader.js';
 import { CUSTOM_HOSTS, type CustomHosts, customHostMiddleware } from './modules/custom-hosts.js';
@@ -118,24 +120,20 @@ export async function createApp(extra: ReadonlyArray<Type | DynamicModule> = [])
   // After the body parsers, which can lose the async context.
   app.use((_req: Request, _res: Response, next: NextFunction) => TenantContext.run(next));
 
+  const playerHost = config.playerOrigin && new URL(config.playerOrigin).hostname;
+  if (playerHost) app.use(noindexHost(playerHost));
+  app.use(compressPublic()); // only what the handlers below mark as compressible
   const player = config.playerDir ?? join(repoRoot, 'packages/player/dist');
   if (existsSync(player)) {
-    app.use('/player', (_req: Request, res: Response, next: NextFunction) => { res.setHeader('Content-Security-Policy', PLAYER_CSP); next(); }, express.static(player));
+    app.use('/player', (_req: Request, res: Response, next: NextFunction) => { res.setHeader('Content-Security-Policy', PLAYER_CSP); noindex(res); next(); }, express.static(player, { setHeaders: compressible }));
   }
   const sdk = config.sdkDir ?? join(repoRoot, 'packages/sdk-web/dist');
   app.use('/sdk', sdkCors); // on misses too, so a site sees the 404 instead of a CORS error
-  if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h' }));
+  if (existsSync(sdk)) app.use('/sdk', express.static(sdk, { maxAge: '1h', setHeaders: compressible }));
   // Before the dashboard: the site takes `/` from signed-out visitors and owns /fr, /en, /_next, /_site.
-  if (config.frontOffice) app.use(frontOffice(config.siteDir, { skipHost: config.playerOrigin && new URL(config.playerOrigin).hostname, publicUrl: config.publicUrl }));
+  if (config.frontOffice) app.use(frontOffice(config.siteDir, { skipHost: playerHost, publicUrl: config.publicUrl }));
   const dash = dashboardDir();
-  if (dash) {
-    app.use(express.static(dash, { index: false }));
-    const skip = /^\/(api|i|player|sdk|mcp|scim)(\/|$)|^\/(healthz|readyz|metrics|llms\.txt)$/;
-    app.use((req: Request, res: Response, next: NextFunction) => {
-      if (req.method !== 'GET' || skip.test(req.path) || !req.accepts('html')) return next();
-      res.sendFile('index.html', { root: dash }); // with a root, a dot folder above it (an install under ~/.local, say) does not turn into a 404
-    });
-  }
+  if (dash) app.use(dashboardShell(dash));
 
   const full = SwaggerModule.createDocument(app, new DocumentBuilder().setTitle('SheepTrack API').setVersion('1').build(), { operationIdFactory: operationId });
   // Only what a private key can reach is published (docs/api.md): the rest of /api/v1 serves the dashboard and may change.
