@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, convertToParamMap, provideRouter } from '@angular/router';
 import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
-import { LoginPage, SSO_NOTICES, authErrorKey } from './login.page';
+import { GOOGLE_NOTICES, LoginPage, SSO_NOTICES, authErrorKey, ssoNoticeKey } from './login.page';
 import { guestGuard } from './login.routes';
 
 const me = { user: { id: 'u', email: 'a@b.c' }, organizations: [], currentOrganizationId: null, tenancyMode: 'multi' as const };
@@ -199,6 +199,35 @@ describe('LoginPage messages', () => {
     expect([...el.querySelectorAll('a.wide')].map((a) => a.textContent!.trim())).toEqual([E('auth.oidc')]);
   });
 
+  it('Google as the instance provider: its button on both forms, with the page to open, in place of the SSO one', async () => {
+    const { f, c, el } = await setup({ oidcProvider: 'google', orgSsoEnabled: true }, { redirect: '/flags' });
+    const google = () => el.querySelector<HTMLAnchorElement>('[data-testid=google]');
+    expect(google()!.textContent!.trim()).toBe(E('auth.google'));
+    expect(google()!.getAttribute('href')).toBe('/api/v1/auth/oidc/login?redirect=%2Fflags');
+    expect([...el.querySelectorAll('a.wide')].map((a) => a.textContent!.trim())).toEqual([E('auth.ssoOrg')]);
+    c.signup.set(true); f.detectChanges();
+    expect(google()).not.toBeNull();
+    expect(el.querySelector('a.wide')).toBeNull();
+    c.ssoAsked.set(true); f.detectChanges(); // the organization enforces its own SSO: only that way in
+    expect(google()).toBeNull();
+  });
+
+  it('no Google button for another provider, nor when the server has no provider', async () => {
+    for (const config of [{}, { oidcProvider: null }, { oidcEnabled: false, oidcProvider: 'google' }]) {
+      const { el } = await setup(config);
+      expect(el.querySelector('[data-testid=google]'), JSON.stringify(config)).toBeNull();
+      TestBed.resetTestingModule();
+    }
+  });
+
+  it('a refusal names Google only when the server says the sign-in went through it', async () => {
+    const { el } = await setup({ oidcProvider: 'google' }, { sso: 'account_exists', provider: 'google' });
+    expect(el.querySelector('p[role=alert]')!.textContent).toBe(E('auth.google.account_exists'));
+    TestBed.resetTestingModule();
+    const org = await setup({ oidcProvider: 'google' }, { sso: 'account_exists' }); // the organization's SSO shares the code
+    expect(org.el.querySelector('p[role=alert]')!.textContent).toBe(E('auth.sso.account_exists'));
+  });
+
   it('confirmation step: "back" returns to sign in, a failed resend does not say it was sent', async () => {
     const { f, c, http, el } = await setup();
     c.signup.set(true); c.verify.set('a@b.c'); f.detectChanges();
@@ -222,7 +251,13 @@ describe('LoginPage messages', () => {
 describe('SSO_NOTICES', () => {
   it('every code has its sentence', async () => {
     await TestBed.inject(I18n).ready;
-    for (const [code, key] of Object.entries(SSO_NOTICES)) expect(TestBed.inject(I18n).t(key), code).not.toBe(key);
+    for (const [code, key] of [...Object.entries(SSO_NOTICES), ...Object.entries(GOOGLE_NOTICES)]) expect(TestBed.inject(I18n).t(key), code).not.toBe(key);
+  });
+  it('falls back to the common sentence, and says nothing for an unknown code', () => {
+    expect(ssoNoticeKey('required', 'google')).toBe('auth.sso.required');
+    expect(ssoNoticeKey('no_account', 'other')).toBe('auth.sso.no_account');
+    expect(ssoNoticeKey('whatever', 'google')).toBe('');
+    expect(ssoNoticeKey()).toBe('');
   });
 });
 

@@ -58,7 +58,7 @@ Optional:
 - \`TENANCY_MODE\`: \`single\` (default) or \`multi\`;
 - \`SIGNUP_ENABLED\`: open sign-up, in \`multi\` mode only (\`false\` by default, so in \`multi\` mode nobody can create an account until you turn it on);
 - \`SMTP_URL\` and \`SMTP_FROM\`: invitation, verification and password-reset emails. Without it nothing is sent: the link of an invitation is shown to the person who invites, and a forgotten password cannot be reset by email;
-- \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\`: instance-wide SSO;
+- \`OIDC_ISSUER\`, \`OIDC_CLIENT_ID\`, \`OIDC_CLIENT_SECRET\`: instance-wide SSO. With \`OIDC_ISSUER=https://accounts.google.com\`, the sign-in page shows **Continue with Google** (steps in \`docs/google-sign-in.md\`);
 - \`CONSENT_LOG_RETENTION_DAYS\` (395) and \`LOG_LEVEL\` (\`info\`).
 
 Added for operations (\`docs/ops.md\`):

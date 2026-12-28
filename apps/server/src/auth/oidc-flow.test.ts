@@ -116,3 +116,70 @@ test('password login under enforced SSO answers ssoRequired before looking at th
   await assert.rejects(auth.login('alice@example.com', 'anything', undefined, '192.0.2.1'), isSso);
   await assert.rejects(auth.login('nobody@example.com', 'anything', undefined, '192.0.2.1'), isSso, 'same answer for an unknown address: no account oracle');
 });
+
+test('sign-ups open but no confirmed e-mail: its own code, not "sign-ups are closed"', async () => {
+  const finish = (email?: string) => (async () => ({ issuer: 'iss', subject: 'new', email, emailVerified: false })) as unknown as () => Promise<never>;
+  assert.equal(await setup({ users: [], signup: true, finish: finish('new@example.com') }).signIn(), '/login?sso=email_unverified');
+  assert.equal(await setup({ users: [], signup: true, finish: finish() }).signIn(), '/login?sso=email_unverified');
+  assert.equal(await setup({ users: [], finish: finish('new@example.com') }).signIn(), '/login?sso=no_account');
+});
+
+test('Google as the instance provider', async (t) => {
+  const google = 'https://accounts.google.com', before = config.oidc;
+  config.oidc = { issuer: google, clientId: 'c', clientSecret: 's' };
+  t.after(() => { config.oidc = before; });
+  const from = (over: object = {}) => (async () => ({ issuer: google, subject: 'g-1', email: 'alice@example.com', emailVerified: true, name: 'Alice', ...over })) as unknown as () => Promise<never>;
+  const unlinked = (over: Partial<Row> = {}) => alice({ oidcIssuer: null, oidcSubject: null, ...over });
+
+  await t.test('the public configuration names it, and stays null for any other provider', async () => {
+    const s = setup();
+    (s.auth as unknown as { orgSsoOffered: () => Promise<boolean> }).orgSsoOffered = async () => false;
+    assert.equal((await s.ctl.authConfig()).oidcProvider, 'google');
+    config.oidc = { issuer: 'https://id.example.com', clientId: 'c', clientSecret: 's' };
+    assert.equal((await s.ctl.authConfig()).oidcProvider, null);
+    config.oidc = undefined;
+    assert.deepEqual([(await s.ctl.authConfig()).oidcEnabled, (await s.ctl.authConfig()).oidcProvider], [false, null]);
+    config.oidc = { issuer: google, clientId: 'c', clientSecret: 's' };
+  });
+
+  await t.test('refusals carry the provider and the redirect', async () => {
+    assert.equal(await setup({ users: [], finish: from() }).signIn('/flags'), '/login?sso=no_account&provider=google&redirect=%2Fflags');
+    assert.equal(await setup({ users: [unlinked({ passwordHash: 'x' })], finish: from({ hostedDomain: 'example.com' }) }).signIn(), '/login?sso=account_exists&provider=google');
+    const s = setup(), late = s.res();
+    await s.ctl.oidcCallback(s.req(), late);
+    assert.equal(late.location, '/login?sso=expired&provider=google');
+    const down = setup({ startFails: true }), out = down.res();
+    await down.ctl.oidcLogin(undefined, out);
+    assert.equal(out.location, '/login?sso=unavailable&provider=google');
+  });
+
+  await t.test('an account without a password is linked by e-mail only when Google hosts the address', async () => {
+    const third = setup({ users: [unlinked()], finish: from() });
+    assert.equal(await third.signIn(), '/login?sso=account_exists&provider=google');
+    assert.equal(third.users[0].oidcSubject, null);
+    const workspace = setup({ users: [unlinked()], finish: from({ hostedDomain: 'example.com' }) });
+    assert.equal(await workspace.signIn(), '/');
+    assert.equal(workspace.users[0].oidcSubject, 'g-1');
+    const gmail = setup({ users: [unlinked({ email: 'alice@gmail.com' })], finish: from({ email: 'Alice@Gmail.com' }) });
+    assert.equal(await gmail.signIn(), '/');
+    for (const guard of [{ passwordHash: 'x' }, { totpEnabled: true }, { emailVerifiedAt: null }]) {
+      assert.equal(await setup({ users: [unlinked(guard)], finish: from({ hostedDomain: 'example.com' }) }).signIn(), '/login?sso=account_exists&provider=google', JSON.stringify(guard));
+    }
+  });
+
+  await t.test('a linked account is found by its Google id, whatever its Google address became', async () => {
+    assert.equal(await setup({ users: [alice({ oidcIssuer: google, oidcSubject: 'g-1', passwordHash: 'x' })], finish: from({ email: 'renamed@example.org' }) }).signIn(), '/');
+  });
+
+  await t.test('explicit link from the account page, done or refused', async () => {
+    const link = async (users: Row[]) => {
+      const s = setup({ users, session: 'u1', finish: from() });
+      await s.ctl.oidcLinkStart({ principal: { kind: 'user', id: 'u1' } } as never, s.res());
+      const back = s.res();
+      await s.ctl.oidcCallback(s.req(), back);
+      return back.location;
+    };
+    assert.equal(await link([unlinked({ passwordHash: 'x' })]), '/account?sso=linked&provider=google');
+    assert.equal(await link([unlinked({ passwordHash: 'x' }), alice({ id: 'u2', email: 'b@example.com', oidcIssuer: google, oidcSubject: 'g-1' })]), '/account?sso=already_linked&provider=google');
+  });
+});

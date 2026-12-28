@@ -17,6 +17,7 @@ import { PrismaService, type Tx } from '../core/prisma.service.js';
 import { RateLimiter } from '../core/rate-limiter.js';
 import type { Principal } from '../core/tenant-context.js';
 import { TooManyRequestsException } from '../core/too-many-requests.js';
+import { isGoogleIssuer } from './oidc.service.js';
 import { SSO_ENFORCEMENT, type SsoEnforcement } from './sso-enforcement.js';
 import { mailLocale } from '../billing/mail-text.js';
 import { existingAccountMail, passwordResetMail, verificationMail, type Mail } from './account-mail.js';
@@ -506,7 +507,7 @@ export class AuthService implements BeforeApplicationShutdown {
     if (!user) throw new NotFoundException();
     const organizations = user.memberships.map((m) => ({ id: m.organizationId, name: m.organization.name, role: m.role }));
     return {
-      user: { id: user.id, email: user.email, name: user.name, language: user.language, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash, oidcLinked: !!user.oidcSubject, ...(user.totpEnabled ? { backupCodesRemaining: user.totpBackupHashes.length } : {}) },
+      user: { id: user.id, email: user.email, name: user.name, language: user.language, totpEnabled: user.totpEnabled, hasPassword: !!user.passwordHash, oidcLinked: !!user.oidcSubject, oidcProvider: user.oidcSubject && isGoogleIssuer(user.oidcIssuer) ? 'google' : null, ...(user.totpEnabled ? { backupCodesRemaining: user.totpBackupHashes.length } : {}) },
       organizations,
       currentOrganizationId: organizations.some((o) => o.id === currentOrgId) ? currentOrgId : organizations[0]?.id ?? null,
       tenancyMode: config.tenancyMode,

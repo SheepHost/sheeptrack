@@ -22,7 +22,7 @@ import { Logo } from '../ui/logo';
     main { position: relative; isolation: isolate; min-height: 100dvh; display: grid; place-items: center; padding: var(--sp-7) var(--sp-4); overflow: hidden; background: var(--bg); }
     main::before { content: ''; position: absolute; z-index: -1; left: 50%; top: 50%; width: min(760px, 140vw); aspect-ratio: 1; translate: -50% -78%; pointer-events: none;
       background: radial-gradient(closest-side, var(--glow), transparent); }
-    .card { width: min(420px, 100%); display: grid; gap: var(--sp-4); padding: var(--sp-6); background: var(--surface); border-radius: var(--r-sheet);
+    .card { width: min(420px, 100%); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: var(--sp-6); background: var(--surface); border-radius: var(--r-sheet);
       animation: st-rise-in var(--dur-standard) var(--ease); }
     .brand { display: flex; align-items: center; gap: var(--sp-2); color: var(--text); }
     .brand strong { font-size: var(--fs-17); font-weight: 650; letter-spacing: -0.02em; } /* wordmark, docs/brand/BRAND.md */

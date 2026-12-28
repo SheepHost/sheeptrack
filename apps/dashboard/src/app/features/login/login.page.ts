@@ -11,6 +11,7 @@ import { isEmail } from '../../core/email';
 import { safeRedirect } from '../../core/redirect';
 import { AuthCard } from '../../shell/auth-card';
 import { Button } from '../../ui/button';
+import { GoogleButton } from '../../ui/google-button';
 import { Input } from '../../ui/input';
 
 /** Maps an auth error to an i18n key. */
@@ -23,8 +24,14 @@ const NAME_MAX = 100;
 /** Codes of `?sso=` (OidcRefusalCode on the server) to their sentence; an unknown code shows nothing. */
 export const SSO_NOTICES: Record<string, string> = {
   seats_exhausted: 'auth.ssoSeatsExhausted', too_many: 'auth.tooMany',
-  ...Object.fromEntries(['expired', 'cancelled', 'failed', 'unavailable', 'account_exists', 'no_account', 'required', 'no_org_sso', 'unverified_domain', 'already_linked'].map((c) => [c, `auth.sso.${c}`])),
+  ...Object.fromEntries(['expired', 'cancelled', 'failed', 'unavailable', 'account_exists', 'no_account', 'email_unverified', 'required', 'no_org_sso', 'unverified_domain', 'already_linked'].map((c) => [c, `auth.sso.${c}`])),
 };
+/** The codes whose sentence names Google when the server adds `provider=google`. It never does for an organization's own SSO, which shares the codes. */
+export const GOOGLE_NOTICES: Record<string, string> = Object.fromEntries(
+  ['expired', 'cancelled', 'failed', 'unavailable', 'account_exists', 'no_account', 'email_unverified', 'already_linked'].map((c) => [c, `auth.google.${c}`]));
+
+/** i18n key for `?sso=<code>&provider=<provider>`, '' when there is nothing to say. */
+export const ssoNoticeKey = (code = '', provider = ''): string => (provider === 'google' ? GOOGLE_NOTICES[code] : undefined) ?? SSO_NOTICES[code] ?? '';
 
 /** A sign-up the server refused as invalid (400): which field, and why. */
 export function signupRefusal(err: HttpErrorResponse): FieldErrors {
@@ -37,7 +44,7 @@ export interface FieldErrors { name?: string; org?: string; email?: string; pass
 
 @Component({
   selector: 'st-login-page',
-  imports: [AuthCard, Input, Button, RouterLink],
+  imports: [AuthCard, Input, Button, GoogleButton, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <st-auth-card [title]="verify() ? t('verify.pending.title') : signup() ? t('auth.signup.title') : t('auth.login.title')">
@@ -65,9 +72,10 @@ export interface FieldErrors { name?: string; org?: string; email?: string; pass
         <button st-button [variant]="orgSso() ? 'secondary' : 'primary'" type="submit" [loading]="busy()">{{ signup() ? t('auth.signup.submit') : t('auth.login.submit') }}</button>
       </form>
       @if (orgSso()) { <a st-button variant="primary" [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t('auth.ssoContinue') }}</a> }
-      @else if (!signup()) {
-        @if (oidcEnabled()) { <a st-button [href]="oidc()" class="wide">{{ t('auth.oidc') }}</a> }
-        @if (orgSsoEnabled()) { <a st-button [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t(oidcEnabled() ? 'auth.ssoOrg' : 'auth.oidc') }}</a> }
+      @else {
+        @if (google()) { <a st-google-button [href]="oidc()" data-testid="google">{{ t('auth.google') }}</a> }
+        @else if (oidcEnabled() && !signup()) { <a st-button [href]="oidc()" class="wide">{{ t('auth.oidc') }}</a> }
+        @if (orgSsoEnabled() && !signup()) { <a st-button [href]="orgSsoUrl()" class="wide" data-testid="org-sso" (click)="checkEmail($event)">{{ t(oidcEnabled() ? 'auth.ssoOrg' : 'auth.oidc') }}</a> }
       }
       @if (signupAllowed()) {
         <button st-button variant="ghost" type="button" (click)="signup.set(!signup()); fail({})">{{ signup() ? t('auth.haveAccount') : t('auth.noAccount') }}</button>
@@ -75,7 +83,7 @@ export interface FieldErrors { name?: string; org?: string; email?: string; pass
       }
     </st-auth-card>
   `,
-  styles: `.notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .wide { width: 100%; } .err { color: var(--danger-text); } .forgot { justify-self: end; }
+  styles: `.notice { margin: 0; padding: var(--sp-3); border-radius: var(--r-control); background: var(--surface-2); border: 1px solid var(--border); } .wide { width: 100%; white-space: normal; text-align: center; } .err { color: var(--danger-text); } .forgot { justify-self: end; }
     /* touch: the only way back into an account gets a full 44px target */
     @media (pointer: coarse) { .forgot { display: inline-flex; align-items: center; min-height: var(--hit); } }`,
 })
@@ -88,6 +96,8 @@ export class LoginPage {
   readonly create = input<string | number>();
   /** `?sso=<code>`: why a sign-in through an identity provider stopped (see SSO_NOTICES). */
   readonly sso = input<string>();
+  /** `?provider=google`: the provider that sign-in went through, when it is named in the message. */
+  readonly provider = input<string>();
   private readonly api = inject(AuthApi);
   private readonly auth = inject(Auth);
   private readonly router = inject(Router);
@@ -106,6 +116,8 @@ export class LoginPage {
   protected readonly signupAllowed = signal(false);
   protected readonly signupClosed = signal(false);
   protected readonly oidcEnabled = signal(false);
+  /** The instance provider is Google: its button is on both forms (the first sign-in creates the account), under its own name. */
+  protected readonly google = signal(false);
   /** At least one organization signs its members in through its own provider: the way in is always on the page, for the typed address. */
   protected readonly orgSsoEnabled = signal(false);
   /** E-mail address waiting for its confirmation link (sign-up with verification, or login of an unverified account). */
@@ -115,14 +127,14 @@ export class LoginPage {
   protected readonly noMail = signal(false);
   private readonly ssoAsked = signal(false);
   protected readonly target = computed(() => safeRedirect(this.redirect()));
-  protected readonly ssoNotice = computed(() => (this.ssoAsked() ? '' : SSO_NOTICES[this.sso() ?? ''] ?? ''));
+  protected readonly ssoNotice = computed(() => (this.ssoAsked() ? '' : ssoNoticeKey(this.sso(), this.provider())));
   /** The organization of this address signs in through its own provider: that is another door than the instance's SSO button. */
   protected readonly orgSso = computed(() => this.ssoAsked() || this.sso() === 'required' || this.sso() === 'no_org_sso');
   protected readonly oidc = computed(() => this.api.oidcUrl(this.target()));
   protected readonly orgSsoUrl = computed(() => this.api.ssoUrl(this.email().trim(), this.target()));
 
   constructor() {
-    firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); if (this.create()) { this.signup.set(c.signupAllowed); this.signupClosed.set(!c.signupAllowed); } this.oidcEnabled.set(c.oidcEnabled); this.orgSsoEnabled.set(!!c.orgSsoEnabled); this.noMail.set(c.mailConfigured === false); }, () => undefined);
+    firstValueFrom(this.api.config()).then((c) => { this.signupAllowed.set(c.signupAllowed); if (this.create()) { this.signup.set(c.signupAllowed); this.signupClosed.set(!c.signupAllowed); } this.oidcEnabled.set(c.oidcEnabled); this.google.set(c.oidcEnabled && c.oidcProvider === 'google'); this.orgSsoEnabled.set(!!c.orgSsoEnabled); this.noMail.set(c.mailConfigured === false); }, () => undefined);
   }
 
   /** Shows these messages (i18n keys) and clears the others. */

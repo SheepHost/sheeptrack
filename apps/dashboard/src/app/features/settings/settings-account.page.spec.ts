@@ -7,14 +7,14 @@ import { I18n } from '../../core/i18n';
 import { SettingsAccountPage } from './settings-account.page';
 
 describe('SettingsAccountPage', () => {
-  async function setup(oidcEnabled = false) {
+  async function setup(oidcEnabled = false, config: object = {}) {
     TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([])] });
     const http = TestBed.inject(HttpTestingController), auth = TestBed.inject(Auth);
     auth.user.set({ id: 'u', email: 'a@b.c', totpEnabled: true });
     await TestBed.inject(I18n).ready;
     const f = TestBed.createComponent(SettingsAccountPage), c = f.componentInstance as any;
     f.detectChanges();
-    http.expectOne('/api/v1/auth/config').flush({ signupAllowed: false, oidcEnabled, tenancyMode: 'single' });
+    http.expectOne('/api/v1/auth/config').flush({ signupAllowed: false, oidcEnabled, tenancyMode: 'single', ...config });
     await f.whenStable();
     f.detectChanges();
     return { f, c, http, auth };
@@ -215,6 +215,22 @@ describe('SettingsAccountPage', () => {
       http.expectOne('/api/v1/auth/delete-account').flush(null, { status: 204, statusText: 'No Content' });
       await p;
     });
+  });
+
+  it('Google as the instance provider: the block and its button follow what is linked', async () => {
+    const { f, c, auth } = await setup(true, { oidcProvider: 'google' });
+    const t = (k: string) => TestBed.inject(I18n).t(k), base = { id: 'u', email: 'a@b.c' };
+    const text = (user: object) => { auth.user.set({ ...base, ...user }); f.detectChanges(); return f.nativeElement.textContent as string; };
+    let s = text({});
+    expect(s).toContain(t('account.googleHint')); expect(s).toContain(t('account.googleLink')); expect(s).not.toContain('SSO');
+    s = text({ oidcLinked: true, oidcProvider: 'google', hasPassword: false });
+    expect(s).toContain(t('account.googleLinkedHint')); expect(s).toContain(t('account.googleRelink')); expect(s).toContain(t('account.password.noneGoogle'));
+    s = text({ oidcLinked: true, oidcProvider: null, hasPassword: false }); // linked to the organization's SSO
+    expect(s).toContain(t('account.oidcLinkedHint')); expect(s).toContain(t('account.googleReplace')); expect(s).toContain(t('account.password.none'));
+    f.componentRef.setInput('sso', 'linked'); f.componentRef.setInput('provider', 'google'); f.detectChanges();
+    expect(f.nativeElement.textContent).toContain(t('account.googleDone'));
+    f.componentRef.setInput('sso', 'already_linked'); f.detectChanges();
+    expect(c.linkError()).toBe('auth.google.already_linked');
   });
 
   it('offers the explicit SSO link only when OIDC is enabled', async () => {

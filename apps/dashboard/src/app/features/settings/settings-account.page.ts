@@ -7,7 +7,7 @@ import { Auth } from '../../core/auth';
 import { I18n } from '../../core/i18n';
 import { Badge, Button, Input, Toasts } from '../../ui';
 import { HelpLink } from '../help/help-link';
-import { SSO_NOTICES, authErrorKey } from '../login/login.page';
+import { authErrorKey, ssoNoticeKey } from '../login/login.page';
 import { cleanSecondFactor, isSecondFactor } from '../login/second-factor';
 
 /** An organization the user owns alone, as listed by the 409 `last_owner` answer of the account deletion. */
@@ -21,7 +21,7 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
   template: `
     <div class="page">
       <div class="page-head"><h1>{{ t('account.title') }}</h1><st-help-link view="account" /></div>
-      @if (sso() === 'linked') { <p class="notice small" role="status">{{ t('account.oidcDone') }}</p> }
+      @if (sso() === 'linked') { <p class="notice small" role="status">{{ t(provider() === 'google' ? 'account.googleDone' : 'account.oidcDone') }}</p> }
       @else if (linkError(); as key) { <p class="notice small" role="alert">{{ t(key) }}</p> }
       <section class="card stack">
         <h2>{{ t('account.profile') }}</h2>
@@ -30,7 +30,7 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
       </section>
       <section class="card stack">
         <h2>{{ t('auth.password') }}</h2>
-        @if (!hasPassword()) { <p class="muted small" data-testid="no-password">{{ t('account.password.none') }}</p> }
+        @if (!hasPassword()) { <p class="muted small" data-testid="no-password">{{ t(googleLinked() ? 'account.password.noneGoogle' : 'account.password.none') }}</p> }
         @else if (!changing()) {
           <p class="muted small">{{ t('account.password.hint') }}</p>
           <div class="row"><button st-button type="button" (click)="openPassword()">{{ t('account.password.change') }}</button></div>
@@ -138,9 +138,9 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
       </section>
       @if (oidcEnabled() || linked()) {
         <section class="card stack">
-          <div class="row"><h2>{{ t('account.oidc') }}</h2>@if (linked()) { <st-badge tone="success">{{ t('account.oidcLinked') }}</st-badge> }</div>
-          <p class="muted small">{{ t(linked() ? 'account.oidcLinkedHint' : 'account.oidcHint') }}</p>
-          @if (oidcEnabled()) { <div class="row"><button st-button type="button" [loading]="busy()" (click)="linkOidc()">{{ t(linked() ? 'account.oidcRelink' : 'account.oidcLink') }}</button></div> }
+          <div class="row"><h2>{{ t(googleBlock() ? 'account.google' : 'account.oidc') }}</h2>@if (linked()) { <st-badge tone="success">{{ t('account.oidcLinked') }}</st-badge> }</div>
+          <p class="muted small">{{ t(oidcHint()) }}</p>
+          @if (oidcEnabled()) { <div class="row"><button st-button type="button" [loading]="busy()" (click)="linkOidc()">{{ t(oidcAction()) }}</button></div> }
         </section>
       }
     </div>
@@ -150,6 +150,8 @@ interface BlockingOrg { id: string; name: string; soleMember: boolean; subscript
 export class SettingsAccountPage {
   /** `?sso=`: how linking an SSO identity ended (`linked`, or the code of a refusal). */
   readonly sso = input<string>();
+  /** `?provider=google`: see LoginPage. */
+  readonly provider = input<string>();
   protected readonly auth = inject(Auth);
   private readonly api = inject(AuthApi);
   private readonly toasts = inject(Toasts);
@@ -163,7 +165,15 @@ export class SettingsAccountPage {
   protected readonly disabling = signal(false);
   protected readonly oidcEnabled = signal(false);
   protected readonly linked = computed(() => !!this.auth.user()?.oidcLinked);
-  protected readonly linkError = computed(() => SSO_NOTICES[this.sso() ?? ''] ?? '');
+  /** The instance provider is Google. */
+  protected readonly google = signal(false);
+  protected readonly googleLinked = computed(() => this.linked() && this.auth.user()?.oidcProvider === 'google');
+  /** An account linked to another identity (its organization's SSO) keeps the SSO wording, even where the instance provider is Google. */
+  protected readonly googleBlock = computed(() => this.googleLinked() || (this.google() && !this.linked()));
+  protected readonly oidcHint = computed(() => `account.${this.googleBlock() ? 'google' : 'oidc'}${this.linked() ? 'LinkedHint' : 'Hint'}`);
+  protected readonly oidcAction = computed(() => !this.google() ? (this.linked() ? 'account.oidcRelink' : 'account.oidcLink')
+    : this.googleLinked() ? 'account.googleRelink' : this.linked() ? 'account.googleReplace' : 'account.googleLink');
+  protected readonly linkError = computed(() => ssoNoticeKey(this.sso(), this.provider()));
   /** Backup codes on screen: shown once, right after enabling or regenerating. */
   protected readonly backupCodes = signal<string[] | null>(null);
   protected readonly regenerating = signal(false);
@@ -193,7 +203,7 @@ export class SettingsAccountPage {
   protected readonly names = (l: BlockingOrg[]) => l.map((o) => o.name).join(', ');
   protected readonly hasPassword = computed(() => this.auth.user()?.hasPassword !== false);
 
-  constructor() { firstValueFrom(this.api.config()).then((c) => this.oidcEnabled.set(c.oidcEnabled), () => undefined); }
+  constructor() { firstValueFrom(this.api.config()).then((c) => { this.oidcEnabled.set(c.oidcEnabled); this.google.set(c.oidcEnabled && c.oidcProvider === 'google'); }, () => undefined); }
 
   protected openPassword(): void {
     this.currentPassword.set(''); this.newPassword.set(''); this.confirmPassword.set(''); this.passwordErrors.set({}); this.changing.set(true);
@@ -322,6 +332,6 @@ export class SettingsAccountPage {
   protected async linkOidc(): Promise<void> {
     this.busy.set(true);
     try { location.assign((await firstValueFrom(this.api.oidcLink())).url); }
-    catch { this.toasts.show(this.t('account.oidcFailed'), 'error'); this.busy.set(false); }
+    catch { this.toasts.show(this.t(this.google() ? 'account.googleFailed' : 'account.oidcFailed'), 'error'); this.busy.set(false); }
   }
 }
