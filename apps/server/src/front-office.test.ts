@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import cookieParser from 'cookie-parser';
 import express from 'express';
-import { frontOffice, listSitePages, siteLinksForLlms } from './front-office.js';
+import { cachedSiteLinks, canonicalPath, frontOffice, listSitePages, siteLinksForLlms } from './front-office.js';
 
 /** The build's own sitemap: it pairs the fr and en versions of a page (the legal page has no English version). */
 const BUILD_SITEMAP = `<urlset>
@@ -295,4 +295,110 @@ test('/llms.txt: lists the same pages as the sitemap, on the instance URL, with 
   assert.equal(siteLinksForLlms(join(dir, 'nope'), 'https://t.example'), '');
   rmSync(join(dir, 'fr'), { recursive: true });
   assert.equal(siteLinksForLlms(dir, 'https://t.example'), '');
+});
+
+test('sitemap.xml: lastmod comes from the build sitemap, the file time only when it gives no usable date', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'site-lastmod-'));
+  try {
+    const mtime = new Date('2026-12-28T10:00:00Z'); // a deploy: every file has the same recent time
+    const page = (name: string) => {
+      mkdirSync(join(dir, 'fr', name), { recursive: true });
+      writeFileSync(join(dir, 'fr', name, 'index.html'), 'x');
+      utimesSync(join(dir, 'fr', name, 'index.html'), mtime, mtime);
+    };
+    const cases: [string, string, string][] = [
+      ['full', '<lastmod>2026-03-04T05:06:07.000Z</lastmod>', '2026-03-04T05:06:07.000Z'],
+      ['day', '<lastmod>\n 2026-03-04 </lastmod>', '2026-03-04T00:00:00.000Z'],
+      ['zone', '<lastmod>2026-03-04T05:06:07+02:00</lastmod>', '2026-03-04T03:06:07.000Z'],
+      ['none', '', mtime.toISOString()],
+      ['empty', '<lastmod></lastmod>', mtime.toISOString()],
+      ['text', '<lastmod>yesterday</lastmod>', mtime.toISOString()],
+      ['number', '<lastmod>1</lastmod>', mtime.toISOString()],
+      ['month13', '<lastmod>2026-13-40</lastmod>', mtime.toISOString()],
+      ['feb30', '<lastmod>2026-02-30</lastmod>', mtime.toISOString()],
+      ['feb29', '<lastmod>2028-02-29T00:30:00+02:00</lastmod>', '2028-02-28T22:30:00.000Z'],
+      ["l'été", '<lastmod>2026-01-02</lastmod>', '2026-01-02T00:00:00.000Z'],
+    ];
+    for (const [name] of cases) page(name);
+    page('absent');
+    // The date belongs to its <loc>, not to the other language named in the same block; the domain of the build does not matter.
+    const url = (name: string, lastmod: string) => `<url>\n<loc>https://build.example/fr/${encodeURIComponent(name).replace(/'/g, '&#39;')}/</loc>\n<xhtml:link rel="alternate" hreflang="fr" href="https://build.example/fr/absent/" />\n${lastmod}\n</url>`;
+    writeFileSync(join(dir, 'sitemap.xml'), `<urlset>${cases.map(([name, tag]) => url(name, tag)).join('')}<url><loc>https://build.example/fr/gone/</loc><lastmod>2026-01-01</lastmod></url></urlset>`);
+    const got = Object.fromEntries(listSitePages(dir).map((p) => [p.path, p.lastmod.toISOString()]));
+    assert.deepEqual(got, Object.fromEntries([...cases.map(([name, , want]) => [`/fr/${name}/`, want]), ['/fr/absent/', mtime.toISOString()]]));
+    rmSync(join(dir, 'sitemap.xml'));
+    assert.ok(listSitePages(dir).every((p) => p.lastmod.getTime() === mtime.getTime()), 'no build sitemap: file times');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('/llms.txt: a page added after start is listed once the cache has expired, not before', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'site-llms-cache-'));
+  try {
+    mkdirSync(join(dir, 'fr'));
+    writeFileSync(join(dir, 'fr', 'index.html'), '<title>Accueil</title>');
+    const fresh = cachedSiteLinks(dir, 'https://t.example', 0);
+    const kept = cachedSiteLinks(dir, 'https://t.example');
+    mkdirSync(join(dir, 'fr', 'tarifs'));
+    writeFileSync(join(dir, 'fr', 'tarifs', 'index.html'), '<title>Tarifs</title>');
+    assert.ok(fresh().includes('- [Tarifs](https://t.example/fr/tarifs/)'));
+    assert.ok(kept().includes('[Accueil]') && !kept().includes('Tarifs'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('canonicalPath: one hop, stays on the instance, and is stable', () => {
+  const moves: [string, string][] = [
+    ['/FR', '/fr/'], ['/fr', '/fr/'], ['/FR/', '/fr/'], ['/En/', '/en/'], ['/fr/index.html', '/fr/'], ['/FR/index.html', '/fr/'], ['/fr/index%2Ehtml', '/fr/'],
+    ['/FR/tarifs/index.html', '/fr/tarifs/'], ['/fr//tarifs///', '/fr/tarifs/'], ['/fr//evil.example/index.html', '/fr/evil.example/'], ['/FR//evil.example', '/fr/evil.example'],
+    ['/FR/\\evil.example', '/fr/\\evil.example'], ['/FR/a%26b/', '/fr/a%26b/'], ['/fr/index.html/index.html', '/fr/index.html/'], ['/index.html', '/'], ['/INDEX.html', '/'],
+  ];
+  for (const [from, to] of moves) {
+    assert.equal(canonicalPath(from), to, from);
+    assert.equal(canonicalPath(to), undefined, `${to} is final`);
+    assert.match(to, /^\/($|(fr|en)\/)/, from);
+  }
+  for (const path of ['/', '/fr/', '/fr/tarifs/', '/fr/tarifs', '/french', '/FRENCH/index.html', '/login', '/_site/index.html', '//evil.example/index.html', '//FR/', '/FR/../robots.txt', '/FR/%2e%2e/x', '/FR/%', '/fr/index.html/', '/fr/index.htm']) {
+    assert.equal(canonicalPath(path), undefined, path);
+  }
+});
+
+test('front office: /FR/ and /index.html addresses are 301s to the page, with their query; other hosts and methods are left alone', async () => {
+  const s = await serve({ skipHost: 'player.example' });
+  try {
+    for (const [from, to] of [
+      ['/FR/', '/fr/'], ['/fr/index.html', '/fr/'], ['/EN/index.html?utm_source=a&b=%2F?c', '/en/?utm_source=a&b=%2F?c'], ['/FR/mentions-legales/index.html', '/fr/mentions-legales/'],
+      ['/fr?next=//evil.example', '/fr/?next=//evil.example'], ['/index.html', '/'],
+      ['/FR/mentions-legales', '/fr/mentions-legales/'], ['/fr//mentions%2Dlegales?a=1', '/fr/mentions%2Dlegales/?a=1'], ['/FR/nope', '/fr/nope'], ['/FR/robots.txt', '/fr/robots.txt'],
+    ]) {
+      for (const method of ['GET', 'HEAD']) {
+        const r = await s.get(from, {}, method);
+        assert.equal(r.status, 301, from);
+        assert.equal(r.headers.get('location'), to, from);
+      }
+    }
+    assert.equal((await s.get('/fr/mentions-legales/')).status, 200);
+    const evil = await s.get('//evil.example/index.html');
+    assert.equal(evil.headers.get('location'), null);
+    assert.equal((await s.get('/FR/../robots.txt')).status, 404);
+    for (const range of ['bytes=0-1', 'bytes=999999-']) assert.equal((await s.get('/fr/nope/', { range })).status, 404, range);
+    // Encoded slashes and dots: express.static redirects too, the two must not send a visitor round in circles.
+    for (const [from, status] of [['/fr/mentions-legales%2F', 200], ['/FR/mentions-legales%2F', 200], ['/fr/mentions-legales/%2e', 200], ['/FR//%5Cevil.example', 404], ['/FR/%2Fevil.example', 404]] as const) {
+      let path = from as string;
+      let r = await s.get(path);
+      for (let hops = 0; r.status === 301 && hops < 2; hops++) {
+        path = r.headers.get('location') ?? '';
+        assert.match(path, /^\/fr\//, from);
+        r = await s.get(path);
+      }
+      assert.equal(r.status, status, `${from} ends at ${path}`);
+    }
+    assert.equal(await (await s.get('/FR/index.html', { host: 'player.example.' })).text(), 'dashboard /FR/index.html');
+    assert.equal(await (await s.get('/FR/', {}, 'POST')).text(), 'dashboard /FR/');
+    assert.equal(await (await s.get('/FR/index.html', { host: 'player.example' })).text(), 'dashboard /FR/index.html');
+  } finally {
+    s.close();
+  }
 });

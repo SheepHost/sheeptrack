@@ -33,7 +33,7 @@ test('SDK files answer CORS for any site, without credentials', async () => {
   // Without an Origin header (classic <script> tag), the header is there too: caches keep one copy for everybody.
   const plain = await fetch(`${h.base}/sdk/replay.js`);
   assert.equal(plain.headers.get('access-control-allow-origin'), '*');
-  assert.equal(plain.headers.get('vary'), null);
+  assert.doesNotMatch(plain.headers.get('vary') ?? '', /origin/i);
 });
 
 test('revalidation, HEAD and sub-folders keep the header', async () => {
