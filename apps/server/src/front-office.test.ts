@@ -315,6 +315,8 @@ test('sitemap.xml: lastmod comes from the build sitemap, the file time only when
       ['text', '<lastmod>yesterday</lastmod>', mtime.toISOString()],
       ['number', '<lastmod>1</lastmod>', mtime.toISOString()],
       ['month13', '<lastmod>2026-13-40</lastmod>', mtime.toISOString()],
+      ['feb30', '<lastmod>2026-02-30</lastmod>', mtime.toISOString()],
+      ['feb29', '<lastmod>2028-02-29T00:30:00+02:00</lastmod>', '2028-02-28T22:30:00.000Z'],
       ["l'été", '<lastmod>2026-01-02</lastmod>', '2026-01-02T00:00:00.000Z'],
     ];
     for (const [name] of cases) page(name);
@@ -382,6 +384,18 @@ test('front office: /FR/ and /index.html addresses are 301s to the page, with th
     assert.equal(evil.headers.get('location'), null);
     assert.equal((await s.get('/FR/../robots.txt')).status, 404);
     for (const range of ['bytes=0-1', 'bytes=999999-']) assert.equal((await s.get('/fr/nope/', { range })).status, 404, range);
+    // Encoded slashes and dots: express.static redirects too, the two must not send a visitor round in circles.
+    for (const [from, status] of [['/fr/mentions-legales%2F', 200], ['/FR/mentions-legales%2F', 200], ['/fr/mentions-legales/%2e', 200], ['/FR//%5Cevil.example', 404], ['/FR/%2Fevil.example', 404]] as const) {
+      let path = from as string;
+      let r = await s.get(path);
+      for (let hops = 0; r.status === 301 && hops < 2; hops++) {
+        path = r.headers.get('location') ?? '';
+        assert.match(path, /^\/fr\//, from);
+        r = await s.get(path);
+      }
+      assert.equal(r.status, status, `${from} ends at ${path}`);
+    }
+    assert.equal(await (await s.get('/FR/index.html', { host: 'player.example.' })).text(), 'dashboard /FR/index.html');
     assert.equal(await (await s.get('/FR/', {}, 'POST')).text(), 'dashboard /FR/');
     assert.equal(await (await s.get('/FR/index.html', { host: 'player.example' })).text(), 'dashboard /FR/index.html');
   } finally {

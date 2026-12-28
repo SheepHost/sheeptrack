@@ -57,7 +57,7 @@ test('the dashboard page: noindex everywhere, 404 for an address that is no rout
       assert.deepEqual(await get(path, headers), { status: 418, robots: undefined, body: 'server' }, path);
     }
     // The player's host: every answer, files and server paths included, whatever the case or the port.
-    for (const host of ['player.example', 'PLAYER.example:8443']) for (const path of ['/main.js', '/login', '/llms.txt']) assert.equal((await get(path, { host })).robots, 'noindex', host + path);
+    for (const host of ['player.example', 'PLAYER.example:8443', 'player.example.', 'player.example.:8443']) for (const path of ['/main.js', '/login', '/llms.txt']) assert.equal((await get(path, { host })).robots, 'noindex', host + path);
     assert.equal((await get('/main.js', { host: 'player.example.evil' })).robots, undefined);
   } finally {
     server.close();

@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { compressible } from './core/compress.js';
+import { normalizeHost } from './modules/custom-hosts.js';
 
 /**
  * First path segment of every dashboard route (apps/dashboard/src/app/app.routes.ts; dashboard-shell.test.ts checks that both lists match).
@@ -29,9 +30,9 @@ export function noindex(res: Response): void {
 
 /** Everything on this host is noindex: the replay player's (PLAYER_ORIGIN) serves the same application as the main one. */
 export function noindexHost(host: string) {
-  const name = host.toLowerCase();
+  const name = normalizeHost(host);
   return (req: Request, res: Response, next: NextFunction) => {
-    if (req.hostname?.toLowerCase() === name) noindex(res);
+    if (normalizeHost(req.hostname) === name) noindex(res);
     next();
   };
 }

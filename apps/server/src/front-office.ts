@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { SESSION_COOKIE } from './auth/auth.service.js';
 import { compressible } from './core/compress.js';
+import { normalizeHost } from './modules/custom-hosts.js';
 
 /** Languages of the marketing site, in the order used when the browser names neither. */
 export const SITE_LOCALES = ['fr', 'en'] as const;
@@ -48,8 +49,8 @@ export function frontOffice(
   const getOnly = (handler: (req: Request, res: Response) => void) => (req: Request, res: Response, next: NextFunction) =>
     req.method === 'GET' || req.method === 'HEAD' ? handler(req, res) : next();
   const router = express.Router();
-  const skip = skipHost?.toLowerCase();
-  if (skip) router.use((req: Request, _res: Response, next: NextFunction) => next(req.hostname?.toLowerCase() === skip ? 'router' : undefined));
+  const skip = skipHost && normalizeHost(skipHost);
+  if (skip) router.use((req: Request, _res: Response, next: NextFunction) => next(normalizeHost(req.hostname) === skip ? 'router' : undefined));
 
   router.get('/', (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Vary', 'Cookie, Accept-Language');
@@ -204,11 +205,13 @@ function readBuildSitemap(dir: string): { groups: string[][]; lastmods: Map<stri
   }
 }
 
-/** A sitemap date (`2026-12-01` or a full timestamp), or undefined: Date.parse alone also accepts texts such as "1". */
+/** A sitemap date (`2026-12-01` or a full timestamp), or undefined: Date.parse alone also accepts texts such as "1", and reads February 30 as March 2. */
 function w3cDate(text: string | undefined): Date | undefined {
   const s = text?.trim() ?? '';
-  const date = /^\d{4}-\d{2}-\d{2}(T|$)/.test(s) ? new Date(s) : undefined;
-  return date && !Number.isNaN(date.getTime()) ? date : undefined;
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(s) ?? [];
+  if (!day || Number(day) > new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate()) return undefined;
+  const date = new Date(s);
+  return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
 function decodedPath(url: string): string | undefined {
