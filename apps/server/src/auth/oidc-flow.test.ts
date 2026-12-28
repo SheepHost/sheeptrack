@@ -171,6 +171,22 @@ test('Google as the instance provider', async (t) => {
     assert.equal(await setup({ users: [alice({ oidcIssuer: google, oidcSubject: 'g-1', passwordHash: 'x' })], finish: from({ email: 'renamed@example.org' }) }).signIn(), '/');
   });
 
+  await t.test('sign-up: refused before anything is created unless Google hosts the address', async () => {
+    const signUp = async (over: object) => {
+      const s = setup({ users: [], signup: true, finish: from(over) });
+      let created = 0;
+      s.auth.signup = (async (i: { email: string }) => { created++; s.users.push(alice({ email: i.email })); return { user: s.users[0], orgId: 'o1' }; }) as never;
+      return { location: await s.signIn(), created, users: s.users.length, session: Object.keys(s.jar).length > 0 };
+    };
+    const refused = { location: '/login?sso=email_not_hosted&provider=google', created: 0, users: 0, session: false };
+    assert.deepEqual(await signUp({}), refused, 'no hd');
+    assert.deepEqual(await signUp({ hostedDomain: 'other.example' }), refused, 'hd of another domain');
+    const done = { location: '/', created: 1, users: 1, session: true };
+    assert.deepEqual(await signUp({ hostedDomain: 'example.com' }), done);
+    assert.deepEqual(await signUp({ email: 'ALICE@GMAIL.COM' }), done);
+    assert.deepEqual(await signUp({ issuer: 'https://id.example.com' }), done, 'another issuer: unchanged');
+  });
+
   await t.test('explicit link from the account page, done or refused', async () => {
     const link = async (users: Row[]) => {
       const s = setup({ users, session: 'u1', finish: from() });

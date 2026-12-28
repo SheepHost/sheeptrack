@@ -268,6 +268,8 @@ export class AuthController {
     if (!user) {
       if (!(await this.auth.signupAllowed())) throw new OidcRefusal('no_account', 'No account for this identity');
       if (!info.email || !info.emailVerified) throw new OidcRefusal('email_unverified', 'The provider did not confirm an e-mail address');
+      // Whoever holds this Google account may no longer own the mailbox. Nothing is created and no mail leaves: confirming one would hand the owner's click to the identity linked here.
+      if (isGoogleIssuer(info.issuer) && !googleOwnsEmail(info)) throw new OidcRefusal('email_not_hosted', 'Google does not host this e-mail');
       const created = await this.auth.signup({ email: info.email, name: info.name, oidc: { issuer: info.issuer, subject: info.subject } });
       if (!created) throw new OidcRefusal('account_exists', 'An account already exists for this e-mail');
       ({ user, orgId } = created);

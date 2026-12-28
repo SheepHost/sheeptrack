@@ -55,6 +55,19 @@ function setup() {
   return { auth, request, user, rows: () => rows, mails, audits, tokenOf, failMail: (v: boolean) => { mailFails = v; }, holdMail: (g: Promise<void> | null) => { mailGate = g; } };
 }
 
+test('password reset: an identity linked before the address was proven is dropped, one linked after is kept', async () => {
+  for (const verified of [false, true]) {
+    const s = setup();
+    s.user.emailVerifiedAt = verified ? new Date() : null;
+    Object.assign(s.user, { oidcIssuer: 'iss', oidcSubject: 'sub' });
+    const update = (s.auth as any).prisma.user.update;
+    (s.auth as any).prisma.user.update = async (a: { data: object }) => { await update(a); return Object.assign(s.user, 'oidcSubject' in a.data ? { oidcSubject: null, oidcIssuer: null } : {}); };
+    await s.request('owner@example.com', '1.1.1.1');
+    await s.auth.resetPassword(s.tokenOf(0), 'a-brand-new-password', '1.1.1.1');
+    assert.equal((s.user as { oidcSubject?: string | null }).oidcSubject, verified ? 'sub' : null);
+  }
+});
+
 test('password reset: link mailed, new password set, sessions revoked, single use', async () => {
   const s = setup();
   await s.request(' Owner@Example.com ', '1.1.1.1');

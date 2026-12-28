@@ -3324,6 +3324,7 @@
   "auth.google.account_exists": "Un compte SheepTrack existe déjà pour cet e-mail. Connectez-vous comme d'habitude, puis liez votre compte Google depuis « Mon compte ».",
   "auth.google.no_account": "Aucun compte SheepTrack n'est lié à ce compte Google, et les inscriptions sont fermées. Si vous avez déjà un compte, connectez-vous puis liez Google depuis « Mon compte ». Sinon, demandez une invitation à un administrateur.",
   "auth.google.email_unverified": "Google n'a pas confirmé l'adresse e-mail de ce compte : le compte SheepTrack n'a pas été créé. Confirmez-la dans votre compte Google, puis réessayez.",
+  "auth.google.email_not_hosted": "Google ne gère pas cette adresse e-mail, donc le compte n'a pas été créé. Créez-le avec cet e-mail et un mot de passe, puis liez Google depuis « Mon compte ».",
   "auth.google.already_linked": "Ce compte Google est déjà lié à un autre compte SheepTrack.",
   "account.google": "Compte Google",
   "account.googleHint": "Liez votre compte Google pour vous connecter à SheepTrack avec Google.",

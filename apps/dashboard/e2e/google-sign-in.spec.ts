@@ -79,6 +79,8 @@ test('sign-ups closed: the button stays, and the refusals say what to do', async
   await expect(page.getByRole('alert')).toContainText('link Google from');
   await expect(google(page)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create an account' })).toHaveCount(0);
+  await page.goto('/login?sso=email_not_hosted&provider=google');
+  await expect(page.getByRole('alert')).toContainText('no account was created');
   await page.goto('/login?sso=account_exists&provider=google');
   await expect(page.getByRole('alert')).toContainText('then link your Google account');
 });

@@ -67,7 +67,11 @@ test('googleOwnsEmail: @gmail.com or a Workspace account, and verified', () => {
   assert.ok(googleOwnsEmail({ ...ok, email: 'a@gmail.com' }));
   assert.ok(googleOwnsEmail({ ...ok, email: 'A@GMAIL.COM' }));
   assert.ok(googleOwnsEmail({ ...ok, email: 'a@corp.example', hostedDomain: 'corp.example' }));
-  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@corp.example' }), 'verified once, not hosted by Google');
+  assert.ok(googleOwnsEmail({ ...ok, email: 'a@Corp.Example', hostedDomain: 'corp.example' }));
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@corp.example' }), 'no hd: verified once, not hosted by Google');
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@corp.example', hostedDomain: 'other.example' }), 'hd of another domain');
+  assert.ok(!googleOwnsEmail({ ...ok, email: 'a@sub.corp.example', hostedDomain: 'corp.example' }));
+  assert.ok(!googleOwnsEmail({ ...ok, email: '@gmail.com' }));
   assert.ok(!googleOwnsEmail({ ...ok, email: 'a@notgmail.com' }));
   assert.ok(!googleOwnsEmail({ ...ok, email: 'a@gmail.com.evil.example' }));
   assert.ok(!googleOwnsEmail({ emailVerified: false, email: 'a@gmail.com' }));

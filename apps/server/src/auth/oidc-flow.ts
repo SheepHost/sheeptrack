@@ -24,7 +24,7 @@ export interface OidcState extends OidcChecks, OidcExtra {}
 
 /** Why a sign-in through a provider stopped. The dashboard turns the code into a sentence; nothing the provider wrote goes into the URL. */
 export type OidcRefusalCode = 'expired' | 'cancelled' | 'failed' | 'unavailable' | 'account_exists' | 'no_account' | 'required' | 'no_org_sso' | 'unverified_domain'
-  | 'email_unverified' | 'too_many' | 'already_linked' | 'seats_exhausted';
+  | 'email_unverified' | 'email_not_hosted' | 'too_many' | 'already_linked' | 'seats_exhausted';
 
 export class OidcRefusal extends ForbiddenException {
   constructor(readonly code: OidcRefusalCode, message: string) { super(message); }

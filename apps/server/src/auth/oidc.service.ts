@@ -26,11 +26,16 @@ export const isGoogleIssuer = (issuer: string | null | undefined): boolean => is
 
 /**
  * Google also reports `email_verified` for addresses it does not host, checked once when the Google Account was created: the mailbox may have
- * changed hands since. It vouches for the current owner only for @gmail.com and for Workspace accounts (`hd` claim).
+ * changed hands since. It vouches for the current owner only for @gmail.com and for Workspace accounts (`hd` claim, here required to be the
+ * domain of the address).
  * https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
  */
-export const googleOwnsEmail = (info: { email?: string; emailVerified: boolean; hostedDomain?: string }): boolean =>
-  info.emailVerified && (!!info.hostedDomain || !!info.email?.toLowerCase().endsWith('@gmail.com'));
+export function googleOwnsEmail(info: { email?: string; emailVerified: boolean; hostedDomain?: string }): boolean {
+  const at = info.email?.lastIndexOf('@') ?? -1;
+  if (!info.emailVerified || at < 1) return false;
+  const domain = info.email!.slice(at + 1).toLowerCase();
+  return domain === 'gmail.com' || domain === info.hostedDomain?.toLowerCase();
+}
 
 export const oidcRedirectUri = () => `${config.publicUrl}/api/v1/auth/oidc/callback`;
 export const ssoRedirectUri = () => `${config.publicUrl}/api/v1/auth/sso/callback`;

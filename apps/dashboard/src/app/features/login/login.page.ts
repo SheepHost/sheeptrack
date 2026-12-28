@@ -28,7 +28,7 @@ export const SSO_NOTICES: Record<string, string> = {
 };
 /** The codes whose sentence names Google when the server adds `provider=google`. It never does for an organization's own SSO, which shares the codes. */
 export const GOOGLE_NOTICES: Record<string, string> = Object.fromEntries(
-  ['expired', 'cancelled', 'failed', 'unavailable', 'account_exists', 'no_account', 'email_unverified', 'already_linked'].map((c) => [c, `auth.google.${c}`]));
+  ['expired', 'cancelled', 'failed', 'unavailable', 'account_exists', 'no_account', 'email_unverified', 'email_not_hosted', 'already_linked'].map((c) => [c, `auth.google.${c}`]));
 
 /** i18n key for `?sso=<code>&provider=<provider>`, '' when there is nothing to say. */
 export const ssoNoticeKey = (code = '', provider = ''): string => (provider === 'google' ? GOOGLE_NOTICES[code] : undefined) ?? SSO_NOTICES[code] ?? '';

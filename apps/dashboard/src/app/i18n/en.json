@@ -3324,6 +3324,7 @@
   "auth.google.account_exists": "A SheepTrack account already exists for this email. Sign in the way you usually do, then link your Google account from “My account”.",
   "auth.google.no_account": "No SheepTrack account is linked to this Google account, and sign-ups are closed. If you already have an account, sign in, then link Google from “My account”. Otherwise, ask an administrator for an invitation.",
   "auth.google.email_unverified": "Google has not verified the email address of this account, so no SheepTrack account was created. Verify it in your Google account, then try again.",
+  "auth.google.email_not_hosted": "Google does not host this email address, so no account was created. Create one with this email and a password, then link Google from “My account”.",
   "auth.google.already_linked": "This Google account is already linked to another SheepTrack account.",
   "account.google": "Google account",
   "account.googleHint": "Link your Google account to sign in to SheepTrack with Google.",

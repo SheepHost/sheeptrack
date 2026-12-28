@@ -41,14 +41,14 @@ Check: `GET /api/v1/auth/config` answers `"oidcEnabled": true, "oidcProvider": "
 | Situation | What happens |
 |---|---|
 | The Google account is linked to a SheepTrack account | Signed in (then the TOTP code, if the account has TOTP) |
-| No SheepTrack account for this e-mail, sign-ups open | The account and its organization are created, with the e-mail already verified |
+| No SheepTrack account for this e-mail, sign-ups open | The account and its organization are created. Only if Google hosts the address (see below); otherwise refused: the person signs up with a password, then links Google |
 | No SheepTrack account for this e-mail, sign-ups closed | Refused. The person needs an invitation, then links Google |
 | An account with a password or TOTP has this e-mail | Refused. The person signs in as usual, then links Google in **My account > Google account** |
 | An account without a password has this e-mail | Linked at the first sign-in, only if its e-mail is verified and Google hosts the address (see below) |
 
-Sign-ups are open with `TENANCY_MODE=multi` and `SIGNUP_ENABLED=true`. The Google button does not open them. For a new account, SheepTrack relies on Google's `email_verified`, including for addresses Google does not host.
+Sign-ups are open with `TENANCY_MODE=multi` and `SIGNUP_ENABLED=true`. The Google button does not open them.
 
-Google sets `email_verified` for addresses it does not host as well, after one check when the Google account was created. The mailbox may have a new owner since then, so SheepTrack links an existing account by e-mail only for `@gmail.com` addresses and Google Workspace accounts (`hd` claim). Other people link Google themselves from their account page. After the first link, SheepTrack recognizes the Google account by its permanent id (`sub`), not by its e-mail.
+Google sets `email_verified` for addresses it does not host as well, after one check when the Google account was created. The mailbox may have a new owner since then, so SheepTrack trusts the address only for `@gmail.com` and for Google Workspace accounts whose `hd` claim is the domain of the address. With any other address, people create their account with a password, or keep the one they have, and link Google themselves from their account page. An identity linked before the e-mail of an account was confirmed is dropped when the e-mail is confirmed or the password is reset. After the first link, SheepTrack recognizes the Google account by its permanent id (`sub`), not by its e-mail.
 
 ## When it fails
 
