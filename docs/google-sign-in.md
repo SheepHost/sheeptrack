@@ -46,7 +46,7 @@ Check: `GET /api/v1/auth/config` answers `"oidcEnabled": true, "oidcProvider": "
 | An account with a password or TOTP has this e-mail | Refused. The person signs in as usual, then links Google in **My account > Google account** |
 | An account without a password has this e-mail | Linked at the first sign-in, only if its e-mail is verified and Google hosts the address (see below) |
 
-Sign-ups are open with `TENANCY_MODE=multi` and `SIGNUP_ENABLED=true`. The Google button does not open them.
+Sign-ups are open with `TENANCY_MODE=multi` and `SIGNUP_ENABLED=true`. The Google button does not open them. For a new account, SheepTrack relies on Google's `email_verified`, including for addresses Google does not host.
 
 Google sets `email_verified` for addresses it does not host as well, after one check when the Google account was created. The mailbox may have a new owner since then, so SheepTrack links an existing account by e-mail only for `@gmail.com` addresses and Google Workspace accounts (`hd` claim). Other people link Google themselves from their account page. After the first link, SheepTrack recognizes the Google account by its permanent id (`sub`), not by its e-mail.
 
